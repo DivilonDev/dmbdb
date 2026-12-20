@@ -4,9 +4,8 @@
 @tailwind utilities;
 
 /* Global Styles */
-html, body, #__nuxt, #__layout {
-    @apply h-dvh w-full
-}
+html, body { min-height: 100%; width: 100%; }
+#__nuxt, #__layout { min-height: 100dvh; width: 100%; }
 
 .material-symbols-rounded {
     font-variation-settings: 'FILL' 0, 'wght' 300, 'GRAD' 0, 'opsz' 24;
@@ -797,6 +796,8 @@ html, body, #__nuxt, #__layout {
     font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
     color: var(--app-text);
 }
+.dashboard-page, .process-map-page { --ui-accent: var(--dashboard-signal); --ui-danger: var(--dashboard-danger); --ui-warning: var(--dashboard-warm); --ui-success: var(--dashboard-ok); --ui-radius-card: 1rem; --ui-space-panel: clamp(1rem, 2cqi, 1.5rem); }
+.service-tile, .dashboard-glance, .map-panel, .service-inspector { border-radius: var(--ui-radius-card); }
 .dashboard-page {
     container-type: inline-size;
     background: var(--app-bg);
@@ -809,6 +810,11 @@ html, body, #__nuxt, #__layout {
     gap: 1rem;
 }
 .dashboard-toolbar { flex-wrap: wrap; }
+.dashboard-secondary-actions { position: relative; }
+.dashboard-secondary-actions > summary { list-style: none; cursor: pointer; }
+.dashboard-secondary-actions > summary::-webkit-details-marker { display: none; }
+.dashboard-secondary-actions__menu { position: absolute; z-index: 20; top: calc(100% + .4rem); right: 0; display: grid; min-width: 13rem; gap: .35rem; padding: .5rem; border: 1px solid var(--app-border-soft); border-radius: .8rem; background: var(--app-surface); box-shadow: 0 16px 40px rgb(0 0 0 / 28%); }
+.dashboard-secondary-actions__menu .dashboard-action { justify-content: flex-start; width: 100%; }
 .dashboard-tools { width: auto; }
 .dashboard-tools button {
     min-height: 2.6rem;
@@ -872,6 +878,7 @@ html, body, #__nuxt, #__layout {
     font-weight: 600;
     transition: background-color 150ms ease, border-color 150ms ease, transform 150ms ease;
 }
+.dashboard-action:focus-visible, .dashboard-secondary-actions > summary:focus-visible { outline: 2px solid var(--dashboard-signal); outline-offset: 2px; }
 
 .dashboard-action:hover:not(:disabled) {
     border-color: color-mix(in srgb, var(--dashboard-signal) 55%, var(--app-border));
@@ -925,6 +932,13 @@ html, body, #__nuxt, #__layout {
 .dashboard-service-grid {
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
 }
+.sidebar-service-search { display: flex; align-items: center; gap: .45rem; margin: .55rem .25rem .4rem; padding: .5rem .65rem; border: 1px solid var(--app-border-soft); border-radius: .65rem; color: var(--app-text-faint); background: var(--app-bg); }
+.sidebar-service-search:focus-within { outline: 2px solid var(--dashboard-signal); outline-offset: 1px; }
+.sidebar-service-search input { width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--app-text); font: inherit; font-size: .78rem; }
+.sidebar-result-count { min-width: 1.5rem; border-radius: 999px; padding: .05rem .35rem; background: var(--app-surface-muted); color: var(--app-text-muted); text-align: center; font-size: .65rem; }
+.workflow-inline-issue { display: flex; align-items: center; gap: .6rem; padding: .65rem .75rem; border: 1px solid color-mix(in srgb, var(--ui-danger, var(--dashboard-danger, #c2414b)) 45%, var(--app-border-soft)); border-radius: .7rem; color: var(--app-text); background: color-mix(in srgb, var(--ui-danger, var(--dashboard-danger, #c2414b)) 8%, var(--app-surface)); }
+.workflow-inline-issue > .material-symbols-rounded { color: var(--ui-danger, var(--dashboard-danger, #c2414b)); }
+@media (prefers-reduced-motion: no-preference) { .workflow-inline-issue > .material-symbols-rounded { animation: workflow-error-glint 1.8s ease-in-out 2; } @keyframes workflow-error-glint { 50% { filter: drop-shadow(0 0 5px currentColor); transform: scale(1.12); } } }
 .dashboard-service-item {
     min-width: 0;
     transition: opacity 140ms ease, transform 140ms ease;
@@ -1096,6 +1110,7 @@ html, body, #__nuxt, #__layout {
     color: var(--dashboard-signal);
     background: color-mix(in srgb, var(--dashboard-signal) 11%, transparent);
 }
+.service-tile__symbol img { display: block; width: 1.65rem; height: 1.65rem; object-fit: contain; }
 .service-tile__status {
     display: inline-flex;
     align-items: center;

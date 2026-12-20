@@ -3,6 +3,7 @@ import { buildProcessMapEdges, buildProcessMapNodes, layoutProcessMapNodes } fro
 import { useProcessesStore } from '~/stores/processes.js'
 import { useStatusStore } from '~/stores/status.js'
 import useService from '~/services/useService.js'
+import { serviceBrandUrl } from '~/helper/serviceBrands.js'
 
 const processesStore = useProcessesStore()
 const statusStore = useStatusStore()
@@ -15,6 +16,7 @@ const graph = ref(null)
 const selectedProcessName = ref('')
 const searchQuery = ref('')
 const showDisabled = ref(true)
+const mapView = ref('list')
 const graphCache = new Map()
 const GRAPH_CACHE_TTL_MS = 5 * 60 * 1000
 let graphRequestId = 0
@@ -128,10 +130,14 @@ const stateLabels = {
   unknown: 'Waiting for status',
 }
 const stateLabel = (state) => stateLabels[state] || stateLabels.unknown
+const selectionAnnouncement = computed(() => selectedNode.value
+  ? `${selectedNode.value.label}, ${stateLabel(selectedNode.value.state)}${graphLoading.value ? ', loading relationships' : `, ${selectedLinks.value.length} visible links`}`
+  : 'No service selected')
 const shortLabel = (value) => {
   const label = String(value || '')
   return label.length > 21 ? `${label.slice(0, 19)}…` : label
 }
+const brandUrl = node => serviceBrandUrl({ config_key: node?.configKey, process_name: node?.processName })
 const isServiceEnabled = (service) => service?.enabled === true
   || String(service?.enabled ?? service?.config?.enabled ?? '').toLowerCase() === 'true'
 const graphCacheIsFresh = (snapshot) => {
@@ -266,6 +272,10 @@ onBeforeUnmount(() => {
 
     <section class="map-workspace">
       <div class="map-panel">
+        <div class="map-mobile-view-toggle" role="group" aria-label="Map display">
+          <button type="button" :aria-pressed="mapView === 'list'" @click="mapView = 'list'">Service list</button>
+          <button type="button" :aria-pressed="mapView === 'map'" @click="mapView = 'map'">Relationship map</button>
+        </div>
         <div class="map-toolbar">
           <label class="map-search">
             <span class="material-symbols-rounded" aria-hidden="true">search</span>
@@ -299,7 +309,7 @@ onBeforeUnmount(() => {
           {{ graphLoadingMessage }}
         </p>
 
-        <div class="map-canvas-scroll" aria-label="Interactive map of all DUMB services">
+        <div class="map-canvas-scroll" :class="{ 'map-canvas-scroll--active': mapView === 'map' }" aria-label="Interactive map of all DUMB services">
           <svg
             class="process-map-svg"
             :viewBox="`0 0 ${layout.width} ${layout.height}`"
@@ -381,15 +391,22 @@ onBeforeUnmount(() => {
             >
               <title>{{ node.label }} — {{ stateLabel(node.state) }}</title>
               <rect :x="node.x - 96" :y="node.y - 34" width="192" height="68" rx="14" class="service-node-shell" />
+              <foreignObject :x="node.x - 84" :y="node.y - 24" width="38" height="38">
+                <div xmlns="http://www.w3.org/1999/xhtml" class="map-node-brand">
+                  <img v-if="brandUrl(node)" :src="brandUrl(node)" :alt="`${node.label} logo`" loading="lazy" decoding="async" />
+                  <span v-else class="material-symbols-rounded" aria-hidden="true">deployed_code</span>
+                </div>
+              </foreignObject>
               <circle :cx="node.x - 77" :cy="node.y - 5" r="5" class="service-node-dot" />
-              <text :x="node.x - 63" :y="node.y - 3" class="service-node-label">{{ shortLabel(node.label) }}</text>
-              <text :x="node.x - 63" :y="node.y + 17" class="service-node-state">{{ stateLabel(node.state) }}</text>
+              <text :x="node.x - 39" :y="node.y - 3" class="service-node-label"><title>{{ node.label }}</title>{{ shortLabel(node.label) }}</text>
+              <text :x="node.x - 39" :y="node.y + 17" class="service-node-state">{{ stateLabel(node.state) }}</text>
               <text :x="node.x + 82" :y="node.y + 7" text-anchor="end" class="service-node-key">{{ shortLabel(node.configKey) }}</text>
             </g>
           </svg>
         </div>
 
-        <div class="mobile-service-list" aria-label="Service map list">
+        <section class="mobile-service-list" :class="{ 'mobile-service-list--active': mapView === 'list' }" aria-labelledby="mobile-service-list-title">
+          <h2 id="mobile-service-list-title">Services</h2>
           <button
             v-for="node in visibleNodes"
             :key="`mobile-${node.id}`"
@@ -402,7 +419,7 @@ onBeforeUnmount(() => {
             <span class="mobile-node-copy"><strong>{{ node.label }}</strong><small>{{ node.configKey || 'Managed service' }}</small></span>
             <span class="mobile-node-state">{{ stateLabel(node.state) }}</span>
           </button>
-        </div>
+        </section>
         <p v-if="processesStore.processesLoaded && !inventoryError && !visibleNodes.length" class="empty-map map-empty-state" role="status">{{ emptyMapMessage }}</p>
 
         <div class="map-legend" aria-label="Map legend">
@@ -414,7 +431,8 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <aside class="service-inspector" aria-label="Selected service details">
+      <aside class="service-inspector" aria-label="Selected service details" aria-live="polite" aria-atomic="true">
+        <p class="sr-only" role="status" aria-live="polite">{{ selectionAnnouncement }}</p>
         <template v-if="selectedNode">
           <div class="inspector-heading">
             <span class="inspector-orb" :class="`state-${selectedStatus}`"><span class="material-symbols-rounded" aria-hidden="true">{{ selectedStatus === 'running' ? 'play_arrow' : selectedStatus === 'unhealthy' ? 'warning' : 'hub' }}</span></span>
@@ -457,6 +475,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .process-map-page {
+  height: auto;
   --map-cyan: #62e5d4;
   --map-violet: #9a8cff;
   --map-amber: #f0bf6a;
@@ -500,7 +519,7 @@ onBeforeUnmount(() => {
 .map-message { margin: 0; padding: .6rem .9rem; color: var(--app-text-muted); font-size: .78rem; }
 .map-error { color: var(--map-rose); background: color-mix(in srgb, var(--map-rose) 9%, transparent); }
 .map-error button { display: inline; padding: 0 .25rem; color: var(--map-cyan); text-decoration: underline; }
-.map-canvas-scroll { overflow: auto; overscroll-behavior: contain; scrollbar-color: var(--app-border) transparent; }
+.map-canvas-scroll { overflow-x: auto; overflow-y: visible; overscroll-behavior-x: contain; scrollbar-color: var(--app-border) transparent; }
 .process-map-svg { display: block; width: 100%; min-width: 760px; height: auto; color: var(--app-text); }
 .map-ground { fill: #081521; stroke: #1b3444; stroke-width: 1; }
 .map-grid-line { stroke: #21404c; stroke-opacity: .3; stroke-width: 1; }
@@ -523,9 +542,12 @@ onBeforeUnmount(() => {
 .service-node-shell { fill: #102333; stroke: #285164; stroke-width: 1.15; transition: fill .18s ease, stroke .18s ease, filter .18s ease; }
 .service-node:hover .service-node-shell, .node-selected .service-node-shell { fill: #163144; stroke: var(--map-cyan); stroke-width: 1.7; filter: drop-shadow(0 0 8px rgb(98 229 212 / 24%)); }
 .service-node:focus-visible .service-node-shell { stroke: #fff; stroke-width: 2.5; }
-.service-node-label { fill: #e4edf4; font-size: 12px; font-weight: 650; }
-.service-node-state { fill: #95aebb; font-size: 9px; }
-.service-node-key { fill: #688895; font-size: 8px; }
+.service-node-label { fill: #e4edf4; font-size: 13px; font-weight: 650; }
+.service-node-state { fill: #b0c2cf; font-size: 10px; }
+.service-node-key { fill: #91aab8; font-size: 10px; }
+.map-node-brand { display: grid; width: 38px; height: 38px; place-items: center; padding: 6px; border-radius: 9px; background: #edf2f8; color: #475569; }
+.map-node-brand img { display: block; width: 100%; height: 100%; object-fit: contain; transition: transform .22s ease, filter .22s ease; }
+.service-node:hover .map-node-brand img, .node-selected .map-node-brand img { transform: scale(1.12) rotate(-3deg); filter: drop-shadow(0 0 5px rgb(98 229 212 / 45%)); }
 .service-node-dot { fill: #8493a3; }
 .node-running .service-node-dot, .state-running { fill: var(--map-cyan); color: var(--map-cyan); }
 .node-idle .service-node-dot, .state-idle { fill: #76c9b2; color: #76c9b2; }
@@ -541,7 +563,7 @@ onBeforeUnmount(() => {
 .legend-line { width: 1.2rem; height: 0; border-top: 2px solid var(--map-violet); }
 .soft-line { border-top-style: dashed; border-color: #8d98b6; }
 .mobile-service-list { display: none; }
-.service-inspector { display: flex; flex-direction: column; padding: 1.15rem; }
+.service-inspector { display: flex; flex-direction: column; min-height: 28rem; padding: 1.15rem; }
 .inspector-heading { display: flex; align-items: center; gap: .8rem; }
 .inspector-orb { display: grid; place-items: center; width: 2.8rem; height: 2.8rem; flex: none; border: 1px solid color-mix(in srgb, var(--map-cyan) 45%, transparent); border-radius: 50%; color: var(--map-cyan); background: color-mix(in srgb, var(--map-cyan) 9%, var(--app-bg)); }
 .inspector-orb.state-unhealthy { color: var(--map-rose); border-color: color-mix(in srgb, var(--map-rose) 45%, transparent); }
@@ -585,12 +607,17 @@ onBeforeUnmount(() => {
 @keyframes map-flow { to { stroke-dashoffset: -52; } }
 @keyframes hub-pulse { 0% { opacity: .75; transform: scale(.9); transform-origin: 550px 122px; } 70%, 100% { opacity: 0; transform: scale(1.35); transform-origin: 550px 122px; } }
 @keyframes refresh-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .network-live .network-bus, .network-live .network-spine, .edge-live, .network-live .hub-halo { animation: none; }
+  .service-node-shell, .map-node-brand img { transition: none; }
+}
 @media (max-width: 1100px) {
   .map-workspace { grid-template-columns: minmax(0, 1fr); }
   .map-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .map-heading { flex-wrap: wrap; }
   .map-summary .summary-cell { padding-inline: .7rem; }
 }
+.map-mobile-view-toggle { display: none; }
 @media (max-width: 760px) {
   .process-map-page { padding: .9rem; }
   .map-heading { align-items: flex-start; flex-direction: column; gap: .8rem; }
@@ -599,15 +626,23 @@ onBeforeUnmount(() => {
   .summary-cell:nth-child(odd) { border-left: 0; }
   .summary-cell:nth-child(n+3) { border-top: 1px solid var(--app-border-soft); }
   .map-workspace { grid-template-columns: 1fr; }
-  .process-map-svg, .map-canvas-scroll { display: none; }
-  .mobile-service-list { display: grid; gap: .45rem; max-height: 24rem; overflow: auto; padding: .65rem; }
+  .map-mobile-view-toggle { display: grid; grid-template-columns: 1fr 1fr; gap: .3rem; padding: .45rem; border-bottom: 1px solid var(--app-border-soft); }
+  .map-mobile-view-toggle button { min-height: 2.5rem; border-radius: .6rem; color: var(--app-text-muted); font-size: .78rem; }
+  .map-mobile-view-toggle button[aria-pressed='true'] { color: var(--map-cyan); background: color-mix(in srgb, var(--map-cyan) 12%, var(--app-bg)); }
+  .map-mobile-view-toggle { display: grid; }
+  .process-map-svg { min-width: 760px; }
+  .map-canvas-scroll { display: none; }
+  .map-canvas-scroll--active { display: block; }
+  .mobile-service-list { display: none; gap: .45rem; padding: .65rem; }
+  .mobile-service-list--active { display: grid; }
+  .mobile-service-list h2 { margin: .2rem .25rem .25rem; font-size: .8rem; font-weight: 650; color: var(--app-text-muted); }
   .mobile-service-list button { display: flex; align-items: center; justify-content: flex-start; gap: .7rem; min-width: 0; padding: .65rem; border: 1px solid var(--app-border-soft); border-radius: .7rem; background: var(--app-bg); text-align: left; }
   .mobile-service-list button.mobile-node-selected { border-color: var(--map-cyan); background: color-mix(in srgb, var(--map-cyan) 8%, var(--app-bg)); }
   .mobile-node-copy { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: .12rem; }
   .mobile-node-copy strong { overflow: hidden; color: var(--app-text); font-size: .8rem; text-overflow: ellipsis; white-space: nowrap; }
   .mobile-node-copy small, .mobile-node-state { color: var(--app-text-faint); font-size: .68rem; }
   .mobile-node-state { flex: none; }
-  .service-inspector { min-height: 18rem; }
+  .service-inspector { min-height: 0; }
 }
 @media (max-width: 520px) {
   .map-toolbar { flex-wrap: wrap; }

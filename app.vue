@@ -1,5 +1,6 @@
 <script setup>
 import { provide } from 'vue'
+import { useLocalStorage } from '@vueuse/core'
 import { useProcessesStore } from "~/stores/processes.js";
 import { useLogsStore } from "~/stores/logs.js";
 import { useMetricsStore } from "~/stores/metrics.js";
@@ -22,6 +23,7 @@ import NoticePreferencesStatus from '~/components/NoticePreferencesStatus.vue'
 const processesStore = useProcessesStore()
 const logsStore = useLogsStore()
 const metricsStore = useMetricsStore()
+const minimalMode = useLocalStorage('dumb.minimalMode', false)
 const statusStore = useStatusStore()
 const authStore = useAuthStore()
 const noticePreferences = useNoticePreferencesStore()
@@ -82,11 +84,11 @@ const logRequestFailure = (message, error, endpoint) => {
 }
 
 const canPollStartupStatus = () => startupStatusMounted && import.meta.client
-  && document.visibilityState !== 'hidden' && !['/login', '/setup'].includes(route.path)
+  && !minimalMode.value && document.visibilityState !== 'hidden' && !['/login', '/setup'].includes(route.path)
   && (!authStore.isAuthEnabled || authStore.isAuthenticated)
 
 const syncStartupPolling = () => {
-  const enabled = canPollStartupStatus() && startupLifecycleSupported.value !== false
+  const enabled = !minimalMode.value && canPollStartupStatus() && startupLifecycleSupported.value !== false
     && shouldPollStartupStatus(startupStatus.value)
   if (!enabled && startupRefreshTimer) {
     clearInterval(startupRefreshTimer)
@@ -270,7 +272,33 @@ const refreshMetricsSnapshot = async () => {
 
 onMounted(async () => {
   startupStatusMounted = true
-  startupFreshnessTimer = setInterval(() => { startupProofNow.value = Date.now() }, 1000)
+  watch(minimalMode, enabled => {
+    const appDataAllowed = !['/login', '/setup'].includes(route.path)
+      && (!authStore.isAuthEnabled || authStore.isAuthenticated)
+    if (enabled) {
+      // Service health is essential for the dashboard; keep it at a low rate.
+      if (appDataAllowed) statusStore.resume({ interval: 30, health: false })
+      metricsStore.disconnect()
+      clearInterval(metricsRefreshTimer)
+      metricsRefreshTimer = null
+      clearInterval(rcloneOptimizerRefreshTimer)
+      rcloneOptimizerRefreshTimer = null
+      clearInterval(startupRefreshTimer)
+      startupRefreshTimer = null
+      clearInterval(startupFreshnessTimer)
+      startupFreshnessTimer = null
+    } else {
+      if (appDataAllowed) statusStore.resume({ interval: 2, health: true })
+      if (startupStatusMounted) {
+        startupFreshnessTimer = setInterval(() => { startupProofNow.value = Date.now() }, 1000)
+        void refreshMetricsSnapshot()
+        metricsRefreshTimer = setInterval(refreshMetricsSnapshot, metricsPollMs)
+        if (rcloneOptimizerSupported.value) rcloneOptimizerRefreshTimer = setInterval(refreshRcloneOptimizerJobs, 5000)
+        syncStartupPolling()
+      }
+    }
+  }, { immediate: true })
+  if (!minimalMode.value) startupFreshnessTimer = setInterval(() => { startupProofNow.value = Date.now() }, 1000)
   document.addEventListener('visibilitychange', handleStartupVisibilityChange)
   initAppearance()
 
@@ -296,12 +324,8 @@ onMounted(async () => {
 
   // Start the shared stream early so dashboard cards do not each fetch their
   // own copy of service health while the rest of the shell loads.
-  statusStore.resume({ interval: 2, health: true })
-  void noticePreferences.ensureLoaded()
-
-  // Start the shared status stream before the dashboard mounts service cards.
-  // Cards can use its initial snapshot instead of issuing one HTTP request each.
-  statusStore.resume({ interval: 2, health: true })
+  statusStore.resume({ interval: minimalMode.value ? 30 : 2, health: !minimalMode.value })
+  if (!minimalMode.value) void noticePreferences.ensureLoaded()
 
   try {
     await processesStore.getProcesses()
@@ -309,12 +333,12 @@ onMounted(async () => {
     logRequestFailure('Could not load services.', err, '/api/process')
   }
 
-  await refreshStartupStatus()
+  if (!minimalMode.value) await refreshStartupStatus()
   try {
     const { data: capabilities } = await axios.get('/api/process/capabilities', { timeout: 15000 })
     rcloneOptimizerSupported.value = capabilities?.rclone_optimizer_infinidysk === true
       || capabilities?.rclone_optimizer_nzbdav === true
-    if (rcloneOptimizerSupported.value) {
+    if (rcloneOptimizerSupported.value && !minimalMode.value) {
       await refreshRcloneOptimizerJobs()
       rcloneOptimizerRefreshTimer = setInterval(refreshRcloneOptimizerJobs, 5000)
     }
@@ -322,17 +346,17 @@ onMounted(async () => {
     logRequestFailure('Could not check optional background features.', err, '/api/process/capabilities')
   }
 
-  syncStartupPolling()
+  if (!minimalMode.value) syncStartupPolling()
 
-  try {
+  if (!minimalMode.value) try {
     await logsStore.getAllLogs()
   } catch (err) {
     logRequestFailure('Could not load logs.', err, '/api/logs')
   }
 
   // Keep app-level alert context without a global metrics websocket.
-  await refreshMetricsSnapshot()
-  if (!metricsRefreshTimer) {
+  if (!minimalMode.value) await refreshMetricsSnapshot()
+  if (!minimalMode.value && !metricsRefreshTimer) {
     metricsRefreshTimer = setInterval(() => {
       refreshMetricsSnapshot()
     }, metricsPollMs)

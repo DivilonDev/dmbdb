@@ -5,6 +5,7 @@ import {PROCESS_STATUS, SERVICE_ACTIONS} from "~/constants/enums.js";
 import {performServiceAction} from "~/composables/serviceActions.js";
 import { extractRestartInfo } from "~/helper/restartInfo.js";
 import { useConfigStore } from "~/stores/config.js";
+import { serviceBrandUrl } from '~/helper/serviceBrands.js'
 import { formatBytes, resourceColorClass } from "~/helper/formatMetrics.js";
 import {
   normalizeServiceHealthStatus,
@@ -28,6 +29,7 @@ const props = defineProps({
   canMoveUp: { type: Boolean, default: false },
   canMoveDown: { type: Boolean, default: false },
   reorderBusy: { type: Boolean, default: false },
+  touchReorderUnlocked: { type: Boolean, default: false },
   updateStatus: { type: Object, default: null },
   updateLoading: { type: Boolean, default: false },
   uiLaunchUrl: { type: String, default: '' },
@@ -74,6 +76,8 @@ const serviceIcon = computed(() => {
   if (/^(dumb|dmb)/.test(key)) return 'hub'
   return 'deployed_code'
 })
+const serviceLogoFailed = ref(false)
+const serviceLogoUrl = computed(() => serviceLogoFailed.value ? '' : serviceBrandUrl(props.process))
 const showServiceControls = computed(() => !isApiService.value)
 const statusDotClass = computed(() => {
   if (displayStatus.value === PROCESS_STATUS.RUNNING) {
@@ -307,7 +311,10 @@ watch(() => props.process?.process_name, () => {
       @click="goToService"
     >
       <span class="service-tile__identity">
-        <span class="service-tile__symbol material-symbols-rounded" aria-hidden="true">{{ serviceIcon }}</span>
+        <span class="service-tile__symbol" aria-hidden="true">
+          <img v-if="serviceLogoUrl" :src="serviceLogoUrl" alt="" loading="lazy" decoding="async" @error="serviceLogoFailed = true" />
+          <span v-else class="material-symbols-rounded">{{ serviceIcon }}</span>
+        </span>
         <span class="service-tile__name">{{ process.process_name }}</span>
         <span v-if="loading" class="material-symbols-rounded service-tile__loading animate-spin" aria-label="Refreshing status">cached</span>
       </span>
@@ -364,7 +371,7 @@ watch(() => props.process?.process_name, () => {
       :aria-busy="reorderBusy ? 'true' : undefined"
     >
       <span
-        v-if="showDragHandle"
+        v-if="showDragHandle && touchReorderUnlocked"
         class="material-symbols-rounded service-tile__drag-handle"
         title="Drag to reorder tiles"
         aria-hidden="true"

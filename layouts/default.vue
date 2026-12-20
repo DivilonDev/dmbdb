@@ -8,6 +8,7 @@ const mobile = useMediaQuery('(max-width: 767px)')
 const processesStore = useProcessesStore()
 const sideBar = ref(!mobile.value)
 const sidebarToggle = ref(null)
+const navigationContent = ref(null)
 watch(mobile, small => { sideBar.value = !small })
 const toggleSideBar = async (value) => {
   sideBar.value = value ?? !sideBar.value
@@ -22,8 +23,29 @@ const route = useRoute()
 // only show sidebar when *not* on the onboarding page
 const showSidebar = computed(() => !route.path.startsWith('/onboarding'))
 const drawerOpen = computed(() => showSidebar.value && mobile.value && sideBar.value)
+watch(drawerOpen, open => {
+  if (import.meta.client) document.body.style.overflow = open ? 'hidden' : ''
+  if (open) nextTick(() => navigationContent.value?.querySelector('a, button, input')?.focus({ preventScroll: true }))
+})
+const onDrawerKeydown = event => {
+  if (!drawerOpen.value) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    toggleSideBar(false)
+    return
+  }
+  if (event.key === 'Tab') {
+    const items = [...(navigationContent.value?.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])') || [])]
+      .filter(item => item.offsetParent !== null)
+    if (!items.length) return
+    const first = items[0], last = items[items.length - 1]
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() }
+  }
+}
 
 const metricsStore = useMetricsStore()
+const minimalMode = useLocalStorage('dumb.minimalMode', false)
 const alertsEnabled = useLocalStorage('metrics.alertsEnabled', true)
 const cpuWarnThreshold = useLocalStorage('metrics.cpuWarnThreshold', 85)
 const memWarnThreshold = useLocalStorage('metrics.memWarnThreshold', 85)
@@ -110,14 +132,15 @@ const startSplitResize = (event) => {
 
 onUnmounted(() => {
   onSplitResizeEnd()
+  document.body.style.overflow = ''
 })
 </script>
 
 <template>
-  <div class="h-full max-h-full relative antialiased">
-    <div class="flex flex-col md:flex-row w-full h-full max-h-full overflow-hidden min-w-0">
-      <div v-if="drawerOpen" aria-hidden="true" class="absolute inset-0 z-30 bg-black/55" @click="toggleSideBar(false)" />
-      <div v-if="showSidebar" class="navigation" :class="{ 'navigation--open': sideBar }">
+  <div class="min-h-dvh relative antialiased">
+    <div class="flex flex-col md:flex-row w-full min-h-dvh min-w-0">
+      <div v-if="drawerOpen" aria-hidden="true" class="drawer-scrim" @click="toggleSideBar(false)" />
+      <div v-if="showSidebar" class="navigation" :class="{ 'navigation--open': sideBar, 'navigation--drawer': drawerOpen }" @keydown="onDrawerKeydown">
         <button
           ref="sidebarToggle"
           type="button"
@@ -135,19 +158,21 @@ onUnmounted(() => {
           <img src="/images/dumb-logo.png" alt="" width="26" height="26" />
           {{ processesStore.projectName }}
         </NuxtLink>
-        <SideBar v-if="sideBar" @toggleSideBar="toggleSideBar" />
+        <div v-if="sideBar" ref="navigationContent" class="navigation-content" :role="drawerOpen ? 'dialog' : undefined" :aria-modal="drawerOpen ? 'true' : undefined" :aria-label="drawerOpen ? 'Navigation menu' : undefined">
+          <SideBar @toggleSideBar="toggleSideBar" />
+        </div>
       </div>
 
       <!-- Main Content -->
-      <div class="flex-1 min-h-0 flex flex-col min-w-0" :inert="drawerOpen">
+      <div class="flex-1 min-h-0 flex flex-col min-w-0" :inert="drawerOpen" :data-minimal-mode="minimalMode ? 'true' : null">
         <div v-if="globalAlerts.length" class="px-4 md:px-8 pt-2">
           <div class="rounded border border-amber-600/50 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
             <span class="font-semibold">System alerts:</span>
             <span class="ml-2">{{ globalAlerts.join(' · ') }}</span>
           </div>
         </div>
-        <div class="flex-1 min-h-0 flex overflow-hidden min-w-0" ref="splitContainer">
-          <div class="flex-1 min-h-0 overflow-y-auto overflow-x-auto no-scrollbar min-w-0">
+        <div class="flex-1 min-h-0 flex min-w-0" ref="splitContainer">
+          <div class="flex-1 min-w-0">
             <slot />
           </div>
           <div
@@ -192,10 +217,14 @@ onUnmounted(() => {
   background: var(--app-bg-soft);
   border-right: 1px solid var(--app-border-soft);
 }
+.drawer-scrim { position: fixed; inset: 0; z-index: 29; background: rgb(2 8 23 / 68%); backdrop-filter: blur(2px); }
+.navigation-content { height: 100%; }
+.navigation--drawer .navigation-content { overflow-y: auto; overscroll-behavior: contain; }
 .navigation--open {
   width: min(16rem, 90vw);
   border: none;
 }
+.navigation--drawer { position: fixed; inset: 0 auto 0 0; z-index: 30; height: 100dvh; box-shadow: 20px 0 60px rgb(0 0 0 / 30%); }
 .navigation-toggle {
   position: absolute;
   top: 1.25rem;

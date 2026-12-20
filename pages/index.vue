@@ -45,6 +45,7 @@ const configStore = useConfigStore()
 const uiStore = useUiStore()
 const statusStore = useStatusStore()
 const geekMetricsStore = useGeekMetricsStore()
+const minimalMode = useLocalStorage('dumb.minimalMode', false)
 const authStore = useAuthStore()
 const authService = authRepository()
 const { processService, configService } = useService()
@@ -80,6 +81,7 @@ let protectionReturnFocus = null
 let dashboardPageActive = true
 const installCacheStatus = ref(null)
 const installCacheLoading = ref(false)
+const installCacheError = ref('')
 const installCacheAction = ref('')
 const installCacheCleanupScope = ref('legacy')
 const installCacheLimitGib = ref(25)
@@ -210,12 +212,14 @@ const formatBytes = (value) => {
 const refreshInstallCacheStatus = async () => {
   if (!installCacheSupported.value) return
   installCacheLoading.value = true
+  installCacheError.value = ''
   try {
     installCacheStatus.value = await processService.getInstallCacheStatus()
     if (!installCacheLimitDirty.value) {
       installCacheLimitGib.value = installCacheLimitGibFromStatus(installCacheStatus.value)
     }
   } catch (error) {
+    installCacheError.value = errorMessage(error, 'Could not load install cache status. Retry to refresh this panel.')
     console.warn('Install cache status is unavailable:', error)
   } finally {
     installCacheLoading.value = false
@@ -954,24 +958,29 @@ watch(enabledProcesses, (next) => {
   displayedProcesses.value = [...(next || [])]
 }, { immediate: true })
 
-watch(geekModeEnabled, (enabled) => {
-  if (enabled) geekMetricsStore.startPolling(5000)
+watch([geekModeEnabled, minimalMode], ([enabled, minimal]) => {
+  if (enabled && !minimal) geekMetricsStore.startPolling(5000)
   else geekMetricsStore.stopPolling()
 }, { immediate: true })
+
+const syncDashboardUpdatePolling = () => {
+  if (dashboardUpdateRefreshTimer) clearInterval(dashboardUpdateRefreshTimer)
+  dashboardUpdateRefreshTimer = null
+  if (minimalMode.value || !dashboardPageActive) return
+  initializeDashboardUpdates()
+  dashboardUpdateRefreshTimer = setInterval(() => {
+    if (dashboardUpdatesSupported.value && !dashboardUpdateBusy.value && !updateInventoryLoading.value) {
+      refreshDashboardUpdateInventory(true)
+    }
+  }, 60_000)
+}
+
+watch(minimalMode, syncDashboardUpdatePolling)
 
 onMounted(() => {
   configStore.loadAutoRestartPolicy()
   uiStore.loadSidebarPreferences()
-  initializeDashboardUpdates()
-  dashboardUpdateRefreshTimer = setInterval(() => {
-    if (
-      dashboardUpdatesSupported.value
-      && !dashboardUpdateBusy.value
-      && !updateInventoryLoading.value
-    ) {
-      refreshDashboardUpdateInventory(true)
-    }
-  }, 60_000)
+  syncDashboardUpdatePolling()
 })
 
 onUnmounted(() => {
@@ -1037,8 +1046,8 @@ onUnmounted(() => {
       <div>
         <h2 class="text-xl font-semibold">Your media stack</h2>
         <p v-if="inventoryViewState === 'ready'" class="dashboard-reorder-hint">
-          <span class="hidden md:inline">Drag or use the arrows to reorder services.</span>
-          <span class="md:hidden">{{ touchReorderUnlocked ? 'Drag the handles to reorder.' : 'Use the arrows or enable touch reordering.' }}</span>
+          <span class="hidden md:inline">Use the arrows to reorder services.</span>
+          <span class="md:hidden">{{ touchReorderUnlocked ? 'Touch reorder is on. Drag a handle to move a service.' : 'Touch reorder is locked. Use the arrows to move services.' }}</span>
         </p>
       </div>
       <div class="dashboard-header__actions flex flex-wrap items-center gap-2">
@@ -1061,25 +1070,26 @@ onUnmounted(() => {
             {{ availableUpdateCount }}
           </span>
         </button>
-        <button
-          class="dashboard-action md:hidden" :aria-pressed="touchReorderUnlocked"
-          :title="touchReorderUnlocked ? 'Lock touch reordering' : 'Unlock touch reordering'"
-          @click="toggleTouchReorderLock"
-        >
-          <span aria-hidden="true" class="material-symbols-rounded !text-[18px]">
-            {{ touchReorderUnlocked ? 'lock_open' : 'lock' }}
-          </span>
-          <span>{{ touchReorderUnlocked ? 'Reorder On' : 'Reorder Off' }}</span>
-        </button>
-        <button
-          class="dashboard-action"
-          :aria-pressed="splitViewEnabled" @click="toggleSplitView"
-        >
-          <span aria-hidden="true" class="material-symbols-rounded !text-[18px]">
-            {{ splitViewEnabled ? 'splitscreen' : 'splitscreen_right' }}
-          </span>
-          <span>{{ splitViewEnabled ? 'Exit Split' : 'Split View' }}</span>
-        </button>
+        <details class="dashboard-secondary-actions">
+          <summary class="dashboard-action" aria-label="More dashboard actions">
+            <span aria-hidden="true" class="material-symbols-rounded !text-[18px]">more_horiz</span>
+            <span>More</span>
+          </summary>
+          <div class="dashboard-secondary-actions__menu">
+            <button
+              class="dashboard-action md:hidden" :aria-pressed="touchReorderUnlocked"
+              :title="touchReorderUnlocked ? 'Lock touch reordering' : 'Unlock touch reordering'"
+              @click="toggleTouchReorderLock"
+            >
+              <span aria-hidden="true" class="material-symbols-rounded !text-[18px]">{{ touchReorderUnlocked ? 'lock_open' : 'lock' }}</span>
+              <span>{{ touchReorderUnlocked ? 'Lock touch reorder' : 'Enable touch reorder' }}</span>
+            </button>
+            <button class="dashboard-action" :aria-pressed="splitViewEnabled" @click="toggleSplitView">
+              <span aria-hidden="true" class="material-symbols-rounded !text-[18px]">{{ splitViewEnabled ? 'splitscreen' : 'splitscreen_right' }}</span>
+              <span>{{ splitViewEnabled ? 'Exit Split' : 'Split View' }}</span>
+            </button>
+          </div>
+        </details>
       </div>
     </div>
 
@@ -1181,6 +1191,7 @@ onUnmounted(() => {
           :geek-metrics="geekModeEnabled ? geekMetricsStore.metricsByProcessName[service.process_name] : null"
           :database-health="geekModeEnabled ? geekMetricsStore.databaseHealthByProcessName[service.process_name] : null"
           :show-drag-handle="true"
+          :touch-reorder-unlocked="touchReorderUnlocked"
           :reorder-enabled="true"
           :can-move-up="serviceIndex > 0"
           :can-move-down="serviceIndex < displayedProcesses.length - 1"
@@ -1281,6 +1292,11 @@ onUnmounted(() => {
               DUMB verifies cached downloads and compiled artifacts before use. Invalid entries are quarantined and rebuilt; active runtimes, configuration, databases, and media are outside this cache.
             </p>
             <div v-if="installCacheLoading" class="text-slate-300">Loading cache status...</div>
+            <div v-if="installCacheError" class="workflow-inline-issue" role="alert" aria-live="polite">
+              <span class="material-symbols-rounded" aria-hidden="true">error</span>
+              <span class="min-w-0 flex-1">Install cache status failed: {{ installCacheError }}</span>
+              <button type="button" class="dashboard-action" :disabled="installCacheLoading" @click="refreshInstallCacheStatus">Retry</button>
+            </div>
             <template v-else-if="installCacheStatus">
               <div
                 v-if="installCacheStatus.using_fallback"

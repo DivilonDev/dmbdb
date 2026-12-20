@@ -63,10 +63,26 @@ async function openMap(t, mobile = false) {
   await page.goto('http://fixture.invalid/process-map')
   await page.addStyleTag({ content: styles })
   await page.addScriptTag({ content: bundle, type: 'module' })
+  await page.waitForFunction(() => window.requests?.length === 1)
   await respond(page, 0, 'Seerr Main', seerrGraph)
   await page.locator('.dependency-edge').waitFor({ state: 'attached' })
   return page
 }
+
+test('the whole map page can scroll on desktop and mobile', async t => {
+  for (const mobile of [false, true]) {
+    const page = await openMap(t, mobile)
+    await page.evaluate(() => {
+      document.body.style.minHeight = '1300px'
+      document.documentElement.style.minHeight = '1300px'
+    })
+    const initial = await page.evaluate(() => scrollY)
+    assert.ok(await page.evaluate(() => document.documentElement.scrollHeight > innerHeight), 'the page content must extend beyond the viewport')
+    await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight))
+    assert.ok(await page.waitForFunction(y => scrollY > y, initial).then(() => true))
+    assert.ok(await page.evaluate(() => scrollY + innerHeight >= document.documentElement.scrollHeight - 2))
+  }
+})
 
 test('switching services clears old relationships during loading and failure, and retry replaces them', async t => {
   const page = await openMap(t)
@@ -172,6 +188,12 @@ test('mobile list supports filtering, empty results and touch selection', async 
   assert.equal(await page.locator('.process-map-svg').isVisible(), false)
   const list = page.locator('.mobile-service-list')
   await list.waitFor()
+  await page.getByRole('button', { name: 'Relationship map' }).click()
+  assert.equal(await page.locator('.process-map-svg').isVisible(), true)
+  assert.equal(await list.isVisible(), false)
+  await page.getByRole('button', { name: 'Service list' }).click()
+  assert.equal(await page.locator('.process-map-svg').isVisible(), false)
+  assert.equal(await list.isVisible(), true)
   const filter = page.getByRole('searchbox', { name: 'Filter services' })
   await filter.fill('STORAGE')
   assert.equal(await page.locator('.inspector-links').count(), 0)

@@ -16,11 +16,20 @@ const { step, coreServices, submitting } = storeToRefs(store)
 // current service key for conditional disabling
 const currentServiceKey = computed(() => store.currentServiceKey)
 const supportsOptionalOnly = computed(() => store._capabilities?.optional_only_onboarding === true)
+const skipError = ref('')
+const skipping = ref(false)
 
 // skip onboarding function
 async function skipOnboarding() {
-  await store.skip()
-  await navigateTo('/')
+  if (skipping.value) return
+  skipping.value = true
+  skipError.value = ''
+  try {
+    await store.skip()
+    await navigateTo('/')
+  } catch (error) {
+    skipError.value = error?.message || 'Could not skip onboarding. Your configuration is still available; retry or continue setup.'
+  } finally { skipping.value = false }
 }
 
 // riven_frontend origin
@@ -88,6 +97,7 @@ watch(() => store.currentWizardStep.id, () => {
 const isReview = computed(() => store.currentWizardStep.id === 'review')
 const isProgress = computed(() => store.currentWizardStep.id === 'progress')
 const isTerminal = computed(() => ['result', 'error'].includes(store.currentWizardStep.id))
+const failedStepLabel = computed(() => store.wizardSteps.find(entry => entry.id === store.failedStepId)?.label || '')
 const nextLabel = computed(() => store.currentWizardStep.id !== 'arrangement' ? 'Next' : store.wizardSteps[step.value]?.id === 'review' ? 'Review setup' : 'Continue setup')
 const debridEntry = computed(() => store.debridCoreServices[store.currentWizardStep.providerIndex])
 const nextBlocked = computed(() => (
@@ -138,8 +148,17 @@ async function leaveSetup(destination = '/') {
         <ol class="step-track" aria-label="Setup progress">
             <li v-for="(entry, i) in store.wizardSteps" :key="entry.id" :title="entry.label"
                 :aria-label="entry.label" :aria-current="i === step - 1 ? 'step' : undefined"
-                :class="{ complete: i < step - 1 }" />
+                :data-step-label="entry.label"
+                :class="{ complete: i < step - 1, failed: entry.id === store.failedStepId }" />
         </ol>
+
+        <div v-if="store.failedStepId || skipError" class="workflow-issue" role="alert" aria-live="polite">
+          <span class="workflow-issue__signal" aria-hidden="true"><span class="material-symbols-rounded">error</span></span>
+          <div class="workflow-issue__copy">
+            <strong>{{ skipError ? 'Skip onboarding failed' : `Setup paused at ${failedStepLabel || 'the current step'}` }}</strong>
+            <span>{{ skipError || store.navigationError || (store.failedStepId === 'preflight' ? store.preflightError : store.currentWizardStep.id === 'error' ? 'Service startup failed. Review the details below, then check the configuration and retry.' : 'This step could not continue. Your previous choices are still available.') }}</span>
+          </div>
+        </div>
 
         <div class="wizard-panel">
         <Suspense>
@@ -157,7 +176,7 @@ async function leaveSetup(destination = '/') {
         <p v-if="store.navigationError" role="alert" class="mt-4 text-amber-200">{{ store.navigationError }}</p>
         </div>
         <footer class="wizard-actions flex flex-wrap justify-between gap-3">
-            <button v-if="step === 1" @click="skipOnboarding" class="px-4 py-2 bg-gray-600 text-white rounded">Skip Onboarding</button>
+            <button v-if="step === 1" :disabled="skipping" @click="skipOnboarding" class="px-4 py-2 bg-gray-600 text-white rounded">{{ skipping ? 'Skipping…' : 'Skip Onboarding' }}</button>
             <button v-else-if="!isProgress && !isTerminal" @click="store.back()" :disabled="submitting" class="px-4 py-2 bg-gray-700 text-white rounded">Back</button>
             <button v-if="!isReview && !isProgress && !isTerminal" @click="store.next()" :disabled="nextBlocked" class="px-4 py-2 bg-indigo-600 text-white rounded disabled:opacity-50">{{ nextLabel }}</button>
             <button v-if="isReview" @click="store.submit()" :disabled="startBlocked" class="px-4 py-2 bg-green-700 text-white rounded disabled:opacity-50">{{ submitting ? 'Starting…' : 'Start services' }}</button>
@@ -205,6 +224,11 @@ async function leaveSetup(destination = '/') {
 }
 .step-track .complete { background: color-mix(in srgb, var(--signal) 55%, var(--line)); }
 .step-track [aria-current] { background: var(--signal); flex-grow: 2; }
+.step-track .failed { position: relative; background: var(--app-danger); box-shadow: 0 0 0 2px color-mix(in srgb, var(--app-danger) 22%, transparent); }
+.workflow-issue { display: flex; align-items: flex-start; gap: .75rem; margin: 0 0 1rem; padding: .8rem 1rem; border: 1px solid color-mix(in srgb, var(--app-danger) 45%, var(--line)); border-radius: .8rem; background: color-mix(in srgb, var(--app-danger) 9%, var(--app-surface)); }
+.workflow-issue__signal { position: relative; display: grid; width: 2rem; height: 2rem; flex: none; place-items: center; border-radius: 50%; color: var(--app-danger); background: color-mix(in srgb, var(--app-danger) 14%, var(--app-surface)); }
+.workflow-issue__copy { display: grid; gap: .2rem; min-width: 0; color: var(--app-text-muted); font-size: .78rem; line-height: 1.45; }
+.workflow-issue__copy strong { color: var(--app-text); font-size: .85rem; }
 .wizard-panel {
   background: var(--app-surface);
   border: 1px solid var(--line);
@@ -289,7 +313,11 @@ async function leaveSetup(destination = '/') {
 }
 @media (prefers-reduced-motion: no-preference) {
   .step-track li { transition: background-color 200ms ease, flex-grow 200ms ease; }
+  .step-track .failed { animation: failure-track-pulse 1.8s ease-in-out infinite; }
+  .workflow-issue__signal::after { position: absolute; inset: -.2rem; border: 1px solid currentColor; border-radius: inherit; content: ''; animation: failure-ring 1.8s ease-out infinite; }
   .wizard :deep(.guided-options label) { transition: border-color 140ms ease, background-color 140ms ease; }
+  @keyframes failure-track-pulse { 50% { filter: brightness(1.35); box-shadow: 0 0 0 4px color-mix(in srgb, var(--app-danger) 12%, transparent); } }
+  @keyframes failure-ring { to { opacity: 0; transform: scale(1.45); } }
 }
 @media (prefers-reduced-motion: reduce) {
   .wizard :deep(*) { animation: none !important; transition: none !important; }

@@ -13,6 +13,7 @@ const { processService } = useService()
 
 const showAllServices = useLocalStorage('sidebar.showAllServices', false)
 const compactMode = useLocalStorage('sidebar.compactMode', false)
+const minimalMode = useLocalStorage('dumb.minimalMode', false)
 const toolsOpen = useLocalStorage('sidebar.toolsOpen', false)
 const autoHideOnNavigation = useLocalStorage('sidebar.autoHideOnNavigation', true)
 const servicesDropdown = ref(true)
@@ -438,6 +439,11 @@ watch([
         <span class="material-symbols-rounded !text-[20px]" aria-hidden="true">space_dashboard</span>
         Dashboard
       </NuxtLink>
+      <button class="nav-item" type="button" role="switch" :aria-checked="minimalMode" @click="minimalMode = !minimalMode">
+        <span class="material-symbols-rounded !text-[20px]" aria-hidden="true">memory</span>
+        <span class="flex-1 text-left">Minimal mode</span>
+        <span class="text-[.68rem] text-slate-400">{{ minimalMode ? 'On' : 'Off' }}</span>
+      </button>
       <NuxtLink :to="{ name: 'process-map' }" active-class="sidebar-service-link--active" class="nav-item" @click="closeSidebar">
         <span class="material-symbols-rounded !text-[20px]" aria-hidden="true">device_hub</span>
         Live service map
@@ -473,8 +479,6 @@ watch([
             </button>
 
             <div v-if="toolsOpen" class="p-2 border-t border-slate-700/70">
-              <Input v-model="serviceSearch" aria-label="Filter services" type="text" placeholder="Filter services..." class="mb-2" />
-
               <div class="grid grid-cols-2 gap-1 mb-2">
                 <button
                   v-for="item in quickFilterItems"
@@ -535,6 +539,13 @@ watch([
 
             </div>
           </div>
+
+          <label class="sidebar-service-search">
+            <span class="material-symbols-rounded" aria-hidden="true">search</span>
+            <span class="sr-only">Filter services</span>
+            <input v-model="serviceSearch" type="search" placeholder="Find a service" />
+            <span class="sidebar-result-count">{{ services.length }}</span>
+          </label>
 
           <NuxtLink
             v-for="service in services"
@@ -616,7 +627,7 @@ watch([
               <span class="text-xs text-slate-500">{{ service.config_key }}</span>
             </span>
           </div>
-          <div v-if="!paletteItems.length" class="text-sm text-slate-500 px-2 py-4">
+              <div v-if="!paletteItems.length" class="text-sm text-slate-500 px-2 py-4">
             No matching services.
           </div>
         </div>
