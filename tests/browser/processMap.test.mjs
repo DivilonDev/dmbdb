@@ -36,6 +36,7 @@ const bundle = await buildVueComponentHarness(`
 const seerrGraph = {
   nodes: [{ id: 'Seerr Main' }, { id: 'Plex Media Server' }, { id: 'Remote provider' }],
   edges: [{ source: 'Seerr Main', target: 'Plex Media Server', strength: 'soft_linkage' }],
+  updated_at: '2026-12-20T07:00:00Z',
 }
 
 async function respond(page, index, expectedName, graph) {
@@ -109,6 +110,61 @@ test('a late response cannot overwrite a selection restored from the cache with 
   assert.equal(await seerr.getAttribute('aria-pressed'), 'true')
   assert.equal(await page.locator('.dependency-edge').count(), 1)
   assert.equal(await page.locator('.inspector-title h2').innerText(), 'Seerr Main')
+})
+
+test('refreshes stale relationships when the page regains focus and keeps the last graph visible', async t => {
+  const page = await openMap(t)
+  const links = page.getByRole('list', { name: 'Visible relationships' })
+  assert.match(await links.textContent(), /Seerr Main\s*→\s*uses\s*Plex Media Server/)
+  await page.getByText(/^Links checked at /).waitFor()
+
+  assert.equal(await page.evaluate(() => {
+    window.dispatchEvent(new Event('focus'))
+    return window.requests.length
+  }), 1)
+
+  const baseTime = await page.evaluate(() => Date.now())
+  await page.evaluate(now => {
+    Date.now = () => now + 6 * 60 * 1000
+    window.dispatchEvent(new Event('focus'))
+  }, baseTime)
+
+  await page.waitForFunction(() => window.requests.length === 2)
+  await page.getByText(/Refreshing relationships for Seerr Main/).waitFor()
+  assert.match(await links.textContent(), /Seerr Main\s*→\s*uses\s*Plex Media Server/)
+  await respond(page, 1, 'Seerr Main', {
+    nodes: [{ id: 'Seerr Main' }, { id: 'Archive' }],
+    edges: [{ source: 'Seerr Main', target: 'Archive', strength: 'soft_linkage' }],
+    updated_at: '2026-12-20T08:00:00Z',
+  })
+
+  await page.getByText(/Seerr Main\s*→\s*uses\s*Archive/).waitFor()
+  assert.doesNotMatch(await links.textContent(), /Plex Media Server/)
+  await page.getByText(/^Links checked at /).waitFor()
+})
+
+test('retries a failed stale relationship refresh when the page regains focus again', async t => {
+  const page = await openMap(t)
+  const links = page.getByRole('list', { name: 'Visible relationships' })
+  const baseTime = await page.evaluate(() => Date.now())
+  await page.evaluate(now => {
+    Date.now = () => now + 6 * 60 * 1000
+    window.dispatchEvent(new Event('focus'))
+  }, baseTime)
+
+  await page.waitForFunction(() => window.requests.length === 2)
+  await respond(page, 1, 'Seerr Main', null)
+  await page.getByText(/Could not refresh links/).waitFor()
+  assert.match(await links.textContent(), /Seerr Main\s*→\s*uses\s*Plex Media Server/)
+
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await page.waitForFunction(() => window.requests.length === 3)
+  await respond(page, 2, 'Seerr Main', {
+    nodes: [{ id: 'Seerr Main' }, { id: 'Archive' }],
+    edges: [{ source: 'Seerr Main', target: 'Archive', strength: 'soft_linkage' }],
+    updated_at: '2026-12-20T08:00:00Z',
+  })
+  await page.getByText(/Seerr Main\s*→\s*uses\s*Archive/).waitFor()
 })
 
 test('mobile list supports filtering, empty results and touch selection', async t => {
