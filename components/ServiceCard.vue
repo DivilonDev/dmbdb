@@ -6,7 +6,6 @@ import {performServiceAction} from "~/composables/serviceActions.js";
 import { extractRestartInfo } from "~/helper/restartInfo.js";
 import { useConfigStore } from "~/stores/config.js";
 import { formatBytes, resourceColorClass } from "~/helper/formatMetrics.js";
-import { shouldFetchInitialServiceStatus } from "~/helper/dashboardStatus.js";
 import {
   normalizeServiceHealthStatus,
   serviceHealthLabel,
@@ -31,6 +30,7 @@ const props = defineProps({
   reorderBusy: { type: Boolean, default: false },
   updateStatus: { type: Object, default: null },
   updateLoading: { type: Boolean, default: false },
+  uiLaunchUrl: { type: String, default: '' },
 })
 const emit = defineEmits(['drag-handle-touchstart', 'install-update', 'move-service-up', 'move-service-down'])
 
@@ -220,14 +220,15 @@ const databaseHealthBadgeClass = computed(() => ({
 const databaseHealthBadgeLabel = computed(() => {
   const pressure = String(props.databaseHealth?.pressure || 'unknown')
   const label = pressure.charAt(0).toUpperCase() + pressure.slice(1)
-  const score = Number(props.databaseHealth?.score)
+  const score = props.databaseHealth?.score == null ? NaN : Number(props.databaseHealth.score)
   return `DB ${label}${Number.isFinite(score) ? ` ${score}` : ''}`
 })
 const databaseHealthTitle = computed(() => {
   if (!props.databaseHealth) return ''
+  const score = props.databaseHealth.score == null ? NaN : Number(props.databaseHealth.score)
   const parts = [
     `Database Health: ${props.databaseHealth.pressure || 'unknown'}`,
-    `Score: ${Number.isFinite(Number(props.databaseHealth.score)) ? Number(props.databaseHealth.score) : '-'}/100`,
+    `Score: ${Number.isFinite(score) ? score : '-'}/100`,
   ]
   if (props.databaseHealth.provider) parts.push(`Provider: ${props.databaseHealth.provider}`)
   if (props.databaseHealth.mode) parts.push(`Mode: ${props.databaseHealth.mode}`)
@@ -249,6 +250,10 @@ const resolveAutoRestartAllowed = async () => {
 const updateStatus = async () => {
   try {
     const data = await processService.fetchProcessStatusDetails(props.process.process_name, { includeHealth: true })
+    statusStore.setStatusForService?.({
+      ...data,
+      process_name: data?.process_name || props.process.process_name,
+    })
     status.value = data.status
     health.value = data.healthy
     healthStatus.value = data.health_status
@@ -281,13 +286,6 @@ const goToService = () => {
 }
 
 onMounted(() => {
-  if (shouldFetchInitialServiceStatus(
-    statusStore.status,
-    props.process?.process_name,
-    statusStore.statusByName,
-  )) {
-    updateStatus();
-  }
   resolveAutoRestartAllowed();
 })
 
@@ -412,6 +410,25 @@ watch(() => props.process?.process_name, () => {
       </template>
 
       <span class="flex-1" />
+      <VTooltip v-if="uiLaunchUrl">
+        <a
+          :href="uiLaunchUrl"
+          target="_blank"
+          rel="noopener noreferrer"
+          :aria-label="`Open ${process.process_name} in New Tab`"
+          :title="`Open ${process.process_name} in New Tab`"
+          class="service-tile__action"
+          draggable="false"
+          data-service-launch
+          @click.stop
+          @pointerdown.stop
+          @touchstart.stop
+          @dragstart.stop.prevent
+        >
+          <span class="material-symbols-rounded !text-[20px]" aria-hidden="true">open_in_new</span>
+        </a>
+        <template #popper>Open in New Tab</template>
+      </VTooltip>
       <template v-if="showServiceControls">
         <VTooltip>
           <button type="button" class="service-tile__action" :aria-label="`Start ${process.process_name}`" :disabled="displayStatus === PROCESS_STATUS.RUNNING || loading" @click="executeAction(SERVICE_ACTIONS.START)">

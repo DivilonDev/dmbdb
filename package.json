@@ -1,6 +1,6 @@
 {
   "name": "dmbdb",
-  "version": "1.93.0",
+  "version": "1.94.0",
   "description": "Nuxt dashboard for Distributed Unlimited Media Bridge service management, onboarding, logs, metrics, and embedded media application UIs",
   "homepage": "https://dumbarr.com/frontend/",
   "license": "GPL-3.0-only",
@@ -34,7 +34,7 @@
     "preinstall": "node scripts/check-node.cjs"
   },
   "dependencies": {
-    "@material-symbols/font-400": "^0.50.0",
+    "@material-symbols/font-400": "^0.51.0",
     "@parcel/watcher": "^2.6.0",
     "@pinia/nuxt": "^1.0.1",
     "@vueuse/core": "^15.1.0",
