@@ -114,26 +114,33 @@ const stackSummary = computed(() => {
 const dashboardLiveStatus = computed(() => {
   const connection = statusStore.status || 'disconnected'
   const fallback = statusStore.fallbackStatus || 'idle'
+  const liveConnectionPending = connection === 'connected' || connection === 'connecting'
   if (fallback === 'loading') {
     return { state: 'connecting', label: 'Loading service status from the API' }
   }
   if (connection === 'connected' && statusStore.hasSnapshot) {
     return { state: 'connected', label: 'Live service status connected' }
   }
+  if (fallback === 'complete') {
+    return liveConnectionPending
+      ? { state: 'connecting', label: 'Live connection pending; service status refreshed from the API' }
+      : { state: 'disconnected', label: 'Live feed offline; service status refreshed from the API' }
+  }
+  if (fallback === 'partial') {
+    return liveConnectionPending
+      ? { state: 'connecting', label: 'Live connection pending; some service statuses could not be refreshed' }
+      : { state: 'disconnected', label: 'Live feed offline; some service statuses could not be refreshed' }
+  }
+  if (fallback === 'error') {
+    return liveConnectionPending
+      ? { state: 'connecting', label: 'Live connection pending; service status could not be refreshed' }
+      : { state: 'disconnected', label: 'Service status could not be refreshed' }
+  }
   if (connection === 'connected') {
     return { state: 'connecting', label: 'WebSocket connected; waiting for the first status snapshot' }
   }
   if (connection === 'connecting') {
     return { state: 'connecting', label: 'Connecting to live service status' }
-  }
-  if (fallback === 'complete') {
-    return { state: 'disconnected', label: 'Live feed offline; service status refreshed from the API' }
-  }
-  if (fallback === 'partial') {
-    return { state: 'disconnected', label: 'Live feed offline; some service statuses could not be refreshed' }
-  }
-  if (fallback === 'error') {
-    return { state: 'disconnected', label: 'Service status could not be refreshed' }
   }
   return {
     state: 'disconnected',
