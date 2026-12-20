@@ -1,18 +1,53 @@
-Service marks are included from their public upstream repositories and Simple Icons.
+# Service logo sources
 
-- plex.svg — https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/plex.svg
-- jellyfin.svg — https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/jellyfin.svg
-- emby.svg — https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/emby.svg
-- sonarr.svg — https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/sonarr.svg
-- radarr.svg — https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/radarr.svg
-- qbittorrent.svg — https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/qbittorrent.svg
-- audiobookshelf.svg — https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/audiobookshelf.svg
-- traefikproxy.svg — https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/traefikproxy.svg
-- lidarr.svg — https://raw.githubusercontent.com/Lidarr/Lidarr/develop/Logo/Lidarr.svg
-- readarr.svg — https://raw.githubusercontent.com/Readarr/Readarr/develop/Logo/Readarr.svg
-- prowlarr.svg — https://raw.githubusercontent.com/Prowlarr/Prowlarr/develop/Logo/Prowlarr.svg
-- bazarr.png — https://raw.githubusercontent.com/morpheus65535/bazarr/master/frontend/public/images/logo64.png
-- sabnzbd.svg — https://raw.githubusercontent.com/sabnzbd/sabnzbd/master/interfaces/Config/templates/staticcfg/images/logo-full.svg
-- clyde.svg — https://raw.githubusercontent.com/godver3/clyde/main/docs/brand/clyde-icon.svg
-- seerr.svg — https://raw.githubusercontent.com/seerr-team/seerr/develop/public/os_icon.svg
-- kavita.svg — https://raw.githubusercontent.com/Kareadita/Kavita/develop/Logo/kavita.svg
+Brand images are served locally so the dashboard and live map do not depend on third-party image hosts. The logos remain the property of their respective projects; source repositories and reported project licenses are listed below. The Simple Icons assets are recolored to `#8b97ab` for contrast on DUMB's dark service tiles.
+
+## Simple Icons (CC0-1.0)
+
+- `plex.svg` — [Plex](https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/plex.svg)
+- `jellyfin.svg` — [Jellyfin](https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/jellyfin.svg)
+- `emby.svg` — [Emby](https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/emby.svg)
+- `sonarr.svg` — [Sonarr](https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/sonarr.svg)
+- `radarr.svg` — [Radarr](https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/radarr.svg)
+- `qbittorrent.svg` — [qBittorrent](https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/qbittorrent.svg)
+- `audiobookshelf.svg` — [Audiobookshelf](https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/audiobookshelf.svg)
+- `traefikproxy.svg` — [Traefik Proxy](https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/traefikproxy.svg)
+- `authelia.svg` — [Authelia](https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/authelia.svg)
+- `cloudflare.svg` — [Cloudflare](https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/cloudflare.svg), used for Cloudflared
+- `rclone.svg` — [rclone](https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/rclone.svg)
+- `postgresql.svg` — [PostgreSQL](https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/postgresql.svg)
+
+Simple Icons license: [CC0-1.0](https://github.com/simple-icons/simple-icons/blob/develop/LICENSE.md).
+
+## Official project assets
+
+- `lidarr.svg` — [Lidarr](https://raw.githubusercontent.com/Lidarr/Lidarr/develop/Logo/Lidarr.svg) (GPL-3.0)
+- `readarr.svg` — [Readarr](https://raw.githubusercontent.com/Readarr/Readarr/develop/Logo/Readarr.svg) (GPL-3.0)
+- `prowlarr.svg` — [Prowlarr](https://raw.githubusercontent.com/Prowlarr/Prowlarr/develop/Logo/Prowlarr.svg) (GPL-3.0)
+- `bazarr.png` — [Bazarr](https://raw.githubusercontent.com/morpheus65535/bazarr/master/frontend/public/images/logo64.png) (GPL-3.0)
+- `sabnzbd.svg` — [SABnzbd](https://raw.githubusercontent.com/sabnzbd/sabnzbd/master/interfaces/Config/templates/staticcfg/images/logo-full.svg) (GPL-3.0)
+- `seerr.svg` — [Seerr](https://raw.githubusercontent.com/seerr-team/seerr/develop/public/os_icon.svg) (MIT)
+- `kavita.svg` — [Kavita](https://raw.githubusercontent.com/Kareadita/Kavita/develop/Logo/kavita.svg) (GPL-3.0)
+- `decypharr.png` — [Decypharr app icon](https://raw.githubusercontent.com/sirrobot01/decypharr/main/pkg/server/assets/images/favicon/android-chrome-192x192.png) (MIT)
+- `infinidysk.svg` — [InfiniDysk logo](https://raw.githubusercontent.com/infinidysk/infinidysk/main/ui/public/logo.svg) (MIT)
+- `pulsarr.svg` — [Pulsarr icon](https://raw.githubusercontent.com/jamcalli/Pulsarr/master/assets/icons/pulsarr.svg) (AGPL-3.0)
+- `maintainerr.svg` — [Maintainerr icon](https://raw.githubusercontent.com/Maintainerr/Maintainerr/development/apps/ui/public/logo_icon.svg) (MIT)
+- `aiostreams.png` — [AIOStreams app icon](https://raw.githubusercontent.com/Viren070/AIOStreams/main/packages/desktop/app/icons/aiostreams.png) (AGPL-3.0)
+- `altmount.png` — [AltMount app icon](https://raw.githubusercontent.com/kipsilabs/altmount/main/frontend/public/maskable-icon-512x512.png) (MIT)
+- `profilarr.svg` — [Profilarr logo](https://raw.githubusercontent.com/Dictionarry-Hub/profilarr/develop/src/lib/client/assets/logo.svg) (AGPL-3.0)
+- `neutarr.svg` — [NeutArr logo](https://raw.githubusercontent.com/I-am-PUID-0/NeutArr/dev/frontend/static/logo/neutarr.svg) (GPL-3.0)
+- `cleanuparr.png` — [Cleanuparr 128px icon](https://raw.githubusercontent.com/Cleanuparr/Cleanuparr/main/Logo/128.png) (GPL-3.0)
+- `riven.png` — [Riven frontend app icon](https://raw.githubusercontent.com/rivenmedia/riven-frontend/main/static/apple-touch-icon.png) (GPL-3.0)
+- `tautulli.svg` — [Tautulli circular logo](https://raw.githubusercontent.com/Tautulli/Tautulli/nightly/data/interfaces/default/images/logo-circle.svg) (GPL-3.0)
+- `kometa.png` — [Kometa project logo](https://raw.githubusercontent.com/Kometa-Team/Kometa/master/.github/logo.png) (MIT)
+- `navidrome.png` — [Navidrome app icon](https://raw.githubusercontent.com/Navidrome/navidrome/master/resources/logo-192x192.png) (GPL-3.0)
+- `chaptarr.png` — [Chaptarr 128px icon](https://raw.githubusercontent.com/Chaptarr/chaptarr/develop/Logo/128.png) (GPL-3.0)
+- `silo.png` — [Silo app icon](https://raw.githubusercontent.com/Silo-Server/silo-server/main/assets/icon.png) (AGPL-3.0)
+- `pgadmin.png` — [pgAdmin 4 128px logo](https://raw.githubusercontent.com/pgadmin-org/pgadmin4/master/docs/en_US/images/logo-128.png) (PostgreSQL License; see the upstream [LICENSE](https://github.com/pgadmin-org/pgadmin4/blob/master/LICENSE))
+
+## DUMB and local utility marks
+
+- `dumb-logo.png` — copy of the existing `../dumb-logo.png` DUMB project mark, placed here so service-card and map URLs use the same local logo path.
+- `cli-debrid.svg` — original abstract terminal/download symbol created for this interface because no distinct redistributable CLI Debrid mark was available. It is a neutral utility icon, not an upstream brand asset.
+
+No logo is mapped for `MediaStorm`, `Zilean`, or `Zurg`: their identified upstream repositories do not state a redistributable license for a logo asset. `Phalanx DB` is an internal companion process without a separate verified mark. These entries keep the neutral fallback icon.

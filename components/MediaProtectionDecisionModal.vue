@@ -80,9 +80,7 @@ const servers = computed(() => props.preflight?.media_servers || [])
 <style scoped>
 .media-protection-overlay { background: color-mix(in srgb, var(--app-panel-deep) 82%, transparent); backdrop-filter: blur(7px); }
 .media-protection-dialog { max-height: min(90dvh, 52rem); border-color: color-mix(in srgb, var(--app-warning) 42%, var(--app-border-soft)); border-radius: 1.15rem; background: var(--app-surface); color: var(--app-text); box-shadow: 0 28px 80px rgb(0 0 0 / 38%), inset 0 1px color-mix(in srgb, var(--app-text) 5%, transparent); }
-.media-protection-heading { border-bottom: 1px solid var(--app-border-soft); background: radial-gradient(ellipse at 2% 0%, color-mix(in srgb, var(--app-warning) 10%, transparent), transparent 68%), var(--app-surface); }
-.media-protection-heading h2 { margin: 0; color: var(--app-text); letter-spacing: -.02em; }
-.media-protection-heading p, .media-protection-muted { color: var(--app-text-muted); }
+.media-protection-muted { color: var(--app-text-muted); }
 .media-protection-content { scrollbar-color: var(--app-border) transparent; }
 .media-protection-server { min-width: 0; border-color: var(--app-border-soft); background: var(--app-bg-soft); color: var(--app-text); }
 .protection-state--busy { border-color: color-mix(in srgb, var(--app-danger) 42%, var(--app-border)); background: color-mix(in srgb, var(--app-danger) 9%, var(--app-surface)); color: var(--app-danger); }

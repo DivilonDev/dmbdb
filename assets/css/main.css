@@ -1046,6 +1046,8 @@ html, body { min-height: 100%; width: 100%; }
 }
 
 .service-tile {
+    position: relative;
+    isolation: isolate;
     display: grid;
     grid-template-rows: 1fr auto;
     min-width: 0;
@@ -1056,6 +1058,17 @@ html, body { min-height: 100%; width: 100%; }
     background: var(--app-surface);
     box-shadow: 0 3px 8px #00000008;
     transition: border-color 150ms ease, box-shadow 150ms ease, transform 150ms ease;
+}
+.service-tile > * { position: relative; z-index: 1; }
+.service-tile::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    border-radius: inherit;
+    background: radial-gradient(ellipse at 10% 18%, color-mix(in srgb, var(--service-motion-accent, var(--dashboard-signal)) 24%, transparent), transparent 60%);
+    opacity: .08;
+    pointer-events: none;
 }
 
 .service-tile:hover {
@@ -1103,6 +1116,9 @@ html, body { min-height: 100%; width: 100%; }
 .service-tile__symbol {
     display: grid;
     place-items: center;
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
     width: 2.35rem;
     height: 2.35rem;
     border-radius: .7rem;
@@ -1110,7 +1126,317 @@ html, body { min-height: 100%; width: 100%; }
     color: var(--dashboard-signal);
     background: color-mix(in srgb, var(--dashboard-signal) 11%, transparent);
 }
+.service-tile__symbol > :not(.service-tile__motion) { position: relative; z-index: 1; }
+.service-tile__motion { position: absolute; inset: 0; z-index: 0; border-radius: inherit; pointer-events: none; opacity: .68; }
+.service-tile__motion::before,
+.service-tile__motion::after { content: ''; position: absolute; border-radius: inherit; pointer-events: none; }
 .service-tile__symbol img { display: block; width: 1.65rem; height: 1.65rem; object-fit: contain; }
+
+@media (prefers-reduced-motion: no-preference) {
+    .service-tile[data-service-motion='library'] { --service-motion-accent: #38d7d0; }
+    .service-tile[data-service-motion='catalog'] { --service-motion-accent: #8b8bff; }
+    .service-tile[data-service-motion='discovery'] { --service-motion-accent: #38d7d0; }
+    .service-tile[data-service-motion='transfer'] { --service-motion-accent: #48d597; }
+    .service-tile[data-service-motion='bridge'] { --service-motion-accent: #52bfff; }
+    .service-tile[data-service-motion='data'] { --service-motion-accent: #f0b968; }
+    .service-tile[data-service-motion='platform'] { --service-motion-accent: #a78bfa; }
+
+    .service-tile::before {
+        opacity: .2;
+        animation: service-tile-card-aura 5.6s ease-in-out infinite;
+        animation-delay: var(--service-motion-delay, 0s);
+    }
+    .service-tile[data-service-motion='library']::before {
+        background: radial-gradient(ellipse at 0% 50%, color-mix(in srgb, var(--service-motion-accent) 28%, transparent), transparent 66%);
+        animation-duration: 5.3s;
+    }
+    .service-tile[data-service-motion='catalog']::before {
+        background: radial-gradient(ellipse at 100% 0%, color-mix(in srgb, var(--service-motion-accent) 27%, transparent), transparent 62%);
+        animation-duration: 4.5s;
+    }
+    .service-tile[data-service-motion='discovery']::before {
+        background: radial-gradient(ellipse at 100% 100%, color-mix(in srgb, var(--service-motion-accent) 28%, transparent), transparent 60%);
+        animation-duration: 4.1s;
+    }
+    .service-tile[data-service-motion='transfer']::before {
+        background: radial-gradient(ellipse at 25% 100%, color-mix(in srgb, var(--service-motion-accent) 30%, transparent), transparent 62%);
+        animation-duration: 3.8s;
+    }
+    .service-tile[data-service-motion='bridge']::before {
+        background: radial-gradient(ellipse at 85% 50%, color-mix(in srgb, var(--service-motion-accent) 28%, transparent), transparent 64%);
+        animation-duration: 6s;
+    }
+    .service-tile[data-service-motion='data']::before {
+        background: radial-gradient(ellipse at 50% 100%, color-mix(in srgb, var(--service-motion-accent) 26%, transparent), transparent 58%);
+        animation-duration: 5s;
+    }
+    .service-tile[data-service-motion='platform']::before {
+        background: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--service-motion-accent) 30%, transparent), transparent 62%);
+        animation-duration: 6.6s;
+    }
+
+    /* A larger, quiet service signature makes the animation readable at card size.
+       It sits below the content and controls and only animates composited properties. */
+    .service-tile::after {
+        content: '';
+        position: absolute;
+        z-index: 0;
+        top: -48%;
+        right: -3.2rem;
+        width: min(46%, 16rem);
+        aspect-ratio: 1;
+        border: 1px solid color-mix(in srgb, var(--service-motion-accent, var(--dashboard-signal)) 34%, transparent);
+        border-radius: 50%;
+        background:
+            radial-gradient(circle, transparent 0 39%, color-mix(in srgb, var(--service-motion-accent, var(--dashboard-signal)) 13%, transparent) 40% 41%, transparent 42% 60%, color-mix(in srgb, var(--service-motion-accent, var(--dashboard-signal)) 20%, transparent) 61% 62%, transparent 63%);
+        opacity: .36;
+        pointer-events: none;
+        transform-origin: center;
+        animation: service-tile-signature 6s ease-in-out infinite;
+        animation-delay: var(--service-motion-delay, 0s);
+    }
+    .service-tile[data-service-motion='library']::after {
+        background:
+            radial-gradient(circle, transparent 0 34%, color-mix(in srgb, var(--service-motion-accent) 20%, transparent) 35% 36%, transparent 37% 54%, color-mix(in srgb, var(--service-motion-accent) 34%, transparent) 55% 56%, transparent 57%);
+        animation-name: service-tile-library-signature;
+        animation-duration: 5.2s;
+    }
+    .service-tile[data-service-motion='catalog']::after {
+        border: 0;
+        background: conic-gradient(from 25deg, transparent 0 73%, color-mix(in srgb, var(--service-motion-accent) 34%, transparent) 81%, transparent 90%);
+        -webkit-mask: radial-gradient(circle, transparent 0 44%, #000 46% 52%, transparent 54%);
+        mask: radial-gradient(circle, transparent 0 44%, #000 46% 52%, transparent 54%);
+        animation-name: service-tile-catalog-signature;
+        animation-duration: 8s;
+        animation-timing-function: linear;
+    }
+    .service-tile[data-service-motion='discovery']::after {
+        border: 0;
+        border-radius: 0;
+        background:
+            radial-gradient(circle at 18% 28%, var(--service-motion-accent) 0 2px, transparent 3px),
+            radial-gradient(circle at 71% 21%, var(--service-motion-accent) 0 2px, transparent 3px),
+            radial-gradient(circle at 80% 72%, var(--service-motion-accent) 0 2px, transparent 3px),
+            radial-gradient(circle at 26% 82%, var(--service-motion-accent) 0 2px, transparent 3px),
+            linear-gradient(28deg, transparent 47%, color-mix(in srgb, var(--service-motion-accent) 32%, transparent) 48% 49%, transparent 50%);
+        animation-name: service-tile-discovery-signature;
+        animation-duration: 3.4s;
+    }
+    .service-tile[data-service-motion='transfer']::after {
+        top: -62%;
+        right: 12%;
+        width: 5rem;
+        height: 224%;
+        aspect-ratio: auto;
+        border: 0;
+        border-radius: 0;
+        background: repeating-linear-gradient(to bottom, transparent 0 9px, color-mix(in srgb, var(--service-motion-accent) 34%, transparent) 10px 12px, transparent 13px 22px);
+        animation-name: service-tile-transfer-signature;
+        animation-duration: 2.8s;
+        animation-timing-function: linear;
+    }
+    .service-tile[data-service-motion='bridge']::after {
+        top: -28%;
+        right: -1rem;
+        width: min(48%, 17rem);
+        aspect-ratio: 1.65;
+        background: transparent;
+        border-style: dashed;
+        animation-name: service-tile-bridge-signature;
+        animation-duration: 5.4s;
+    }
+    .service-tile[data-service-motion='data']::after {
+        top: -19%;
+        right: 1rem;
+        width: min(36%, 12rem);
+        aspect-ratio: 1.7;
+        border-radius: 50%;
+        background: repeating-linear-gradient(to bottom, transparent 0 13%, color-mix(in srgb, var(--service-motion-accent) 22%, transparent) 14% 16%, transparent 17% 30%);
+        animation-name: service-tile-data-signature;
+        animation-duration: 4.2s;
+    }
+    .service-tile[data-service-motion='platform']::after {
+        top: -49%;
+        right: -2rem;
+        border-style: dashed;
+        background: radial-gradient(circle, color-mix(in srgb, var(--service-motion-accent) 14%, transparent), transparent 52%);
+        animation-name: service-tile-platform-signature;
+        animation-duration: 11s;
+        animation-timing-function: linear;
+    }
+
+    /* Preserve each app's own brand color while sharing a motion family. */
+    .service-tile[data-service-motion-key='jellyfin'] { --service-motion-accent: #00a4dc; }
+    .service-tile[data-service-motion-key='plex'] { --service-motion-accent: #e5a00d; }
+    .service-tile[data-service-motion-key='emby'] { --service-motion-accent: #52b54b; }
+    .service-tile[data-service-motion-key='audiobookshelf'] { --service-motion-accent: #f19b38; }
+    .service-tile[data-service-motion-key='kavita'] { --service-motion-accent: #6650e8; }
+    .service-tile[data-service-motion-key='navidrome'] { --service-motion-accent: #c945f3; }
+    .service-tile[data-service-motion-key='radarr'] { --service-motion-accent: #f18a32; }
+    .service-tile[data-service-motion-key='sonarr'] { --service-motion-accent: #35c759; }
+    .service-tile[data-service-motion-key='lidarr'] { --service-motion-accent: #00b4f0; }
+    .service-tile[data-service-motion-key='readarr'] { --service-motion-accent: #5eae53; }
+    .service-tile[data-service-motion-key='whisparr'] { --service-motion-accent: #f45e9a; }
+    .service-tile[data-service-motion-key='prowlarr'] { --service-motion-accent: #e2b50e; }
+    .service-tile[data-service-motion-key='zilean'] { --service-motion-accent: #e34d59; }
+    .service-tile[data-service-motion-key='qbittorrent'] { --service-motion-accent: #2f67ba; }
+    .service-tile[data-service-motion-key='sabnzbd'] { --service-motion-accent: #198f50; }
+    .service-tile[data-service-motion-key='aiostreams'] { --service-motion-accent: #9b7bf7; }
+    .service-tile[data-service-motion-key='altmount'] { --service-motion-accent: #35c5d6; }
+    .service-tile[data-service-motion-key='authelia'] { --service-motion-accent: #ec6c2c; }
+    .service-tile[data-service-motion-key='chaptarr'] { --service-motion-accent: #d975e8; }
+    .service-tile[data-service-motion-key='cleanuparr'] { --service-motion-accent: #84cc16; }
+    .service-tile[data-service-motion-key='cloudflare'] { --service-motion-accent: #f38020; }
+    .service-tile[data-service-motion-key='cloudflared'] { --service-motion-accent: #f38020; }
+    .service-tile[data-service-motion-key='clidebrid'] { --service-motion-accent: #52bfff; }
+    .service-tile[data-service-motion-key='decypharr'] { --service-motion-accent: #19b9d1; }
+    .service-tile[data-service-motion-key='infinidysk'] { --service-motion-accent: #38bdf8; }
+    .service-tile[data-service-motion-key='kometa'] { --service-motion-accent: #e04a70; }
+    .service-tile[data-service-motion-key='maintainerr'] { --service-motion-accent: #a78bfa; }
+    .service-tile[data-service-motion-key='neutarr'] { --service-motion-accent: #38bdf8; }
+    .service-tile[data-service-motion-key='pgadmin'] { --service-motion-accent: #e3523b; }
+    .service-tile[data-service-motion-key='postgresql'] { --service-motion-accent: #336791; }
+    .service-tile[data-service-motion-key='postgres'] { --service-motion-accent: #336791; }
+    .service-tile[data-service-motion-key='profilarr'] { --service-motion-accent: #a78bfa; }
+    .service-tile[data-service-motion-key='pulsarr'] { --service-motion-accent: #ff4d8d; }
+    .service-tile[data-service-motion-key='rclone'] { --service-motion-accent: #3f8cff; }
+    .service-tile[data-service-motion-key='riven'] { --service-motion-accent: #4f80ff; }
+    .service-tile[data-service-motion-key='silo'] { --service-motion-accent: #48d597; }
+    .service-tile[data-service-motion-key='tautulli'] { --service-motion-accent: #ff6c5c; }
+    .service-tile[data-service-motion-key='dumb'] { --service-motion-accent: #38bdf8; }
+    .service-tile[data-service-motion-key='dumbfrontend'] { --service-motion-accent: #22d3ee; }
+
+    .service-tile__motion::before { inset: 12%; border: 1px solid color-mix(in srgb, var(--service-motion-accent, var(--dashboard-signal)) 68%, transparent); }
+    .service-tile__motion::after { inset: 24%; border: 1px solid color-mix(in srgb, var(--service-motion-accent, var(--dashboard-signal)) 44%, transparent); }
+
+    /* Media libraries: a calm playback pulse under the service mark. */
+    .service-tile[data-service-motion='library'] .service-tile__motion::before {
+        border-radius: 50%;
+        animation: service-tile-media-ring 3.8s ease-in-out infinite;
+        animation-delay: var(--service-motion-delay, 0s);
+    }
+    .service-tile[data-service-motion='library'] .service-tile__motion::after {
+        border-radius: 50%;
+        border-style: dashed;
+        opacity: .48;
+    }
+
+    /* Arr and catalogue apps: a rotating radar sweep. */
+    .service-tile[data-service-motion='catalog'] .service-tile__motion::before {
+        inset: 8%;
+        border: 0;
+        border-radius: 50%;
+        background: conic-gradient(from 25deg, transparent 0 72%, color-mix(in srgb, var(--service-motion-accent) 48%, transparent) 82%, transparent 92%);
+        -webkit-mask: radial-gradient(circle, transparent 0 48%, #000 53% 100%);
+        mask: radial-gradient(circle, transparent 0 48%, #000 53% 100%);
+        animation: service-tile-radar 5.2s linear infinite;
+        animation-delay: var(--service-motion-delay, 0s);
+    }
+    .service-tile[data-service-motion='catalog'] .service-tile__motion::after {
+        inset: 23%;
+        border-radius: 50%;
+        opacity: .38;
+    }
+
+    /* Indexers: a constellation of small, independently pulsing nodes. */
+    .service-tile[data-service-motion='discovery'] .service-tile__motion::before {
+        inset: 0;
+        border: 0;
+        background:
+            radial-gradient(circle at 22% 30%, var(--service-motion-accent) 0 1.5px, transparent 2px),
+            radial-gradient(circle at 70% 24%, var(--service-motion-accent) 0 1.5px, transparent 2px),
+            radial-gradient(circle at 77% 73%, var(--service-motion-accent) 0 1.5px, transparent 2px),
+            radial-gradient(circle at 28% 78%, var(--service-motion-accent) 0 1.5px, transparent 2px),
+            linear-gradient(28deg, transparent 47%, color-mix(in srgb, var(--service-motion-accent) 52%, transparent) 48% 49%, transparent 50%);
+        animation: service-tile-network 3s ease-in-out infinite;
+        animation-delay: var(--service-motion-delay, 0s);
+    }
+    .service-tile[data-service-motion='discovery'] .service-tile__motion::after {
+        inset: 39%;
+        border-radius: 50%;
+        background: var(--service-motion-accent);
+        box-shadow: 0 0 8px color-mix(in srgb, var(--service-motion-accent) 72%, transparent);
+        opacity: .56;
+    }
+
+    /* Download clients: data streams flow down through the icon well. */
+    .service-tile[data-service-motion='transfer'] .service-tile__motion::before {
+        inset: -35% 31%;
+        border: 0;
+        border-radius: 0;
+        background: repeating-linear-gradient(to bottom, transparent 0 6px, color-mix(in srgb, var(--service-motion-accent) 72%, transparent) 7px 8px, transparent 9px 14px);
+        animation: service-tile-download-flow 2.6s linear infinite;
+        animation-delay: var(--service-motion-delay, 0s);
+    }
+    .service-tile[data-service-motion='transfer'] .service-tile__motion::after {
+        inset: 23%;
+        border-radius: 50%;
+        opacity: .42;
+    }
+
+    /* Debrid and mount tools: paired links orbiting across a bridge. */
+    .service-tile[data-service-motion='bridge'] .service-tile__motion::before {
+        inset: 17% 7%;
+        border-radius: 50%;
+        border-width: 1.5px;
+        transform: rotate(-35deg);
+        animation: service-tile-bridge-orbit 4.4s ease-in-out infinite;
+        animation-delay: var(--service-motion-delay, 0s);
+    }
+    .service-tile[data-service-motion='bridge'] .service-tile__motion::after {
+        inset: 7% 18%;
+        border-radius: 50%;
+        border-style: dashed;
+        transform: rotate(35deg);
+        opacity: .42;
+    }
+
+    /* Databases: stacked layers breathe in sequence. */
+    .service-tile[data-service-motion='data'] .service-tile__motion::before {
+        inset: 20% 12%;
+        border-radius: 50%;
+        border-width: 1.5px;
+        animation: service-tile-db-stack 3.2s ease-in-out infinite;
+        animation-delay: var(--service-motion-delay, 0s);
+    }
+    .service-tile[data-service-motion='data'] .service-tile__motion::after {
+        inset: 35% 23%;
+        border-radius: 50%;
+        border-style: dashed;
+        opacity: .38;
+    }
+
+    /* DUMB, its frontend, and gateway tools: a softly rotating control halo. */
+    .service-tile[data-service-motion='platform'] .service-tile__motion::before {
+        border-radius: 50%;
+        border-style: dashed;
+        animation: service-tile-platform-orbit 7s linear infinite;
+        animation-delay: var(--service-motion-delay, 0s);
+    }
+    .service-tile[data-service-motion='platform'] .service-tile__motion::after {
+        inset: 34%;
+        border-radius: 50%;
+        background: color-mix(in srgb, var(--service-motion-accent) 25%, transparent);
+        opacity: .46;
+    }
+
+    @keyframes service-tile-media-ring { 0%, 100% { opacity: .26; transform: scale(.78); } 55% { opacity: .92; transform: scale(1.12); } }
+    @keyframes service-tile-card-aura { 0%, 100% { opacity: .08; transform: scale(.985); } 50% { opacity: .22; transform: scale(1.015); } }
+    @keyframes service-tile-radar { to { transform: rotate(360deg); } }
+    @keyframes service-tile-network { 0%, 100% { opacity: .3; transform: scale(.88); } 50% { opacity: .86; transform: scale(1.04); } }
+    @keyframes service-tile-download-flow { to { transform: translateY(14px); } }
+    @keyframes service-tile-bridge-orbit { 0%, 100% { opacity: .32; transform: rotate(-35deg) scale(.9); } 50% { opacity: .9; transform: rotate(35deg) scale(1.04); } }
+    @keyframes service-tile-db-stack { 0%, 100% { opacity: .24; transform: scaleY(.72); } 50% { opacity: .84; transform: scaleY(1.12); } }
+    @keyframes service-tile-platform-orbit { to { opacity: .38; transform: rotate(360deg); } }
+    @keyframes service-tile-signature { 0%, 100% { opacity: .22; transform: scale(.92) rotate(-4deg); } 50% { opacity: .58; transform: scale(1.04) rotate(4deg); } }
+    @keyframes service-tile-library-signature { 0%, 100% { opacity: .24; transform: scale(.89); } 50% { opacity: .66; transform: scale(1.07); } }
+    @keyframes service-tile-catalog-signature { 0%, 100% { opacity: .38; transform: rotate(0); } 50% { opacity: .56; transform: rotate(180deg); } }
+    @keyframes service-tile-discovery-signature { 0%, 100% { opacity: .2; transform: scale(.94); } 50% { opacity: .64; transform: scale(1.04); } }
+    @keyframes service-tile-transfer-signature { to { opacity: .5; transform: translateY(22px); } }
+    @keyframes service-tile-bridge-signature { 0%, 100% { opacity: .24; transform: rotate(-12deg) scale(.93); } 50% { opacity: .58; transform: rotate(12deg) scale(1.04); } }
+    @keyframes service-tile-data-signature { 0%, 100% { opacity: .2; transform: scaleY(.82); } 50% { opacity: .56; transform: scaleY(1.08); } }
+    @keyframes service-tile-platform-signature { to { opacity: .5; transform: rotate(360deg); } }
+}
 .service-tile__status {
     display: inline-flex;
     align-items: center;
@@ -1372,6 +1698,13 @@ html, body { min-height: 100%; width: 100%; }
 .dumb-panel--quiet { background: var(--app-bg-soft); box-shadow: none; }
 .dumb-panel--inset { background: var(--app-panel-deep); box-shadow: inset 0 1px 3px rgb(0 0 0 / 12%); }
 .dumb-panel-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; color: var(--app-text); }
+.media-protection-heading {
+    border-bottom: 1px solid var(--app-border-soft);
+    background-color: var(--app-surface);
+    background-image: radial-gradient(ellipse at 2% 0%, color-mix(in srgb, var(--app-warning) 10%, transparent), transparent 68%);
+}
+.media-protection-heading h2 { margin: 0; color: var(--app-text); letter-spacing: -.02em; }
+.media-protection-heading > p { color: var(--app-text-muted); }
 
 .dumb-control {
     min-width: 0;

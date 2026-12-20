@@ -67,7 +67,7 @@ const isApiService = computed(() => {
 const serviceIcon = computed(() => {
   const key = normalizeName(props.process.config_key || props.process.process_name)
   if (/^(plex|jellyfin|emby|silo)/.test(key)) return 'play_circle'
-  if (/^(radarr|riven|clyde)/.test(key)) return 'movie'
+  if (/^(radarr|riven)/.test(key)) return 'movie'
   if (/^sonarr/.test(key)) return 'tv'
   if (/^(lidarr|navidrome)/.test(key)) return 'headphones'
   if (/^(postgres|redis|maria)/.test(key)) return 'database'
@@ -78,6 +78,24 @@ const serviceIcon = computed(() => {
 })
 const serviceLogoFailed = ref(false)
 const serviceLogoUrl = computed(() => serviceLogoFailed.value ? '' : serviceBrandUrl(props.process))
+const serviceMotionKey = computed(() => normalizeName(props.process?.config_key || props.process?.process_name))
+const serviceMotionFamily = computed(() => {
+  const key = serviceMotionKey.value
+  if (/^(jellyfin|plex|emby|silo|audiobookshelf|kavita|navidrome|kometa|pulsarr|tautulli)/.test(key)) return 'library'
+  if (/^(sonarr|radarr|lidarr|readarr|whisparr|bazarr|chaptarr|cleanuparr|neutarr|seerr|overseerr|jellyseerr|maintainerr|profilarr)/.test(key)) return 'catalog'
+  if (/^(prowlarr|zilean|flaresolverr|jackett)/.test(key)) return 'discovery'
+  if (/^(sabnzbd|qbittorrent|transmission|deluge|aria2|slskd|rclone)/.test(key)) return 'transfer'
+  if (/^(riven|decypharr|altmount|infinidysk|clidebrid|aiostreams|zurg)/.test(key)) return 'bridge'
+  if (/^(postgres|redis|mariadb|mysql|sqlite|pgadmin)/.test(key)) return 'data'
+  return 'platform'
+})
+const serviceMotionStyle = computed(() => {
+  // Give each tile its own phase so the dashboard does not pulse in lockstep.
+  const key = serviceMotionKey.value
+  let hash = 0
+  for (const char of key) hash = ((hash << 5) - hash + char.charCodeAt(0)) | 0
+  return { '--service-motion-delay': `${-(Math.abs(hash) % 18) / 10}s` }
+})
 const showServiceControls = computed(() => !isApiService.value)
 const statusDotClass = computed(() => {
   if (displayStatus.value === PROCESS_STATUS.RUNNING) {
@@ -303,6 +321,8 @@ watch(() => props.process?.process_name, () => {
     class="service-tile"
     :data-service-status="displayStatus"
     :data-health-status="displayHealthStatus || 'unknown'"
+    :data-service-motion="serviceMotionFamily"
+    :data-service-motion-key="serviceMotionKey"
   >
     <button
       type="button"
@@ -312,6 +332,7 @@ watch(() => props.process?.process_name, () => {
     >
       <span class="service-tile__identity">
         <span class="service-tile__symbol" aria-hidden="true">
+          <span class="service-tile__motion" :style="serviceMotionStyle" />
           <img v-if="serviceLogoUrl" :src="serviceLogoUrl" alt="" loading="lazy" decoding="async" @error="serviceLogoFailed = true" />
           <span v-else class="material-symbols-rounded">{{ serviceIcon }}</span>
         </span>

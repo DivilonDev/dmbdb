@@ -4,7 +4,18 @@ export const SERVICE_BRAND_ICONS = Object.freeze({
   bazarr: 'bazarr.png', overseerr: 'seerr.svg', jellyseerr: 'seerr.svg', seerr: 'seerr.svg',
   qbittorrent: 'qbittorrent.svg', sabnzbd: 'sabnzbd.svg',
   audiobookshelf: 'audiobookshelf.svg', traefik_proxy_admin: 'traefikproxy.svg',
-  cli_debrid: 'clyde.svg', clyde: 'clyde.svg', kavita: 'kavita.svg',
+  // DUMB's own logo belongs on its API and frontend tiles.
+  dumb: 'dumb-logo.png', dumb_api_service: 'dumb-logo.png', dumb_frontend: 'dumb-logo.png',
+  api_service: 'dumb-logo.png', frontend: 'dumb-logo.png',
+  traefik: 'traefikproxy.svg', cloudflared: 'cloudflare.svg', authelia: 'authelia.svg',
+  cli_debrid: 'cli-debrid.svg',
+  decypharr: 'decypharr.png', infinidysk: 'infinidysk.svg',
+  pulsarr: 'pulsarr.svg', maintainerr: 'maintainerr.svg', aiostreams: 'aiostreams.png',
+  altmount: 'altmount.png', profilarr: 'profilarr.svg', neutarr: 'neutarr.svg',
+  cleanuparr: 'cleanuparr.png', riven: 'riven.png', riven_backend: 'riven.png', riven_frontend: 'riven.png',
+  tautulli: 'tautulli.svg', kometa: 'kometa.png', navidrome: 'navidrome.png',
+  chaptarr: 'chaptarr.png', silo: 'silo.png', pgadmin: 'pgadmin.png', postgresql: 'postgresql.svg', postgres: 'postgresql.svg',
+  rclone: 'rclone.svg', kavita: 'kavita.svg',
 })
 
 const normalize = value => String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '')

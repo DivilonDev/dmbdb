@@ -290,7 +290,7 @@ const logLevelChoicesFor = (value) => {
 }
 const displayServiceName = computed(() => {
   const base = (serviceKey.value || parentName.value || 'service').split('::', 1)[0]
-  return base === 'cli_debrid' ? 'Clyde (formerly CLI Debrid)' : base
+  return base === 'cli_debrid' ? 'CLI Debrid' : base
 })
 const displayInstanceName = computed(() => {
   const key = serviceKey.value || parentName.value || ''
@@ -620,8 +620,8 @@ const mountTypeOptions = [
         </div>
 
         <div v-if="isCliDebrid" class="dumb-panel dumb-panel--quiet mb-4 rounded border border-[var(--app-accent)] bg-[var(--app-bg-soft)] p-3 text-sm text-[var(--app-accent)]">
-          <p>Clyde is the new name for CLI Debrid. Keep your current source selection, or use the release, branch and exact commit controls below when DUMB provides them.</p>
-          <p v-if="'mount_backend' in metadata" class="mt-2">Mount choices select the support DUMB manages. They do not change the mount configuration inside Clyde.</p>
+          <p>Keep the current CLI Debrid source selection, or use the release, branch and exact commit controls below when DUMB provides them.</p>
+          <p v-if="'mount_backend' in metadata" class="mt-2">Mount choices select the support DUMB manages. They do not change the mount configuration inside CLI Debrid.</p>
         </div>
 
         <!-- Riven Frontend-specific controls -->

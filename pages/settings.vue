@@ -279,7 +279,7 @@ const getContributors = async () => {
     const repoUrl = githubRepo.value.replace('https://github.com/', '')
     const [repo1, repo2] = await Promise.all([
       axios.get(`https://api.github.com/repos/${repoUrl}/contributors`),
-      axios.get('https://api.github.com/repos/nicocapalbo/dmbdb/contributors'),
+      axios.get('https://api.github.com/repos/divicioso/dmbdb/contributors'),
     ])
     const merged = [...repo1.data, ...repo2.data]
     contributorsList.value = Array.from(
