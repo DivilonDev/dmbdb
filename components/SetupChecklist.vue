@@ -42,7 +42,7 @@ watch(groups, value => {
 function toggleGroup(event, key) {
   if (event.target.open) { openGroup.value = key; openAction.value = '' }
   else if (openGroup.value === key) {
-    const resolved = status.value === 'attention' && setupWalkthroughOutcome(actions.value.find(action => action.id === openAction.value)).resolved
+    const resolved = ['attention', 'configured'].includes(status.value) && setupWalkthroughOutcome(actions.value.find(action => action.id === openAction.value)).resolved
     openGroup.value = ''
     openAction.value = ''
     if (resolved) nextTick(() => { if (!openGroup.value) statusControl.value?.focus() })
@@ -51,7 +51,7 @@ function toggleGroup(event, key) {
 function toggleAction(event, id) {
   if (event.target.open) openAction.value = id
   else if (openAction.value === id) {
-    const resolved = status.value === 'attention' && setupWalkthroughOutcome(actions.value.find(action => action.id === id)).resolved
+    const resolved = ['attention', 'configured'].includes(status.value) && setupWalkthroughOutcome(actions.value.find(action => action.id === id)).resolved
     openAction.value = ''
     if (resolved) nextTick(() => { if (!openAction.value) statusControl.value?.focus() })
   }

@@ -87,7 +87,7 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
       assert.equal(await group.evaluate(element => element.open), true)
       assert.equal(await panel.locator('[data-setup-group]').count(), 1)
       const saved = await expandSetupTask(page, 'saved-unchecked')
-      await saved.getByText('Configuration saved; automatic verification unavailable', { exact: true }).waitFor()
+      await saved.getByText('Configuration saved; not rechecked', { exact: true }).waitFor()
       await panel.getByLabel('Task status', { exact: true }).selectOption('attention')
       const failed = await expandSetupTask(page, 'failed-check')
       assert.equal(await saved.evaluate(element => element.open), false)
@@ -171,7 +171,7 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
   test(name + ': a successful recheck stays open for review and closing it restores filter focus', { timeout: 30000 }, async () => {
     const values = input()
     values.run.actions = [
-      task('resolve-me', 'sonarr', { source: 'sonarr.Series', instance_key: 'Series', label: 'Check the Series connection', automation: 'automatic', execution: 'applied' }),
+      task('resolve-me', 'sonarr', { source: 'sonarr.Series', instance_key: 'Series', label: 'Check the Series connection', automation: 'automatic', execution: 'waiting_input' }),
       task('still-needed', 'sonarr', { source: 'sonarr.Series', instance_key: 'Series', label: 'Choose the Series library folder' }),
     ]
     values.actionResults = { 'resolve-me': { recheck: { action: { execution: 'already_present', verification: 'passed' } } } }
@@ -201,7 +201,7 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
 
   test(name + ': closing an app group releases its resolved result and restores filter focus', { timeout: 30000 }, async () => {
     const values = input()
-    values.run.actions = [task('group-result', 'sonarr', { source: 'sonarr.Series', instance_key: 'Series', label: 'Check the final Series connection', automation: 'automatic', execution: 'applied' })]
+    values.run.actions = [task('group-result', 'sonarr', { source: 'sonarr.Series', instance_key: 'Series', label: 'Check the final Series connection', automation: 'automatic', execution: 'waiting_input' })]
     values.actionResults = { 'group-result': { recheck: { action: { execution: 'already_present', verification: 'passed' } } } }
     const { browser, page, errors } = await open(type, values)
     try {
@@ -226,6 +226,7 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
   for (const destination of ['another task', 'another app']) {
     test(name + ': switching directly from a resolved result to ' + destination + ' preserves the new summary focus', { timeout: 30000 }, async () => {
       const values = input()
+      values.run.actions.find(action => action.id === 'saved-unchecked').execution = 'waiting_input'
       values.actionResults = { 'saved-unchecked': { recheck: { action: { execution: 'already_present', verification: 'passed' } } } }
       const { browser, page, errors } = await open(type, values)
       try {

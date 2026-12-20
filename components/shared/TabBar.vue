@@ -80,7 +80,7 @@ onBeforeUnmount(() => resizeObserver?.disconnect())
     <div
       ref="scroller"
       class="dumb-tablist no-scrollbar -mb-px overscroll-x-contain scroll-smooth"
-      role="tablist"
+      role="group"
       aria-label="Service sections"
       @scroll.passive="updateScrollState"
     >
@@ -88,9 +88,8 @@ onBeforeUnmount(() => resizeObserver?.disconnect())
         v-for="(option,index) in optionList"
         :key="index"
         type="button"
-        role="tab"
         :data-selected="(option?.value ?? index) === selectedTab"
-        :aria-selected="(option?.value ?? index) === selectedTab"
+        :aria-pressed="(option?.value ?? index) === selectedTab"
         :disabled="option.disabled"
         class="dumb-tab"
         @click="!option.disabled && toggleTab(option?.value ?? index)"
