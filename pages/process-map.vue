@@ -16,6 +16,7 @@ const selectedProcessName = ref('')
 const searchQuery = ref('')
 const showDisabled = ref(true)
 const graphCache = new Map()
+const GRAPH_CACHE_TTL_MS = 5 * 60 * 1000
 let graphRequestId = 0
 
 const services = computed(() => processesStore.getProcessesList || [])
@@ -73,6 +74,29 @@ const selectedStatus = computed(() => selectedNode.value?.state || 'unknown')
 const selectedLinks = computed(() => dependencyEdges.value.filter(
   (edge) => edge.source === selectedProcessName.value || edge.target === selectedProcessName.value
 ))
+const graphCheckedAt = computed(() => {
+  const timestamp = graph.value?.updated_at
+  if (!timestamp) return ''
+  const date = new Date(timestamp)
+  if (Number.isNaN(date.getTime())) return ''
+  return new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(date)
+})
+const graphLoadingMessage = computed(() => graph.value
+  ? `Refreshing relationships for ${selectedProcessName.value}…`
+  : `Resolving relationships for ${selectedProcessName.value}…`)
+const inspectorDescription = computed(() => {
+  if (graphError.value) {
+    return graph.value
+      ? 'The last loaded relationships remain visible. Retry to refresh them.'
+      : 'Relationship details are unavailable. Retry to load them.'
+  }
+  if (graphLoading.value) {
+    return graph.value
+      ? 'DUMB is refreshing this service’s relationships.'
+      : 'DUMB is resolving this service’s dependencies.'
+  }
+  return 'Select another node to inspect its dependency path.'
+})
 const relatedCount = computed(() => {
   const names = new Set(graph.value?.nodes.map(node => node?.process_name || node?.id).filter(Boolean))
   names.delete(selectedProcessName.value)
@@ -110,20 +134,30 @@ const shortLabel = (value) => {
 }
 const isServiceEnabled = (service) => service?.enabled === true
   || String(service?.enabled ?? service?.config?.enabled ?? '').toLowerCase() === 'true'
+const graphCacheIsFresh = (snapshot) => {
+  const age = Date.now() - Number(snapshot?.fetched_at)
+  return Number.isFinite(age) && age >= 0 && age < GRAPH_CACHE_TTL_MS
+}
 
-const loadGraph = async (processName, { force = false } = {}) => {
+const loadGraph = async (processName, { force = false, preserveCache = false } = {}) => {
   const requestId = ++graphRequestId
-  graph.value = null
+  const cached = processName ? graphCache.get(processName) : null
   graphError.value = ''
   if (force) graphCache.delete(processName)
   if (!processName) {
+    graph.value = null
     graphLoading.value = false
     return
   }
-  if (!force && graphCache.has(processName)) {
-    graph.value = graphCache.get(processName)
-    graphLoading.value = false
-    return
+  if (force && preserveCache && cached) graphCache.set(processName, cached)
+  if (!force && cached) {
+    graph.value = cached
+    if (graphCacheIsFresh(cached)) {
+      graphLoading.value = false
+      return
+    }
+  } else if (!preserveCache) {
+    graph.value = null
   }
 
   graphLoading.value = true
@@ -134,16 +168,30 @@ const loadGraph = async (processName, { force = false } = {}) => {
       nodes: Array.isArray(response?.nodes) ? response.nodes : [],
       edges: Array.isArray(response?.edges) ? response.edges : [],
       updated_at: response?.updated_at || null,
+      fetched_at: Date.now(),
     }
     graph.value = graphSnapshot
     graphCache.set(processName, graphSnapshot)
     if (graphCache.size > 12) graphCache.delete(graphCache.keys().next().value)
   } catch (error) {
     if (requestId !== graphRequestId) return
-    graphError.value = error?.response?.data?.detail || 'Dependencies could not be loaded. The live service inventory is still available.'
+    graphError.value = graph.value === cached && cached
+      ? 'Links could not be refreshed. The last loaded relationships remain visible.'
+      : error?.response?.data?.detail || 'Dependencies could not be loaded. The live service inventory is still available.'
   } finally {
     if (requestId === graphRequestId) graphLoading.value = false
   }
+}
+
+const refreshSelectedGraphIfStale = () => {
+  const processName = selectedProcessName.value
+  const cached = processName ? graphCache.get(processName) : null
+  if (!cached || graphLoading.value || graphCacheIsFresh(cached)) return
+  loadGraph(processName, { force: true, preserveCache: true })
+}
+
+const refreshSelectedGraphWhenVisible = () => {
+  if (!document.hidden) refreshSelectedGraphIfStale()
 }
 
 const selectService = (processName) => {
@@ -179,13 +227,19 @@ const loadInventory = async () => {
 watch(selectedProcessName, (processName) => loadGraph(processName))
 
 onMounted(async () => {
+  window.addEventListener('focus', refreshSelectedGraphIfStale)
+  document.addEventListener('visibilitychange', refreshSelectedGraphWhenVisible)
   if (statusStore.status !== 'connected' && !statusStore.installationPaused) {
     statusStore.connect({ interval: 2, health: true })
   }
   await loadInventory()
 })
 
-onBeforeUnmount(() => { graphRequestId += 1 })
+onBeforeUnmount(() => {
+  graphRequestId += 1
+  window.removeEventListener('focus', refreshSelectedGraphIfStale)
+  document.removeEventListener('visibilitychange', refreshSelectedGraphWhenVisible)
+})
 </script>
 
 <template>
@@ -227,7 +281,7 @@ onBeforeUnmount(() => { graphRequestId += 1 })
             class="map-refresh"
             type="button"
             :disabled="graphLoading"
-            @click="loadGraph(selectedProcessName, { force: true })"
+            @click="loadGraph(selectedProcessName, { force: true, preserveCache: Boolean(graph) })"
           >
             <span class="material-symbols-rounded" :class="{ 'spin-once': graphLoading }" aria-hidden="true">refresh</span>
             Refresh links
@@ -238,10 +292,11 @@ onBeforeUnmount(() => { graphRequestId += 1 })
           {{ inventoryError }} <button type="button" @click="loadInventory">Retry</button>
         </p>
         <p v-else-if="graphError" class="map-message map-error" role="status">
-          {{ graphError }} <button type="button" @click="loadGraph(selectedProcessName, { force: true })">Retry</button>
+          {{ graph ? 'Could not refresh links. Showing the last loaded relationships.' : graphError }}
+          <button type="button" @click="loadGraph(selectedProcessName, { force: true, preserveCache: Boolean(graph) })">Retry</button>
         </p>
         <p v-else-if="graphLoading" class="map-message" role="status" aria-live="polite">
-          Resolving relationships for {{ selectedProcessName }}…
+          {{ graphLoadingMessage }}
         </p>
 
         <div class="map-canvas-scroll" aria-label="Interactive map of all DUMB services">
@@ -369,14 +424,13 @@ onBeforeUnmount(() => { graphRequestId += 1 })
             <span class="live-state-dot" aria-hidden="true"></span>{{ stateLabel(selectedStatus) }}
           </div>
           <p v-if="selectedNode.healthReason" class="health-reason">{{ selectedNode.healthReason }}</p>
-          <p v-else class="inspector-description">
-            {{ graphError ? 'Relationship details are unavailable. Retry to load them.' : graphLoading ? 'DUMB is resolving this service’s dependencies.' : 'Select another node to inspect its dependency path.' }}
-          </p>
+          <p v-else class="inspector-description">{{ inspectorDescription }}</p>
 
           <div v-if="graph" class="inspector-metrics">
             <div><strong>{{ selectedLinks.length }}</strong><span>Visible links</span></div>
             <div><strong>{{ relatedCount }}</strong><span>Related services</span></div>
           </div>
+          <p v-if="graphCheckedAt" class="inspector-freshness">Links checked at {{ graphCheckedAt }}</p>
 
           <ul v-if="selectedLinks.length" class="inspector-links" aria-label="Visible relationships">
             <li v-for="link in selectedLinks" :key="link.id">
@@ -494,6 +548,7 @@ onBeforeUnmount(() => { graphRequestId += 1 })
 .inspector-orb.state-degraded, .inspector-orb.state-starting { color: var(--map-amber); border-color: color-mix(in srgb, var(--map-amber) 45%, transparent); }
 .inspector-title > span { color: var(--app-text-faint); font-size: .68rem; }
 .inspector-title h2 { margin: .1rem 0 0; font-size: 1.1rem; line-height: 1.2; }
+.inspector-freshness { margin: .55rem 0 0; color: var(--app-text-faint); font-size: .7rem; }
 .inspector-state { display: flex; align-items: center; gap: .55rem; width: fit-content; margin: 1.1rem 0 .65rem; padding: .4rem .65rem; border: 1px solid var(--app-border-soft); border-radius: 999px; color: var(--app-text-muted); font-size: .74rem; }
 .inspector-state.state-running .live-state-dot, .inspector-state.state-idle .live-state-dot { background: var(--map-cyan); }
 .inspector-state.state-unhealthy .live-state-dot { background: var(--map-rose); }
