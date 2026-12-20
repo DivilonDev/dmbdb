@@ -1305,6 +1305,197 @@ html, body { min-height: 100%; width: 100%; }
     }
 }
 
+/* Shared DUMB interface primitives. Pages use the active appearance tokens so
+   the new visual language stays consistent in every supported theme. */
+.dumb-page {
+    --dumb-signal: var(--dashboard-signal, var(--app-accent));
+    --dumb-danger: var(--dashboard-danger, var(--app-danger));
+    min-width: 0;
+    min-height: 100%;
+    color: var(--app-text);
+}
+
+/* A quiet orbital glow carries the redesigned dashboard identity through the
+   older routes too, while the active theme still controls the actual colors. */
+.dumb-app-shell { isolation: isolate; background: var(--app-bg); }
+.dumb-app-shell::before {
+    position: fixed;
+    z-index: 0;
+    inset: 0;
+    pointer-events: none;
+    background:
+        radial-gradient(ellipse at 4% 2%, color-mix(in srgb, #00d9ff 9%, transparent), transparent 30%),
+        radial-gradient(ellipse at 96% 8%, color-mix(in srgb, #9b67ff 8%, transparent), transparent 29%),
+        radial-gradient(ellipse at 70% 100%, color-mix(in srgb, #19d8a2 5%, transparent), transparent 34%);
+    content: '';
+}
+.dumb-app-shell > div { position: relative; z-index: 1; }
+.system-alert-band { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .6rem; border-radius: .7rem; }
+.dumb-alert--warning { border-color: color-mix(in srgb, var(--app-warning) 42%, var(--app-border)); background: color-mix(in srgb, var(--app-warning) 10%, var(--app-surface)); color: var(--app-text); }
+.dumb-alert--warning > .material-symbols-rounded { color: var(--app-warning); }
+
+.dumb-page-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1.25rem;
+    min-width: 0;
+    margin-bottom: clamp(1.25rem, 3vw, 2rem);
+    padding-bottom: 1.1rem;
+    border-bottom: 1px solid color-mix(in srgb, var(--dumb-signal) 24%, var(--app-border-soft));
+}
+
+.dumb-page-head__copy { min-width: 0; max-width: 72ch; }
+.dumb-page-title {
+    margin: 0;
+    color: var(--app-text);
+    font-size: clamp(1.75rem, 3.4vw, 2.8rem);
+    font-weight: 760;
+    letter-spacing: -.035em;
+    line-height: 1.08;
+}
+.dumb-page-description {
+    margin-top: .55rem;
+    color: var(--app-text-muted);
+    font-size: .96rem;
+    line-height: 1.55;
+}
+.dumb-page-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .55rem; }
+
+.dumb-panel {
+    min-width: 0;
+    border: 1px solid color-mix(in srgb, var(--app-border) 72%, var(--dumb-signal));
+    border-radius: 1rem;
+    background: radial-gradient(ellipse at 12% 0%, color-mix(in srgb, var(--dumb-signal) 6%, transparent), transparent 58%), var(--app-surface);
+    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--app-text) 5%, transparent), 0 14px 34px rgb(0 0 0 / 10%);
+}
+.dumb-panel--quiet { background: var(--app-bg-soft); box-shadow: none; }
+.dumb-panel--inset { background: var(--app-panel-deep); box-shadow: inset 0 1px 3px rgb(0 0 0 / 12%); }
+.dumb-panel-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; color: var(--app-text); }
+
+.dumb-control {
+    min-width: 0;
+    min-height: 2.55rem;
+    border: 1px solid var(--app-border);
+    border-radius: .65rem;
+    background: var(--app-panel-deep);
+    color: var(--app-text);
+    transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+.dumb-control::placeholder { color: var(--app-text-faint); opacity: 1; }
+.dumb-control:hover:not(:disabled) { border-color: color-mix(in srgb, var(--dumb-signal) 55%, var(--app-border)); }
+.dumb-control:focus-visible { border-color: var(--dumb-signal); outline: 2px solid color-mix(in srgb, var(--dumb-signal) 45%, transparent); outline-offset: 2px; }
+.dumb-control:disabled { cursor: not-allowed; opacity: .58; }
+
+.dumb-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .5rem;
+    min-height: 2.55rem;
+    padding: .55rem .9rem;
+    border: 1px solid var(--app-border);
+    border-radius: .7rem;
+    background: var(--app-bg-soft);
+    color: var(--app-text);
+    font-weight: 600;
+    line-height: 1.25;
+    transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease, transform 150ms ease;
+}
+.dumb-button:hover:not(:disabled) { border-color: color-mix(in srgb, var(--dumb-signal) 48%, var(--app-border)); background: color-mix(in srgb, var(--dumb-signal) 9%, var(--app-bg-soft)); }
+.dumb-button:active:not(:disabled) { transform: translateY(1px); }
+.dumb-button:disabled { cursor: not-allowed; opacity: .52; }
+.dumb-button--primary { border-color: color-mix(in srgb, var(--app-accent) 72%, var(--app-border)); background: var(--app-accent); color: var(--app-accent-contrast); }
+.dumb-button--primary:hover:not(:disabled) { background: var(--app-accent-hover); color: var(--app-accent-contrast); }
+.dumb-button--danger { border-color: color-mix(in srgb, var(--dumb-danger) 55%, var(--app-border)); color: var(--dumb-danger); }
+
+.dumb-tablist { display: flex; min-width: 0; max-width: 100%; gap: .3rem; overflow-x: auto; border-bottom: 1px solid var(--app-border-soft); scrollbar-width: thin; }
+.dumb-tab {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    gap: .45rem;
+    min-height: 2.75rem;
+    padding: .55rem .85rem;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    border-radius: .55rem .55rem 0 0;
+    background: transparent;
+    color: var(--app-text-muted);
+    white-space: nowrap;
+    transition: color 150ms ease, background-color 150ms ease, border-color 150ms ease;
+}
+.dumb-tab:hover:not(:disabled) { background: color-mix(in srgb, var(--dumb-signal) 7%, var(--app-surface)); color: var(--app-text); }
+.dumb-tab[aria-selected='true'], .dumb-tab[data-selected='true'] { border-bottom-color: var(--dumb-signal); background: color-mix(in srgb, var(--dumb-signal) 8%, transparent); color: var(--dumb-signal); }
+.dumb-tab:disabled { cursor: not-allowed; opacity: .48; }
+
+.dumb-menu {
+    border: 1px solid color-mix(in srgb, var(--app-border) 78%, var(--dumb-signal));
+    border-radius: .85rem;
+    background: var(--app-surface);
+    color: var(--app-text);
+    box-shadow: 0 24px 60px rgb(0 0 0 / 34%);
+}
+.dumb-menu-item { color: var(--app-text); transition: background-color 140ms ease, color 140ms ease; }
+.dumb-menu-item:hover:not(:disabled), .dumb-menu-item[aria-current='page'] { background: color-mix(in srgb, var(--dumb-signal) 9%, var(--app-surface)); color: var(--dumb-signal); }
+.dumb-menu-item:disabled { color: var(--app-text-faint); }
+
+/* Give legacy controls used across service setup and settings the same finish
+   as the new dashboard without changing their behavior or individual colors. */
+[data-appearance-theme] :is(input:not([type='checkbox'], [type='radio'], [type='range']), select, textarea) {
+    border-radius: .62rem;
+    transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+[data-appearance-theme] :is(input[type='checkbox'], input[type='radio']) { accent-color: var(--dashboard-signal, var(--app-accent)); }
+[data-appearance-theme] :is(button.button-xsmall, button.button-small, button.button-medium, button.button-large, button.button-rounded, button.start, button.stop, button.restart, button.apply, button.save, button.download) {
+    border-radius: .7rem;
+    font-weight: 620;
+    transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease, box-shadow 150ms ease, transform 150ms ease;
+}
+[data-appearance-theme] :is(button.start, button.stop, button.restart, button.apply, button.save, button.download) {
+    border: 1px solid color-mix(in srgb, currentColor 28%, transparent);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 10%);
+}
+[data-appearance-theme] :is(button.start, button.stop, button.restart, button.apply, button.save, button.download):active:not(:disabled) { transform: translateY(1px); }
+[data-appearance-theme] :is(dialog, [role='menu'], [role='listbox']) {
+    border-color: var(--app-border);
+    border-radius: .9rem;
+    background-color: var(--app-surface);
+    color: var(--app-text);
+    box-shadow: 0 22px 60px rgb(0 0 0 / 30%);
+}
+[data-appearance-theme] details > summary { border-radius: .55rem; transition: background-color 140ms ease, color 140ms ease; }
+[data-appearance-theme] details > summary:hover { background-color: color-mix(in srgb, var(--dashboard-signal, var(--app-accent)) 7%, var(--app-surface)); color: var(--app-text); }
+
+.dumb-badge { display: inline-flex; align-items: center; gap: .35rem; min-height: 1.45rem; padding: .18rem .55rem; border: 1px solid var(--app-border-soft); border-radius: 999px; background: color-mix(in srgb, var(--app-surface-muted) 62%, transparent); color: var(--app-text-muted); font-size: .74rem; font-weight: 650; line-height: 1.2; }
+.dumb-badge--signal { border-color: color-mix(in srgb, var(--dumb-signal) 42%, var(--app-border)); background: color-mix(in srgb, var(--dumb-signal) 11%, var(--app-surface)); color: var(--dumb-signal); }
+.dumb-badge--danger { border-color: color-mix(in srgb, var(--dumb-danger) 38%, var(--app-border)); color: var(--dumb-danger); }
+
+.dumb-alert { border: 1px solid var(--app-border); border-radius: .75rem; background: var(--app-bg-soft); color: var(--app-text); }
+.dumb-alert--danger { border-color: color-mix(in srgb, var(--dumb-danger, var(--app-danger)) 42%, var(--app-border)); background: color-mix(in srgb, var(--dumb-danger, var(--app-danger)) 10%, var(--app-surface)); color: var(--app-text); }
+.dumb-alert--signal { border-color: color-mix(in srgb, var(--dumb-signal, var(--app-accent)) 35%, var(--app-border)); background: color-mix(in srgb, var(--dumb-signal, var(--app-accent)) 8%, var(--app-surface)); color: var(--app-text); }
+
+.dumb-auth-screen {
+    display: grid;
+    min-height: 100dvh;
+    place-items: center;
+    padding: clamp(1rem, 4vw, 2.5rem);
+    background: radial-gradient(ellipse at 50% 20%, color-mix(in srgb, var(--dashboard-signal, var(--app-accent)) 13%, transparent), transparent 54%), var(--app-bg);
+}
+.dumb-auth-panel { width: min(100%, 32rem); padding: clamp(1.25rem, 4vw, 2.25rem); }
+.dumb-auth-logo { filter: drop-shadow(0 0 1.2rem color-mix(in srgb, var(--dashboard-signal, var(--app-accent)) 46%, transparent)); }
+.dumb-auth-screen label { color: var(--app-text-muted); }
+.dumb-auth-screen input[type='checkbox'], .dumb-auth-screen input[type='radio'] { accent-color: var(--dashboard-signal, var(--app-accent)); }
+.dumb-auth-divider { display: flex; align-items: center; gap: .75rem; color: var(--app-text-faint); font-size: .72rem; }
+.dumb-auth-divider::before, .dumb-auth-divider::after { height: 1px; flex: 1; background: var(--app-border-soft); content: ''; }
+
+@media (max-width: 48rem) {
+    .dumb-page-head { align-items: stretch; flex-direction: column; }
+    .dumb-page-actions { justify-content: flex-start; }
+    .dumb-panel { border-radius: .8rem; }
+}
+
 html {
     scroll-behavior: smooth;
 }

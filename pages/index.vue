@@ -1217,21 +1217,21 @@ onUnmounted(() => {
 
     <div
       v-if="updatesPanelOpen"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-3"
+      class="dashboard-updates-overlay fixed inset-0 z-50 flex items-center justify-center p-3"
       @click.self="closeUpdatesPanel"
     >
-      <section class="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-lg border border-slate-700 bg-slate-900 shadow-2xl">
-        <header class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-700 p-4">
+      <section class="dashboard-updates-modal dumb-panel flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden">
+        <header class="dashboard-updates-header flex flex-wrap items-start justify-between gap-3 p-4">
           <div>
-            <h2 class="text-lg font-semibold text-white">Service updates</h2>
-            <p class="mt-1 text-xs text-slate-400">
+            <h2 class="dashboard-updates-title text-lg font-semibold">Service updates</h2>
+            <p class="dashboard-update-muted mt-1 text-xs">
               Check enabled services, select ordinary available updates, and install them sequentially.
               Scheduled check-only results remain visible here and in the Updates badge.
               Pinned or custom source targets require review on the service page.
             </p>
           </div>
           <button
-            class="material-symbols-rounded rounded p-1 text-slate-300 hover:bg-white/10 hover:text-white"
+            class="dumb-button dashboard-updates-close material-symbols-rounded"
             title="Close service updates."
             @click="closeUpdatesPanel"
           >
@@ -1239,10 +1239,10 @@ onUnmounted(() => {
           </button>
         </header>
 
-        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-700/70 p-3">
+        <div class="dashboard-updates-toolbar flex flex-wrap items-center justify-between gap-2 p-3">
           <div class="flex flex-wrap items-center gap-2">
             <button
-              class="button-small border border-slate-500/40 hover:apply !px-3 !py-2 !gap-1"
+              class="dumb-button !px-3 !py-2 !gap-1"
               :disabled="dashboardUpdateBusy || updateInventoryLoading || !dashboardUpdateRows.length"
               @click="checkAllDashboardUpdates"
             >
@@ -1250,14 +1250,14 @@ onUnmounted(() => {
               <span>{{ checkingAllUpdates ? 'Checking...' : 'Check all' }}</span>
             </button>
             <button
-              class="button-small border border-slate-500/40 hover:apply !px-3 !py-2 !gap-1"
+              class="dumb-button !px-3 !py-2 !gap-1"
               :disabled="dashboardUpdateBusy || !availableUpdateCount"
               @click="selectAllAvailableUpdates"
             >
               Select available
             </button>
             <button
-              class="button-small border border-emerald-500/40 hover:start !px-3 !py-2 !gap-1"
+              class="dumb-button dumb-button--primary !px-3 !py-2 !gap-1"
               :disabled="dashboardUpdateBusy || !selectedInstallableNames.length"
               @click="installSelectedDashboardUpdates"
             >
@@ -1267,7 +1267,7 @@ onUnmounted(() => {
               <span>{{ installingUpdates ? 'Installation running' : `Install selected (${selectedInstallableNames.length})` }}</span>
             </button>
           </div>
-          <div class="text-xs text-slate-400">
+          <div class="dashboard-update-muted text-xs">
             {{ availableUpdateCount }} available · {{ dashboardUpdateRows.length }} update-capable
           </div>
         </div>
@@ -1519,3 +1519,43 @@ onUnmounted(() => {
 
   </div>
 </template>
+
+<style scoped>
+.dashboard-updates-overlay { background: color-mix(in srgb, var(--app-panel-deep) 82%, transparent); backdrop-filter: blur(7px); }
+.dashboard-updates-modal { min-height: 0; max-height: min(90dvh, 58rem); border-color: var(--app-border-soft); border-radius: 1.15rem; background: var(--app-surface); color: var(--app-text); box-shadow: 0 28px 80px rgb(0 0 0 / 38%), inset 0 1px color-mix(in srgb, var(--app-text) 5%, transparent); }
+.dashboard-updates-header { border-bottom: 1px solid var(--app-border-soft); background: radial-gradient(ellipse at 2% 0%, color-mix(in srgb, var(--dashboard-signal, var(--app-accent)) 9%, transparent), transparent 72%), var(--app-surface); }
+.dashboard-updates-title { margin: 0; color: var(--app-text); letter-spacing: -.02em; }
+.dashboard-update-muted { color: var(--app-text-muted); }
+.dashboard-updates-close { min-width: 2.45rem; min-height: 2.45rem; padding: .35rem; border-radius: .65rem; font-size: 1.25rem; }
+.dashboard-updates-toolbar { border-bottom: 1px solid var(--app-border-soft); background: color-mix(in srgb, var(--app-bg) 34%, var(--app-surface)); }
+.dashboard-updates-modal [class*='bg-slate-'] { background-color: var(--app-bg-soft); }
+.dashboard-updates-modal [class*='border-slate-'] { border-color: var(--app-border-soft); }
+.dashboard-updates-modal [class*='text-slate-100'], .dashboard-updates-modal [class*='text-slate-200'] { color: var(--app-text); }
+.dashboard-updates-modal [class*='text-slate-300'], .dashboard-updates-modal [class*='text-slate-400'] { color: var(--app-text-muted); }
+.dashboard-updates-modal [class*='text-slate-500'] { color: var(--app-text-faint); }
+.dashboard-updates-modal [class*='bg-sky-'] { background-color: color-mix(in srgb, var(--app-accent) 9%, var(--app-surface)); }
+.dashboard-updates-modal [class*='bg-emerald-'] { background-color: color-mix(in srgb, var(--app-success) 9%, var(--app-surface)); }
+.dashboard-updates-modal [class*='bg-amber-'] { background-color: color-mix(in srgb, var(--app-warning) 10%, var(--app-surface)); }
+.dashboard-updates-modal [class*='bg-rose-'] { background-color: color-mix(in srgb, var(--app-danger) 9%, var(--app-surface)); }
+.dashboard-updates-modal [class*='border-sky-'] { border-color: color-mix(in srgb, var(--app-accent) 40%, var(--app-border)); }
+.dashboard-updates-modal [class*='border-emerald-'] { border-color: color-mix(in srgb, var(--app-success) 42%, var(--app-border)); }
+.dashboard-updates-modal [class*='border-amber-'] { border-color: color-mix(in srgb, var(--app-warning) 45%, var(--app-border)); }
+.dashboard-updates-modal [class*='border-rose-'] { border-color: color-mix(in srgb, var(--app-danger) 45%, var(--app-border)); }
+.dashboard-updates-modal [class*='text-sky-'] { color: var(--dashboard-signal, var(--app-accent)); }
+.dashboard-updates-modal [class*='text-emerald-'] { color: var(--app-success); }
+.dashboard-updates-modal [class*='text-amber-'] { color: var(--app-warning); }
+.dashboard-updates-modal [class*='text-rose-'] { color: var(--app-danger); }
+.dashboard-updates-modal [class*='hover:bg-slate-']:hover { background-color: var(--app-bg-soft); }
+.dashboard-updates-modal [class*='hover:bg-sky-']:hover { background-color: color-mix(in srgb, var(--app-accent) 13%, var(--app-surface)); }
+.dashboard-updates-modal .button-small { border-radius: .7rem; transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease, transform 150ms ease; }
+.dashboard-updates-modal :is(button, a, input, summary):focus-visible { outline: 2px solid color-mix(in srgb, var(--dashboard-signal, var(--app-accent)) 68%, transparent); outline-offset: 2px; }
+.dashboard-updates-modal details > summary { padding-block: .2rem; color: var(--app-text); }
+.dashboard-updates-modal footer { border-color: var(--app-border-soft); color: var(--app-text-muted); }
+@media (max-width: 48rem) {
+  .dashboard-updates-modal { max-height: calc(100dvh - 1.5rem); border-radius: .9rem; }
+  .dashboard-updates-header { gap: .75rem; padding: 1rem; }
+  .dashboard-updates-toolbar { align-items: flex-start; }
+  .dashboard-updates-toolbar > div:first-child { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) { .dashboard-updates-modal .button-small { transition: none; } }
+</style>

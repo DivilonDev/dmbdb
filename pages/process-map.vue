@@ -130,6 +130,30 @@ const stateLabels = {
   unknown: 'Waiting for status',
 }
 const stateLabel = (state) => stateLabels[state] || stateLabels.unknown
+const orbitalFamilies = [
+  {
+    id: 'violet',
+    label: 'Discovery & automation',
+    keys: ['sonarr', 'radarr', 'lidarr', 'whisparr', 'prowlarr', 'bazarr', 'profilarr', 'seerr', 'overseerr', 'neutarr', 'maintainerr', 'pulsarr', 'jackett', 'flaresolverr', 'chaptarr', 'readarr', 'aiostreams'],
+  },
+  {
+    id: 'amber',
+    label: 'Storage & delivery',
+    keys: ['riven', 'decypharr', 'infinidysk', 'altmount', 'rclone', 'zurg', 'cli debrid', 'clidebrid', 'clid', 'sabnzbd', 'qbittorrent', 'stremthru', 'realdebrid', 'torbox'],
+  },
+  {
+    id: 'green',
+    label: 'Media & playback',
+    keys: ['jellyfin', 'plex', 'emby', 'audiobookshelf', 'tautulli', 'silo', 'kavita', 'ersatztv'],
+  },
+  { id: 'cyan', label: 'Control & platform', keys: [] },
+]
+const familyForNode = (node) => {
+  const identity = `${node?.configKey || ''} ${node?.processName || ''}`.toLowerCase().replace(/[^a-z0-9]+/g, ' ')
+  return orbitalFamilies.find(family => family.keys.some(key => identity.includes(key))) || orbitalFamilies.at(-1)
+}
+const nodeIsActive = (node) => statusStore.status === 'connected'
+  && ['running', 'starting'].includes(node?.state)
 const selectionAnnouncement = computed(() => selectedNode.value
   ? `${selectedNode.value.label}, ${stateLabel(selectedNode.value.state)}${graphLoading.value ? ', loading relationships' : `, ${selectedLinks.value.length} visible links`}`
   : 'No service selected')
@@ -251,27 +275,38 @@ onBeforeUnmount(() => {
 <template>
   <main class="process-map-page">
     <header class="map-heading">
-      <div>
-        <h1>Live service map</h1>
-        <p class="map-intro">See every configured service, its live health and the connections behind the selected service.</p>
+      <div class="map-heading-copy">
+        <p class="map-eyebrow"><span class="eyebrow-beacon" aria-hidden="true"></span>DUMB / ORBITAL CONTROL</p>
+        <h1>Orbital Control</h1>
+        <p class="map-intro">A live view of service health, system families and the links between them.</p>
       </div>
       <div class="map-live-state" :class="`connection-${statusStore.status}`" role="status" aria-live="polite">
         <span class="live-state-dot" aria-hidden="true"></span>
-        <span>{{ statusStore.status === 'connected' ? 'Live status connected' : 'Reconnecting to live status' }}</span>
+        <span class="map-live-copy"><strong>{{ statusStore.status === 'connected' ? 'LIVE LINK' : 'RECONNECTING' }}</strong><small>{{ statusStore.status === 'connected' ? 'Service telemetry connected' : 'Waiting for service telemetry' }}</small></span>
       </div>
     </header>
 
     <section class="map-summary" aria-label="Service status summary">
-      <div class="summary-cell"><span class="summary-number">{{ serviceCounts.total }}</span><span>Services</span></div>
-      <div class="summary-cell summary-running"><span class="summary-number">{{ serviceCounts.running }}</span><span>Running</span></div>
-      <div class="summary-cell summary-idle"><span class="summary-number">{{ serviceCounts.idle }}</span><span>Idle</span></div>
-      <div class="summary-cell summary-attention"><span class="summary-number">{{ serviceCounts.attention }}</span><span>Need attention</span></div>
-      <div class="summary-cell summary-stopped"><span class="summary-number">{{ serviceCounts.stopped }}</span><span>Stopped or disabled</span></div>
-      <div class="summary-cell summary-waiting"><span class="summary-number">{{ serviceCounts.waiting }}</span><span>Waiting for status</span></div>
+      <div class="summary-cell summary-total"><span class="summary-glyph material-symbols-rounded" aria-hidden="true">hub</span><span class="summary-number">{{ serviceCounts.total }}</span><span class="summary-label">Services</span></div>
+      <div class="summary-cell summary-running"><span class="summary-glyph material-symbols-rounded" aria-hidden="true">play_circle</span><span class="summary-number">{{ serviceCounts.running }}</span><span class="summary-label">Running</span></div>
+      <div class="summary-cell summary-idle"><span class="summary-glyph material-symbols-rounded" aria-hidden="true">pause_circle</span><span class="summary-number">{{ serviceCounts.idle }}</span><span class="summary-label">Idle</span></div>
+      <div class="summary-cell summary-attention"><span class="summary-glyph material-symbols-rounded" aria-hidden="true">warning</span><span class="summary-number">{{ serviceCounts.attention }}</span><span class="summary-label">Need attention</span></div>
+      <div class="summary-cell summary-stopped"><span class="summary-glyph material-symbols-rounded" aria-hidden="true">stop_circle</span><span class="summary-number">{{ serviceCounts.stopped }}</span><span class="summary-label">Stopped or disabled</span></div>
+      <div class="summary-cell summary-waiting"><span class="summary-glyph material-symbols-rounded" aria-hidden="true">hourglass_top</span><span class="summary-number">{{ serviceCounts.waiting }}</span><span class="summary-label">Waiting for status</span></div>
     </section>
 
     <section class="map-workspace">
       <div class="map-panel">
+        <header class="map-panel-heading">
+          <div>
+            <p class="map-eyebrow">NETWORK TOPOLOGY</p>
+            <h2>Service field</h2>
+          </div>
+          <div class="map-panel-readout" aria-label="Visible map data">
+            <span><strong>{{ visibleNodes.length }}</strong> visible nodes</span>
+            <span><strong>{{ dependencyEdges.length }}</strong> visible links</span>
+          </div>
+        </header>
         <div class="map-mobile-view-toggle" role="group" aria-label="Map display">
           <button type="button" :aria-pressed="mapView === 'list'" @click="mapView = 'list'">Service list</button>
           <button type="button" :aria-pressed="mapView === 'map'" @click="mapView = 'map'">Relationship map</button>
@@ -309,7 +344,7 @@ onBeforeUnmount(() => {
           {{ graphLoadingMessage }}
         </p>
 
-        <div class="map-canvas-scroll" :class="{ 'map-canvas-scroll--active': mapView === 'map' }" aria-label="Interactive map of all DUMB services">
+        <div class="map-canvas-scroll" :class="{ 'map-canvas-scroll--active': mapView === 'map' }" role="region" aria-label="Interactive map of all DUMB services">
           <svg
             class="process-map-svg"
             :viewBox="`0 0 ${layout.width} ${layout.height}`"
@@ -324,17 +359,17 @@ onBeforeUnmount(() => {
                 <circle cx="0" cy="0" r="1" class="map-grid-dot" />
               </pattern>
               <linearGradient id="hub-gradient" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0" stop-color="#102f3c" />
-                <stop offset="1" stop-color="#101c34" />
+                <stop offset="0" stop-color="var(--app-surface)" />
+                <stop offset="1" stop-color="var(--app-panel-deep)" />
               </linearGradient>
               <marker id="dependency-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
-                <path d="M0,0 L7,3.5 L0,7 Z" fill="#8b8cfb" />
+                <path d="M0,0 L7,3.5 L0,7 Z" fill="var(--orbital-violet)" />
               </marker>
             </defs>
             <rect x="0" y="0" :width="layout.width" :height="layout.height" rx="24" class="map-ground" />
             <rect x="0" y="0" :width="layout.width" :height="layout.height" rx="24" fill="url(#map-grid)" />
 
-            <g v-if="visibleBusRows.length" class="management-network" :class="{ 'network-live': statusStore.status === 'connected' }" aria-hidden="true">
+            <g v-if="visibleBusRows.length" class="management-network" :class="{ 'network-online': statusStore.status === 'connected' }" aria-hidden="true">
               <path d="M 550 171 V 236" class="network-spine" />
               <path
                 v-for="row in visibleBusRows"
@@ -347,7 +382,7 @@ onBeforeUnmount(() => {
                 :key="`branch-${node.id}`"
                 :d="`M ${node.x} ${visibleBusRows.find((row) => row.row === node.row)?.y ?? node.y - 58} V ${node.y - 39}`"
                 class="network-branch"
-                :class="`branch-${node.state}`"
+                :class="[`branch-${node.state}`, { 'branch-active': nodeIsActive(node) }]"
               />
               <path
                 v-for="row in visibleBusRows"
@@ -368,7 +403,7 @@ onBeforeUnmount(() => {
               />
             </g>
 
-            <g class="hub-node" aria-label="DUMB controller">
+            <g class="hub-node" :class="{ 'hub-live': statusStore.status === 'connected' && nodeIsActive(selectedNode || {}) }" role="img" aria-label="DUMB control plane">
               <circle cx="550" cy="122" r="54" class="hub-halo" />
               <path d="M 550 78 L 587 99 L 587 145 L 550 166 L 513 145 L 513 99 Z" class="hub-shell" />
               <path d="M 550 88 L 578 104 L 578 140 L 550 156 L 522 140 L 522 104 Z" fill="url(#hub-gradient)" />
@@ -380,17 +415,19 @@ onBeforeUnmount(() => {
               v-for="node in visibleNodes"
               :key="node.id"
               class="service-node"
-              :class="[`node-${node.state}`, { 'node-selected': selectedProcessName === node.processName }]"
+              :class="[`node-${node.state}`, `family-${familyForNode(node).id}`, { 'node-selected': selectedProcessName === node.processName, 'node-active': nodeIsActive(node) }]"
               role="button"
               tabindex="0"
-              :aria-label="`${node.label}: ${stateLabel(node.state)}. Select to inspect relationships.`"
+              :aria-label="`${node.label}: ${stateLabel(node.state)}. ${familyForNode(node).label}. Select to inspect relationships.`"
               :aria-pressed="selectedProcessName === node.processName"
               @click="selectService(node.processName)"
               @keydown.enter.prevent="selectService(node.processName)"
               @keydown.space.prevent="selectService(node.processName)"
             >
-              <title>{{ node.label }} — {{ stateLabel(node.state) }}</title>
+              <title>{{ node.label }} — {{ stateLabel(node.state) }} — {{ familyForNode(node).label }}</title>
+              <rect :x="node.x - 101" :y="node.y - 39" width="202" height="78" rx="19" class="service-node-orbit" />
               <rect :x="node.x - 96" :y="node.y - 34" width="192" height="68" rx="14" class="service-node-shell" />
+              <rect :x="node.x - 96" :y="node.y - 34" width="5" height="68" rx="2.5" class="service-node-family-rail" />
               <foreignObject :x="node.x - 84" :y="node.y - 24" width="38" height="38">
                 <div xmlns="http://www.w3.org/1999/xhtml" class="map-node-brand">
                   <img v-if="brandUrl(node)" :src="brandUrl(node)" :alt="`${node.label} logo`" loading="lazy" decoding="async" />
@@ -412,22 +449,36 @@ onBeforeUnmount(() => {
             :key="`mobile-${node.id}`"
             type="button"
             :aria-pressed="selectedProcessName === node.processName"
-            :class="[`node-${node.state}`, { 'mobile-node-selected': selectedProcessName === node.processName }]"
+            :class="[`node-${node.state}`, `family-${familyForNode(node).id}`, { 'mobile-node-selected': selectedProcessName === node.processName, 'node-active': nodeIsActive(node) }]"
             @click="selectService(node.processName)"
           >
             <span class="service-node-dot" aria-hidden="true"></span>
-            <span class="mobile-node-copy"><strong>{{ node.label }}</strong><small>{{ node.configKey || 'Managed service' }}</small></span>
+            <span class="mobile-node-copy"><strong>{{ node.label }}</strong><span class="mobile-node-meta"><small class="mobile-family-label">{{ familyForNode(node).label }}</small><small>{{ node.configKey || 'Managed service' }}</small></span></span>
             <span class="mobile-node-state">{{ stateLabel(node.state) }}</span>
           </button>
         </section>
         <p v-if="processesStore.processesLoaded && !inventoryError && !visibleNodes.length" class="empty-map map-empty-state" role="status">{{ emptyMapMessage }}</p>
 
-        <div class="map-legend" aria-label="Map legend">
-          <span><i class="legend-dot state-running"></i>Running</span>
-          <span><i class="legend-dot state-attention"></i>Needs attention</span>
-          <span><i class="legend-dot state-stopped"></i>Stopped</span>
-          <span><i class="legend-line hard-line"></i>Required dependency</span>
-          <span><i class="legend-line soft-line"></i>Linked integration</span>
+        <div class="map-legend" role="group" aria-label="Map legend">
+          <section class="legend-block" aria-label="Service families">
+            <h3>Service families</h3>
+            <div class="legend-items">
+              <span><i class="legend-dot family-cyan"></i>Control &amp; platform</span>
+              <span><i class="legend-dot family-violet"></i>Discovery &amp; automation</span>
+              <span><i class="legend-dot family-amber"></i>Storage &amp; delivery</span>
+              <span><i class="legend-dot family-green"></i>Media &amp; playback</span>
+            </div>
+          </section>
+          <section class="legend-block" aria-label="Runtime states and relationships">
+            <h3>Runtime &amp; links</h3>
+            <div class="legend-items">
+              <span><i class="legend-dot state-running"></i>Running</span>
+              <span><i class="legend-dot state-attention"></i>Needs attention</span>
+              <span><i class="legend-dot state-stopped"></i>Stopped</span>
+              <span><i class="legend-line hard-line"></i>Required dependency</span>
+              <span><i class="legend-line soft-line"></i>Linked integration</span>
+            </div>
+          </section>
         </div>
       </div>
 
@@ -435,8 +486,12 @@ onBeforeUnmount(() => {
         <p class="sr-only" role="status" aria-live="polite">{{ selectionAnnouncement }}</p>
         <template v-if="selectedNode">
           <div class="inspector-heading">
-            <span class="inspector-orb" :class="`state-${selectedStatus}`"><span class="material-symbols-rounded" aria-hidden="true">{{ selectedStatus === 'running' ? 'play_arrow' : selectedStatus === 'unhealthy' ? 'warning' : 'hub' }}</span></span>
-            <div class="inspector-title"><span>Selected service</span><h2>{{ selectedNode.label }}</h2></div>
+            <span class="inspector-orb" :class="[`state-${selectedStatus}`, `family-${familyForNode(selectedNode).id}`]"><span class="material-symbols-rounded" aria-hidden="true">{{ selectedStatus === 'running' ? 'play_arrow' : selectedStatus === 'unhealthy' ? 'warning' : 'hub' }}</span></span>
+            <div class="inspector-title">
+              <span class="inspector-kicker">Selected service</span>
+              <h2>{{ selectedNode.label }}</h2>
+              <span class="family-badge" :class="`family-${familyForNode(selectedNode).id}`"><i class="legend-dot" aria-hidden="true"></i>{{ familyForNode(selectedNode).label }}</span>
+            </div>
           </div>
           <div class="inspector-state" :class="`state-${selectedStatus}`">
             <span class="live-state-dot" aria-hidden="true"></span>{{ stateLabel(selectedStatus) }}
@@ -607,8 +662,158 @@ onBeforeUnmount(() => {
 @keyframes map-flow { to { stroke-dashoffset: -52; } }
 @keyframes hub-pulse { 0% { opacity: .75; transform: scale(.9); transform-origin: 550px 122px; } 70%, 100% { opacity: 0; transform: scale(1.35); transform-origin: 550px 122px; } }
 @keyframes refresh-spin { to { transform: rotate(360deg); } }
+
+/* ORBITAL CONTROL: map-only visual system. Keep family hues independent from runtime state. */
+.process-map-page {
+  --orbital-cyan: #56d9f5;
+  --orbital-violet: #aa8cff;
+  --orbital-amber: #ffbd59;
+  --orbital-green: #4de0a5;
+  --map-cyan: var(--orbital-cyan);
+  --map-violet: var(--orbital-violet);
+  --map-amber: var(--orbital-amber);
+  --map-rose: #ff718d;
+  background:
+    radial-gradient(ellipse at 68% 0%, color-mix(in srgb, var(--orbital-violet) 9%, transparent), transparent 34rem),
+    radial-gradient(ellipse at 12% 9%, color-mix(in srgb, var(--orbital-cyan) 8%, transparent), transparent 32rem),
+    var(--app-bg);
+}
+:global([data-appearance-theme='light'] .process-map-page) {
+  --orbital-cyan: #087c91;
+  --orbital-violet: #6941c6;
+  --orbital-amber: #8a4d05;
+  --orbital-green: #057a50;
+  --map-rose: #b42345;
+}
+.process-map-page :is(button, input) { font-family: inherit; }
+.map-heading { align-items: center; margin-bottom: 1.35rem; }
+.map-heading-copy { min-width: 0; }
+.map-eyebrow { display: flex; align-items: center; gap: .55rem; margin: 0 0 .45rem; color: var(--app-text-faint); font-size: .64rem; font-weight: 750; letter-spacing: .19em; }
+.eyebrow-beacon { width: .48rem; height: .48rem; border: 1px solid var(--orbital-cyan); border-radius: 50%; background: color-mix(in srgb, var(--orbital-cyan) 30%, transparent); box-shadow: 0 0 14px color-mix(in srgb, var(--orbital-cyan) 55%, transparent); }
+.map-heading h1 { font-size: clamp(2rem, 3.4vw, 3.1rem); letter-spacing: -.055em; }
+.map-intro { max-width: 50rem; font-size: .9rem; }
+.map-live-state { border-color: color-mix(in srgb, var(--map-cyan) 30%, var(--app-border-soft)); border-radius: .85rem; background: color-mix(in srgb, var(--app-surface) 86%, transparent); box-shadow: inset 0 1px rgb(255 255 255 / 3%), 0 12px 30px rgb(0 0 0 / 10%); }
+.map-live-copy { display: grid; gap: .12rem; }
+.map-live-copy strong { color: var(--app-text); font-size: .67rem; letter-spacing: .12em; }
+.map-live-copy small { color: var(--app-text-faint); font-size: .68rem; }
+.connection-connected .live-state-dot { box-shadow: 0 0 0 4px color-mix(in srgb, var(--map-cyan) 13%, transparent), 0 0 16px color-mix(in srgb, var(--map-cyan) 55%, transparent); }
+.connection-connected .eyebrow-beacon { animation: beacon-breathe 2.8s ease-in-out infinite; }
+.map-summary { gap: 1px; border-color: var(--app-border-soft); background: var(--app-border-soft); box-shadow: 0 14px 36px rgb(0 0 0 / 10%); }
+.summary-cell { position: relative; align-items: center; gap: .65rem; min-height: 4.7rem; padding: .8rem .95rem; background: var(--app-surface); font-size: .69rem; }
+.summary-glyph { color: var(--app-text-faint); font-size: 1.16rem; }
+.summary-number { font-size: 1.35rem; }
+.summary-label { color: var(--app-text-faint); line-height: 1.25; }
+.summary-running .summary-glyph, .summary-running .summary-number { color: var(--orbital-green); }
+.summary-idle .summary-glyph, .summary-idle .summary-number { color: var(--orbital-cyan); }
+.summary-attention .summary-glyph, .summary-attention .summary-number { color: var(--orbital-amber); }
+.map-workspace { grid-template-columns: minmax(0, 1fr) minmax(17rem, 20rem); gap: 1.1rem; }
+.map-panel, .service-inspector { border-color: var(--app-border-soft); border-radius: 1.15rem; background: color-mix(in srgb, var(--app-surface) 96%, transparent); box-shadow: 0 22px 60px rgb(0 0 0 / 15%), inset 0 1px rgb(255 255 255 / 3%); }
+.map-panel-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 1rem; padding: 1.05rem 1.1rem .85rem; border-bottom: 1px solid var(--app-border-soft); }
+.map-panel-heading .map-eyebrow { margin-bottom: .28rem; }
+.map-panel-heading h2 { margin: 0; color: var(--app-text); font-size: 1.05rem; letter-spacing: -.02em; }
+.map-panel-readout { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .4rem; color: var(--app-text-faint); font-size: .64rem; }
+.map-panel-readout span { padding: .3rem .5rem; border: 1px solid var(--app-border-soft); border-radius: 999px; background: var(--app-bg-soft); }
+.map-panel-readout strong { color: var(--app-text); font-variant-numeric: tabular-nums; }
+.map-toolbar { min-height: 3.75rem; background: color-mix(in srgb, var(--app-bg) 35%, transparent); }
+.map-search, .map-refresh { border-color: var(--app-border); border-radius: .65rem; }
+.map-search { background: var(--app-panel-deep); }
+.map-refresh { background: var(--app-bg-soft); transition: color .18s ease, border-color .18s ease, background .18s ease; }
+.map-canvas-scroll { padding: .8rem; background: radial-gradient(ellipse at 51% 6%, color-mix(in srgb, var(--orbital-cyan) 6%, transparent), transparent 46%); }
+.process-map-svg { min-width: 760px; border: 1px solid color-mix(in srgb, var(--orbital-cyan) 13%, var(--app-border-soft)); border-radius: 1rem; background: var(--app-panel-deep); }
+.map-ground { fill: var(--app-panel-deep); stroke: color-mix(in srgb, var(--orbital-cyan) 20%, var(--app-border-soft)); }
+.map-grid-line { stroke: var(--orbital-cyan); stroke-opacity: .08; }
+.map-grid-dot { fill: var(--orbital-cyan); opacity: .22; }
+.management-network { stroke: color-mix(in srgb, var(--orbital-cyan) 48%, var(--app-border)); stroke-opacity: .55; }
+.network-online .network-bus, .network-online .network-spine { stroke-dasharray: 2 13; animation: map-flow 4.8s linear infinite; }
+.network-online .network-spine { stroke: color-mix(in srgb, var(--orbital-cyan) 65%, var(--app-border)); stroke-opacity: .58; }
+.network-branch { stroke: color-mix(in srgb, var(--app-text-faint) 35%, var(--app-border-soft)); stroke-opacity: .48; }
+.network-branch.branch-active { stroke: var(--orbital-green); stroke-opacity: .75; animation: map-flow 4.8s linear infinite; }
+.branch-unhealthy, .branch-degraded { stroke: var(--orbital-amber); stroke-opacity: .75; }
+.dependency-edge { stroke: var(--orbital-violet); stroke-opacity: .88; }
+.edge-soft_linkage { stroke: var(--app-text-faint); stroke-opacity: .64; }
+.edge-hard_configured { stroke: var(--orbital-amber); }
+.edge-live { stroke-dasharray: 5 10; animation: map-flow 2.8s linear infinite; }
+.hub-halo { stroke: var(--orbital-cyan); stroke-opacity: .18; }
+.hub-live .hub-halo { animation: hub-pulse 3.2s ease-out infinite; }
+.hub-shell { fill: color-mix(in srgb, var(--app-surface) 75%, var(--app-panel-deep)); stroke: var(--orbital-cyan); filter: drop-shadow(0 0 12px color-mix(in srgb, var(--orbital-cyan) 20%, transparent)); }
+.hub-label { fill: var(--app-text); }
+.hub-caption { fill: var(--orbital-cyan); }
+.service-node { --node-family: var(--orbital-cyan); }
+.family-cyan { --node-family: var(--orbital-cyan); }
+.family-violet { --node-family: var(--orbital-violet); }
+.family-amber { --node-family: var(--orbital-amber); }
+.family-green { --node-family: var(--orbital-green); }
+.service-node-orbit { fill: transparent; stroke: var(--node-family); stroke-opacity: 0; stroke-width: 1; transition: stroke-opacity .18s ease, filter .18s ease; }
+.service-node-shell { fill: color-mix(in srgb, var(--app-surface) 86%, var(--app-panel-deep)); stroke: color-mix(in srgb, var(--app-border) 84%, var(--node-family)); stroke-opacity: .72; }
+.service-node-family-rail { fill: var(--node-family); opacity: .8; }
+.service-node:hover .service-node-orbit, .node-selected .service-node-orbit { stroke-opacity: .35; }
+.service-node:hover .service-node-shell, .node-selected .service-node-shell { fill: color-mix(in srgb, var(--app-surface) 72%, var(--node-family)); stroke: var(--node-family); filter: drop-shadow(0 0 14px color-mix(in srgb, var(--node-family) 22%, transparent)); }
+.service-node:focus-visible .service-node-orbit { stroke: var(--app-text); stroke-opacity: .9; stroke-width: 2; }
+.service-node:focus-visible .service-node-shell { stroke: var(--node-family); stroke-width: 2; }
+.node-active .service-node-dot { filter: drop-shadow(0 0 5px var(--orbital-green)); animation: node-beat 2.4s ease-in-out infinite; }
+.service-node-label { fill: var(--app-text); }
+.service-node-state { fill: var(--app-text-muted); }
+.service-node-key { fill: var(--app-text-faint); }
+.map-node-brand { box-shadow: 0 4px 14px rgb(0 0 0 / 18%); }
+.service-node:hover .map-node-brand img, .node-selected .map-node-brand img { filter: drop-shadow(0 0 5px color-mix(in srgb, var(--node-family) 65%, transparent)); }
+.legend-dot.family-cyan { background: var(--orbital-cyan); }
+.legend-dot.family-violet { background: var(--orbital-violet); }
+.legend-dot.family-amber { background: var(--orbital-amber); }
+.legend-dot.family-green { background: var(--orbital-green); }
+.map-legend { align-items: stretch; gap: .75rem; padding: .9rem; }
+.legend-block { min-width: 0; flex: 1 1 18rem; padding: .7rem .75rem; border: 1px solid var(--app-border-soft); border-radius: .75rem; background: color-mix(in srgb, var(--app-bg) 38%, transparent); }
+.legend-block h3 { margin: 0 0 .55rem; color: var(--app-text-muted); font-size: .62rem; font-weight: 750; letter-spacing: .12em; text-transform: uppercase; }
+.legend-items { display: flex; flex-wrap: wrap; gap: .55rem .85rem; }
+.legend-items > span { color: var(--app-text-faint); }
+.legend-dot { flex: none; }
+.legend-line { flex: none; }
+.family-badge { display: inline-flex; align-items: center; gap: .4rem; width: fit-content; margin-top: .45rem; padding: .25rem .45rem; border: 1px solid color-mix(in srgb, var(--node-family) 35%, var(--app-border-soft)); border-radius: 999px; color: var(--node-family); background: color-mix(in srgb, var(--node-family) 8%, var(--app-bg)); font-size: .62rem !important; }
+.family-badge .legend-dot { background: var(--node-family); }
+.inspector-title { display: flex; flex-direction: column; align-items: flex-start; }
+.inspector-title .inspector-kicker { color: var(--app-text-faint); }
+.inspector-title h2 { overflow-wrap: anywhere; }
+.inspector-orb { color: var(--node-family, var(--map-cyan)); border-color: color-mix(in srgb, var(--node-family, var(--map-cyan)) 45%, transparent); background: color-mix(in srgb, var(--node-family, var(--map-cyan)) 9%, var(--app-bg)); }
+.inspector-metrics div { border-radius: .7rem; background: color-mix(in srgb, var(--app-bg) 60%, transparent); }
+.open-service-button { transition: border-color .18s ease, background .18s ease, transform .18s ease; }
+.open-service-button:hover { transform: translateY(-1px); }
+.mobile-service-list button { --node-family: var(--orbital-cyan); border-left: 3px solid var(--node-family); background: color-mix(in srgb, var(--app-surface) 88%, var(--app-panel-deep)); }
+.mobile-service-list button:hover { border-color: color-mix(in srgb, var(--node-family) 55%, var(--app-border)); }
+.mobile-service-list button.mobile-node-selected { border-color: var(--node-family); background: color-mix(in srgb, var(--node-family) 9%, var(--app-surface)); }
+.mobile-node-meta { display: flex; flex-wrap: wrap; gap: .15rem .5rem; }
+.mobile-node-copy .mobile-family-label { color: var(--node-family); }
+.mobile-service-list .family-violet { --node-family: var(--orbital-violet); }
+.mobile-service-list .family-amber { --node-family: var(--orbital-amber); }
+.mobile-service-list .family-green { --node-family: var(--orbital-green); }
+.mobile-service-list .family-cyan { --node-family: var(--orbital-cyan); }
+.map-mobile-view-toggle { background: color-mix(in srgb, var(--app-bg) 35%, transparent); }
+.map-mobile-view-toggle button { border: 1px solid transparent; transition: border-color .18s ease, background .18s ease, color .18s ease; }
+.map-mobile-view-toggle button[aria-pressed='true'] { border-color: color-mix(in srgb, var(--map-cyan) 28%, var(--app-border-soft)); }
+@keyframes node-beat { 0%, 100% { opacity: .82; } 50% { opacity: 1; } }
+@keyframes beacon-breathe { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--orbital-cyan) 10%, transparent); } 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--orbital-cyan) 12%, transparent); } }
+@media (max-width: 1100px) {
+  .map-workspace { grid-template-columns: minmax(0, 1fr); }
+  .service-inspector { min-height: 0; }
+}
+@media (max-width: 760px) {
+  .map-heading { align-items: flex-start; }
+  .map-panel-heading { align-items: flex-start; }
+  .map-panel-readout { flex-direction: column; align-items: flex-end; }
+  .map-canvas-scroll { padding: .5rem; }
+  .map-legend { display: grid; }
+  .legend-block { flex-basis: auto; }
+}
+@media (max-width: 520px) {
+  .map-summary { gap: 1px; }
+  .summary-cell { gap: .45rem; min-height: 4.2rem; padding: .6rem; }
+  .summary-glyph { font-size: 1rem; }
+  .summary-number { font-size: 1.15rem; }
+  .summary-label { font-size: .62rem; }
+  .map-panel-heading { padding: .85rem; }
+  .map-panel-readout { font-size: .58rem; }
+  .map-toolbar { padding: .55rem; }
+}
 @media (prefers-reduced-motion: reduce) {
-  .network-live .network-bus, .network-live .network-spine, .edge-live, .network-live .hub-halo { animation: none; }
+  .network-online .network-bus, .network-online .network-spine, .branch-active, .edge-live, .hub-live .hub-halo, .node-active .service-node-dot, .connection-connected .eyebrow-beacon { animation: none; }
   .service-node-shell, .map-node-brand img { transition: none; }
 }
 @media (max-width: 1100px) {

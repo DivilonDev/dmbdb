@@ -1,24 +1,24 @@
 <template>
-  <div class="min-h-screen flex items-center justify-center bg-slate-900 px-4">
+  <div class="dumb-page dumb-auth-screen">
     <div class="max-w-md w-full space-y-8">
       <!-- Logo and title -->
       <div class="text-center">
         <img
           src="/images/dumb-logo.png"
           alt="DUMB bridge logo"
-          class="mx-auto mb-4 h-24 w-24 rounded-full"
+          class="dumb-auth-logo mx-auto mb-4 h-24 w-24 rounded-full"
         />
-        <h1 class="text-4xl font-bold text-white mb-2">{{ projectName }} Dashboard</h1>
-        <p class="text-slate-400">Sign in to continue</p>
+        <h1 class="dumb-page-title mb-2">{{ projectName }} Dashboard</h1>
+        <p class="dumb-page-description">Sign in to continue</p>
       </div>
 
       <!-- Login form -->
-      <div class="bg-slate-800 rounded-lg shadow-xl p-8 border border-slate-700">
+      <div class="dumb-panel dumb-auth-panel">
         <button
           v-if="authStore.oidcLoginEnabled"
           type="button"
           :disabled="loading"
-          class="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-md text-sm font-medium text-white bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+          class="dumb-button dumb-button--primary w-full text-sm"
           @click="handleOidcLogin"
         >
           <span class="material-symbols-rounded !text-[19px]">shield_lock</span>
@@ -27,17 +27,15 @@
 
         <div
           v-if="authStore.oidcLoginEnabled && authStore.localLoginEnabled"
-          class="my-5 flex items-center gap-3 text-xs uppercase tracking-wide text-slate-500"
+          class="dumb-auth-divider my-5"
         >
-          <span class="h-px flex-1 bg-slate-700" />
           <span>or use a local account</span>
-          <span class="h-px flex-1 bg-slate-700" />
         </div>
 
         <form v-if="authStore.localLoginEnabled" @submit.prevent="handleLogin" class="space-y-6">
           <!-- Username field -->
           <div>
-            <label for="username" class="block text-sm font-medium text-slate-300 mb-2">
+            <label for="username" class="mb-2 block text-sm font-medium">
               Username
             </label>
             <input
@@ -46,7 +44,7 @@
               type="text"
               required
               autocomplete="username"
-              class="w-full px-4 py-2 bg-slate-700 border border-slate-600 rounded-md text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              class="dumb-control w-full px-4 py-2"
               placeholder="Enter your username"
               :disabled="loading"
             />
@@ -54,7 +52,7 @@
 
           <!-- Password field -->
           <div>
-            <label for="password" class="block text-sm font-medium text-slate-300 mb-2">
+            <label for="password" class="mb-2 block text-sm font-medium">
               Password
             </label>
             <div class="flex items-center gap-2">
@@ -64,13 +62,13 @@
                 :type="showPassword ? 'text' : 'password'"
                 required
                 autocomplete="current-password"
-                class="flex-1 px-4 py-2 bg-slate-700 border border-slate-600 rounded-md text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                class="dumb-control min-w-0 flex-1 px-4 py-2"
                 placeholder="Enter your password"
                 :disabled="loading"
               />
               <button
                 type="button"
-                class="px-3 py-2 bg-slate-700 border border-slate-600 rounded-md text-slate-200 hover:bg-slate-600"
+                class="dumb-button shrink-0 px-3"
                 :aria-label="showPassword ? 'Hide password' : 'Show password'"
                 @click="showPassword = !showPassword"
               >
@@ -87,16 +85,16 @@
               id="remember-me"
               v-model="rememberMe"
               type="checkbox"
-              class="h-4 w-4 text-blue-600 focus:ring-blue-500 border-slate-600 rounded bg-slate-700"
+              class="h-4 w-4 rounded border-[var(--app-border)] bg-[var(--app-panel-deep)]"
               :disabled="loading"
             />
-            <label for="remember-me" class="ml-2 block text-sm text-slate-300">
+            <label for="remember-me" class="ml-2 block text-sm">
               Remember me
             </label>
           </div>
 
           <!-- Error message -->
-          <div v-if="errorMessage" class="bg-red-900/50 border border-red-700 text-red-200 px-4 py-3 rounded-md text-sm">
+          <div v-if="errorMessage" class="dumb-alert dumb-alert--danger px-4 py-3 text-sm" role="alert">
             {{ errorMessage }}
           </div>
 
@@ -104,7 +102,7 @@
           <button
             type="submit"
             :disabled="loading"
-            class="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+            class="dumb-button dumb-button--primary w-full text-sm"
           >
             <span v-if="!loading">Sign in</span>
             <span v-else class="flex items-center">
@@ -118,14 +116,14 @@
         </form>
         <div
           v-if="errorMessage && !authStore.localLoginEnabled"
-          class="mt-4 bg-red-900/50 border border-red-700 text-red-200 px-4 py-3 rounded-md text-sm"
+          class="dumb-alert dumb-alert--danger mt-4 px-4 py-3 text-sm" role="alert"
         >
           {{ errorMessage }}
         </div>
       </div>
 
       <!-- Footer note -->
-      <p class="text-center text-sm text-slate-500">
+      <p class="text-center text-sm text-[var(--app-text-faint)]">
         Distributed Unlimited Media Bridge
       </p>
     </div>

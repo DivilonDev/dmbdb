@@ -524,8 +524,15 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="settings-page relative min-h-full flex flex-col gap-7 px-4 py-4 md:px-8 pb-16">
+  <main class="dumb-page settings-page relative min-h-full flex flex-col gap-7 px-4 py-4 md:px-8 pb-16">
     <InfoBar />
+    <header class="dumb-page-head">
+      <div class="dumb-page-head__copy">
+        <h1 class="dumb-page-title">Settings</h1>
+        <p class="dumb-page-description">Manage DUMB appearance, integrations, access, service policies, and backups.</p>
+      </div>
+      <span class="dumb-badge dumb-badge--signal"><span class="material-symbols-rounded" aria-hidden="true">tune</span>Stack configuration</span>
+    </header>
     <MediaProtectionPanel
       v-if="selectedProtectionService"
       :key="selectedProtectionService.processName"
@@ -539,7 +546,7 @@ onMounted(() => {
       <div class="px-2 flex flex-col gap-6">
         <button
           type="button"
-          class="group flex w-full items-center justify-between gap-4 rounded-lg border border-slate-700 bg-slate-800 px-4 py-4 text-left transition hover:border-blue-400"
+          class="group flex w-full items-center justify-between gap-4 rounded-lg border border-slate-700 bg-slate-800 px-4 py-4 text-left transition hover:border-blue-400 dumb-button"
           :class="selectedAppearanceTheme === SYSTEM_APPEARANCE_THEME ? 'ring-2 ring-blue-500 border-blue-400' : ''"
           @click="selectAppearanceTheme(SYSTEM_APPEARANCE_THEME)"
         >
@@ -563,7 +570,7 @@ onMounted(() => {
               v-for="theme in lightAppearanceThemes"
               :key="theme.id"
               type="button"
-              class="appearance-theme-card group overflow-hidden rounded-md border border-slate-700 bg-slate-800 text-left transition hover:border-blue-400"
+              class="appearance-theme-card group overflow-hidden rounded-md border border-slate-700 bg-slate-800 text-left transition hover:border-blue-400 dumb-panel"
               :class="selectedAppearanceTheme === theme.id ? 'ring-2 ring-blue-500 border-blue-400' : ''"
               :aria-pressed="selectedAppearanceTheme === theme.id"
               @click="selectAppearanceTheme(theme.id)"
@@ -594,7 +601,7 @@ onMounted(() => {
               v-for="theme in darkAppearanceThemes"
               :key="theme.id"
               type="button"
-              class="appearance-theme-card group overflow-hidden rounded-md border border-slate-700 bg-slate-800 text-left transition hover:border-blue-400"
+              class="appearance-theme-card group overflow-hidden rounded-md border border-slate-700 bg-slate-800 text-left transition hover:border-blue-400 dumb-panel"
               :class="selectedAppearanceTheme === theme.id ? 'ring-2 ring-blue-500 border-blue-400' : ''"
               :aria-pressed="selectedAppearanceTheme === theme.id"
               @click="selectAppearanceTheme(theme.id)"
@@ -628,7 +635,7 @@ onMounted(() => {
           <button
             v-if="projectUpdateNotice(service)"
             type="button"
-            class="rounded-md border border-amber-400/30 bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-100 transition hover:border-amber-300/60 hover:bg-amber-500/20"
+            class="rounded-md border border-amber-400/30 bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-100 transition hover:border-amber-300/60 hover:bg-amber-500/20 dumb-button"
             :title="projectUpdateTitle(service)"
             @click="openProjectUpdates"
           >
@@ -661,7 +668,7 @@ onMounted(() => {
     >
       <div class="px-2 space-y-4">
         <button
-          class="px-4 py-2 bg-blue-600 hover:bg-blue-500 rounded text-white font-medium"
+          class="px-4 py-2 bg-blue-600 hover:bg-blue-500 rounded text-white font-medium dumb-button dumb-button--primary"
           @click="goToOnboarding"
         >
           Launch Onboarding
@@ -717,12 +724,12 @@ onMounted(() => {
             <input
               v-model="tokenDraft.plex_token"
               :type="showPlexToken ? 'text' : 'password'"
-              class="flex-1 text-sm bg-slate-900 text-slate-200 rounded px-3 py-2 border border-slate-600 focus:border-blue-500 outline-none"
+              class="flex-1 text-sm bg-slate-900 text-slate-200 rounded px-3 py-2 border border-slate-600 focus:border-blue-500 outline-none dumb-control"
               placeholder="Enter Plex token"
             />
             <button
               type="button"
-              class="px-3 py-2 bg-slate-800 hover:bg-slate-700 rounded text-slate-200"
+              class="px-3 py-2 bg-slate-800 hover:bg-slate-700 rounded text-slate-200 dumb-button"
               :aria-label="showPlexToken ? 'Hide Plex token' : 'Show Plex token'"
               @click="showPlexToken = !showPlexToken"
             >
@@ -752,12 +759,12 @@ onMounted(() => {
             <input
               v-model="tokenDraft.github_token"
               :type="showGithubToken ? 'text' : 'password'"
-              class="flex-1 text-sm bg-slate-900 text-slate-200 rounded px-3 py-2 border border-slate-600 focus:border-blue-500 outline-none"
+              class="flex-1 text-sm bg-slate-900 text-slate-200 rounded px-3 py-2 border border-slate-600 focus:border-blue-500 outline-none dumb-control"
               placeholder="Enter GitHub token"
             />
             <button
               type="button"
-              class="px-3 py-2 bg-slate-800 hover:bg-slate-700 rounded text-slate-200"
+              class="px-3 py-2 bg-slate-800 hover:bg-slate-700 rounded text-slate-200 dumb-button"
               :aria-label="showGithubToken ? 'Hide GitHub token' : 'Show GitHub token'"
               @click="showGithubToken = !showGithubToken"
             >
@@ -778,13 +785,13 @@ onMounted(() => {
           <input
             v-model="tokenDraft.github_username"
             type="text"
-            class="text-sm bg-slate-900 text-slate-200 rounded px-3 py-2 border border-slate-600 focus:border-blue-500 outline-none"
+            class="text-sm bg-slate-900 text-slate-200 rounded px-3 py-2 border border-slate-600 focus:border-blue-500 outline-none dumb-control"
             placeholder="Enter GitHub username"
           />
         </label>
         <div class="flex flex-wrap items-center gap-3">
           <button
-            class="px-4 py-2 bg-blue-600 hover:bg-blue-500 rounded text-white font-medium disabled:opacity-60"
+            class="px-4 py-2 bg-blue-600 hover:bg-blue-500 rounded text-white font-medium disabled:opacity-60 dumb-button dumb-button--primary"
             :disabled="tokenSaving || tokenLoading"
             @click="saveTokens"
           >
@@ -805,7 +812,7 @@ onMounted(() => {
             <span>Date order</span>
             <select
               v-model="logTimestampDraft.dateOrder"
-              class="h-[34px] text-sm bg-slate-900 text-slate-200 rounded px-2 py-1 border border-slate-600 focus:border-blue-500 outline-none"
+              class="h-[34px] text-sm bg-slate-900 text-slate-200 rounded px-2 py-1 border border-slate-600 focus:border-blue-500 outline-none dumb-control"
             >
               <option value="MDY">Month / Day / Year</option>
               <option value="DMY">Day / Month / Year</option>
@@ -815,7 +822,7 @@ onMounted(() => {
             <span>Time format</span>
             <select
               v-model="logTimestampDraft.hourFormat"
-              class="h-[34px] text-sm bg-slate-900 text-slate-200 rounded px-2 py-1 border border-slate-600 focus:border-blue-500 outline-none"
+              class="h-[34px] text-sm bg-slate-900 text-slate-200 rounded px-2 py-1 border border-slate-600 focus:border-blue-500 outline-none dumb-control"
             >
               <option value="12">12-hour</option>
               <option value="24">24-hour</option>
@@ -833,14 +840,14 @@ onMounted(() => {
         <div class="text-xs text-slate-400">Preview: {{ logTimestampPreview }}</div>
         <div class="flex flex-wrap items-center gap-3">
           <button
-            class="px-4 py-2 bg-blue-600 hover:bg-blue-500 rounded text-white font-medium disabled:opacity-60"
+            class="px-4 py-2 bg-blue-600 hover:bg-blue-500 rounded text-white font-medium disabled:opacity-60 dumb-button dumb-button--primary"
             :disabled="logTimestampSaving"
             @click="saveLogTimestampFormat"
           >
             Save
           </button>
           <button
-            class="px-4 py-2 bg-slate-800 hover:bg-slate-700 rounded text-white font-medium disabled:opacity-60"
+            class="px-4 py-2 bg-slate-800 hover:bg-slate-700 rounded text-white font-medium disabled:opacity-60 dumb-button"
             :disabled="logTimestampSaving"
             @click="resetLogTimestampDraft"
           >
@@ -888,7 +895,7 @@ onMounted(() => {
     <SettingsSection v-if="authStore.authSupported" section-id="authentication" title="Authentication">
       <div class="px-2 flex flex-col gap-6">
         <!-- Authentication Toggle -->
-        <div class="bg-slate-800 rounded-lg p-6 border border-slate-700">
+        <div class="bg-slate-800 rounded-lg p-6 border border-slate-700 dumb-panel">
           <div class="flex items-start justify-between">
             <div class="flex-1">
               <h3 class="text-lg font-semibold mb-2 flex items-center gap-2">
@@ -904,7 +911,7 @@ onMounted(() => {
               <div v-if="authActionError && !showDisableAuthWarning" class="workflow-inline-issue mb-4" role="alert" aria-live="polite">
                 <span class="material-symbols-rounded" aria-hidden="true">error</span>
                 <span class="min-w-0 flex-1">{{ authActionError }}</span>
-                <button type="button" class="text-sm underline" @click="authStore.isAuthEnabled ? handleDisableAuth() : handleEnableAuth()">Retry</button>
+                <button type="button" class="text-sm underline dumb-button" @click="authStore.isAuthEnabled ? handleDisableAuth() : handleEnableAuth()">Retry</button>
               </div>
               <div v-if="!authStore.isAuthEnabled && !authStore.hasUsers" class="bg-blue-900/30 border border-blue-700/50 rounded-lg p-4 mb-4">
                 <div class="flex items-start gap-3">
@@ -916,7 +923,7 @@ onMounted(() => {
                     </p>
                     <button
                       @click="openAddUserModal"
-                      class="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 rounded text-white font-medium transition-colors"
+                      class="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 rounded text-white font-medium transition-colors dumb-button dumb-button--primary"
                     >
                       <span class="material-symbols-rounded !text-[18px]">person_add</span>
                       <span>Create First User</span>
@@ -929,7 +936,7 @@ onMounted(() => {
               <button
                 v-if="authStore.isAuthEnabled"
                 @click="showDisableAuthWarning = true"
-                class="flex items-center gap-2 px-4 py-2 bg-amber-600 hover:bg-amber-500 rounded text-white font-medium transition-colors"
+                class="flex items-center gap-2 px-4 py-2 bg-amber-600 hover:bg-amber-500 rounded text-white font-medium transition-colors dumb-button"
               >
                 <span class="material-symbols-rounded !text-[18px]">lock_open</span>
                 <span>Disable Auth</span>
@@ -939,7 +946,7 @@ onMounted(() => {
                 @click="handleEnableAuth"
                 :disabled="!authStore.hasUsers && !authStore.oidcLoginEnabled"
                 :title="!authStore.hasUsers && !authStore.oidcLoginEnabled ? 'Create a local user or configure SSO first' : 'Enable authentication'"
-                class="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 rounded text-white font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                class="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 rounded text-white font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed dumb-button dumb-button--primary"
               >
                 <span class="material-symbols-rounded !text-[18px]">lock</span>
                 <span>Enable Auth</span>
@@ -955,7 +962,7 @@ onMounted(() => {
         />
         <div
           v-else-if="authCapabilitiesLoaded"
-          class="rounded-lg border border-slate-700 bg-slate-800 p-4 text-sm text-slate-300"
+          class="rounded-lg border border-slate-700 bg-slate-800 p-4 text-sm text-slate-300 dumb-panel"
         >
           <p class="font-semibold text-slate-100">Single sign-on is unavailable on this DUMB backend</p>
           <p class="mt-1 text-slate-400">
@@ -966,7 +973,7 @@ onMounted(() => {
         </div>
         <div
           v-else
-          class="rounded-lg border border-slate-700 bg-slate-800 p-4 text-sm text-slate-400"
+          class="rounded-lg border border-slate-700 bg-slate-800 p-4 text-sm text-slate-400 dumb-panel"
         >
           Checking single sign-on support…
         </div>
@@ -979,7 +986,7 @@ onMounted(() => {
           </div>
           <button
             @click="handleLogout"
-            class="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-500 rounded text-white font-medium transition-colors"
+            class="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-500 rounded text-white font-medium transition-colors dumb-button dumb-button--danger"
           >
             <span class="material-symbols-rounded !text-[18px]">logout</span>
             <span>Logout</span>
@@ -993,7 +1000,7 @@ onMounted(() => {
             <button
               v-if="authStore.isAuthEnabled"
               @click="openAddUserModal"
-              class="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 rounded text-white font-medium transition-colors"
+              class="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 rounded text-white font-medium transition-colors dumb-button dumb-button--primary"
             >
               <span class="material-symbols-rounded !text-[18px]">add</span>
               <span>Add User</span>
@@ -1035,7 +1042,7 @@ onMounted(() => {
                       <button
                         @click="toggleUserStatus(user.username, user.disabled)"
                         :disabled="!!userActionLoading[user.username]"
-                        class="flex items-center gap-1 px-3 py-1.5 bg-blue-600 hover:bg-blue-500 rounded text-xs font-medium transition-colors disabled:opacity-50"
+                        class="flex items-center gap-1 px-3 py-1.5 bg-blue-600 hover:bg-blue-500 rounded text-xs font-medium transition-colors disabled:opacity-50 dumb-button dumb-button--primary"
                       >
                         <span class="material-symbols-rounded !text-[14px]">
                           {{ user.disabled ? 'check' : 'block' }}
@@ -1046,7 +1053,7 @@ onMounted(() => {
                         v-if="showDeleteConfirm === user.username"
                         @click="handleDeleteUser(user.username)"
                         :disabled="!!userActionLoading[user.username] || user.username === authStore.user?.username"
-                        class="flex items-center gap-1 px-3 py-1.5 bg-red-700 hover:bg-red-600 rounded text-xs font-medium transition-colors disabled:opacity-50"
+                        class="flex items-center gap-1 px-3 py-1.5 bg-red-700 hover:bg-red-600 rounded text-xs font-medium transition-colors disabled:opacity-50 dumb-button dumb-button--danger"
                       >
                         <span class="material-symbols-rounded !text-[14px]">check</span>
                         <span>Confirm</span>
@@ -1056,7 +1063,7 @@ onMounted(() => {
                         @click="confirmDeleteUser(user.username)"
                         :disabled="!!userActionLoading[user.username] || user.username === authStore.user?.username"
                         :title="user.username === authStore.user?.username ? 'Cannot delete your own account' : 'Delete user'"
-                        class="flex items-center gap-1 px-3 py-1.5 bg-red-600 hover:bg-red-500 rounded text-xs font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                        class="flex items-center gap-1 px-3 py-1.5 bg-red-600 hover:bg-red-500 rounded text-xs font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed dumb-button dumb-button--danger"
                       >
                         <span class="material-symbols-rounded !text-[14px]">delete</span>
                         <span>Delete</span>
@@ -1064,7 +1071,7 @@ onMounted(() => {
                       <button
                         v-if="showDeleteConfirm === user.username"
                         @click="cancelDelete"
-                        class="flex items-center gap-1 px-3 py-1.5 bg-slate-600 hover:bg-slate-500 rounded text-xs font-medium transition-colors"
+                        class="flex items-center gap-1 px-3 py-1.5 bg-slate-600 hover:bg-slate-500 rounded text-xs font-medium transition-colors dumb-button"
                       >
                         <span class="material-symbols-rounded !text-[14px]">close</span>
                         <span>Cancel</span>
@@ -1090,7 +1097,7 @@ onMounted(() => {
           <h3 class="text-xl font-semibold">Add New User</h3>
           <button
             @click="closeAddUserModal"
-            class="text-slate-400 hover:text-white transition-colors"
+            class="text-slate-400 hover:text-white transition-colors dumb-button"
           >
             <span class="material-symbols-rounded">close</span>
           </button>
@@ -1105,7 +1112,7 @@ onMounted(() => {
               type="text"
               minlength="3"
               required
-              class="w-full px-3 py-2 bg-slate-900 border border-slate-600 rounded text-white focus:border-blue-500 outline-none"
+              class="w-full px-3 py-2 bg-slate-900 border border-slate-600 rounded text-white focus:border-blue-500 outline-none dumb-control"
               placeholder="Enter username (min 3 characters)"
             />
           </div>
@@ -1120,12 +1127,12 @@ onMounted(() => {
                 minlength="8"
                 maxlength="72"
                 required
-                class="flex-1 px-3 py-2 bg-slate-900 border border-slate-600 rounded text-white focus:border-blue-500 outline-none"
+                class="flex-1 px-3 py-2 bg-slate-900 border border-slate-600 rounded text-white focus:border-blue-500 outline-none dumb-control"
                 placeholder="Enter password (8-72 characters)"
               />
               <button
                 type="button"
-                class="px-3 py-2 bg-slate-700 border border-slate-600 rounded text-slate-200 hover:bg-slate-600"
+                class="px-3 py-2 bg-slate-700 border border-slate-600 rounded text-slate-200 hover:bg-slate-600 dumb-button"
                 :aria-label="showNewUserPassword ? 'Hide password' : 'Show password'"
                 @click="showNewUserPassword = !showNewUserPassword"
               >
@@ -1146,12 +1153,12 @@ onMounted(() => {
                 minlength="8"
                 maxlength="72"
                 required
-                class="flex-1 px-3 py-2 bg-slate-900 border border-slate-600 rounded text-white focus:border-blue-500 outline-none"
+                class="flex-1 px-3 py-2 bg-slate-900 border border-slate-600 rounded text-white focus:border-blue-500 outline-none dumb-control"
                 placeholder="Confirm password"
               />
               <button
                 type="button"
-                class="px-3 py-2 bg-slate-700 border border-slate-600 rounded text-slate-200 hover:bg-slate-600"
+                class="px-3 py-2 bg-slate-700 border border-slate-600 rounded text-slate-200 hover:bg-slate-600 dumb-button"
                 :aria-label="showNewUserConfirmPassword ? 'Hide confirm password' : 'Show confirm password'"
                 @click="showNewUserConfirmPassword = !showNewUserConfirmPassword"
               >
@@ -1168,7 +1175,7 @@ onMounted(() => {
             <button
               type="submit"
               :disabled="newUserLoading"
-              class="flex-1 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 rounded text-white font-medium transition-colors disabled:opacity-50"
+              class="flex-1 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 rounded text-white font-medium transition-colors disabled:opacity-50 dumb-button dumb-button--primary"
             >
               {{ newUserLoading ? 'Creating...' : 'Create User' }}
             </button>
@@ -1176,7 +1183,7 @@ onMounted(() => {
               type="button"
               @click="closeAddUserModal"
               :disabled="newUserLoading"
-              class="px-4 py-2 bg-slate-600 hover:bg-slate-500 rounded text-white font-medium transition-colors disabled:opacity-50"
+              class="px-4 py-2 bg-slate-600 hover:bg-slate-500 rounded text-white font-medium transition-colors disabled:opacity-50 dumb-button"
             >
               Cancel
             </button>
@@ -1229,7 +1236,7 @@ onMounted(() => {
       class="fixed inset-0 bg-black/50 flex items-center justify-center z-50 px-4"
       @click.self="showDisableAuthWarning = false"
     >
-      <div class="bg-slate-800 rounded-lg p-6 max-w-md w-full border-2 border-amber-600">
+      <div class="bg-slate-800 rounded-lg p-6 max-w-md w-full border-2 border-amber-600 dumb-panel">
         <div class="flex items-start gap-4 mb-4">
           <span class="material-symbols-rounded text-amber-500 text-3xl">warning</span>
           <div class="flex-1">
@@ -1252,14 +1259,14 @@ onMounted(() => {
         <div v-if="authActionError" class="workflow-inline-issue mb-4" role="alert" aria-live="polite">
           <span class="material-symbols-rounded" aria-hidden="true">error</span>
           <span class="min-w-0 flex-1">Disable authentication failed: {{ authActionError }}</span>
-          <button type="button" class="text-sm underline" :disabled="disableAuthLoading" @click="handleDisableAuth">Retry</button>
+          <button type="button" class="text-sm underline dumb-button" :disabled="disableAuthLoading" @click="handleDisableAuth">Retry</button>
         </div>
 
         <div class="flex gap-3 mt-6">
           <button
             @click="handleDisableAuth"
             :disabled="disableAuthLoading"
-            class="flex-1 px-4 py-2 bg-amber-600 hover:bg-amber-500 rounded text-white font-medium transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
+            class="flex-1 px-4 py-2 bg-amber-600 hover:bg-amber-500 rounded text-white font-medium transition-colors disabled:opacity-50 flex items-center justify-center gap-2 dumb-button"
           >
             <span v-if="!disableAuthLoading" class="material-symbols-rounded !text-[18px]">lock_open</span>
             <span>{{ disableAuthLoading ? 'Disabling...' : 'Yes, Disable Authentication' }}</span>
@@ -1267,14 +1274,14 @@ onMounted(() => {
           <button
             @click="showDisableAuthWarning = false"
             :disabled="disableAuthLoading"
-            class="px-4 py-2 bg-slate-600 hover:bg-slate-500 rounded text-white font-medium transition-colors disabled:opacity-50"
+            class="px-4 py-2 bg-slate-600 hover:bg-slate-500 rounded text-white font-medium transition-colors disabled:opacity-50 dumb-button"
           >
             Cancel
           </button>
         </div>
       </div>
     </div>
-  </div>
+  </main>
 </template>
 
 <style scoped>

@@ -132,13 +132,13 @@ async function leaveSetup(destination = '/') {
 </script>
 
 <template>
-    <main class="wizard max-w-4xl mx-auto px-3 py-5 sm:px-6 sm:py-9">
-        <header class="flex flex-wrap items-center justify-between gap-3 mb-6">
-            <h1 class="flex items-center gap-3 font-semibold tracking-tight text-2xl sm:text-3xl">
+    <main class="dumb-page wizard mx-auto max-w-5xl px-3 py-5 sm:px-6 sm:py-9">
+        <header class="dumb-page-head">
+            <h1 class="dumb-page-title flex items-center gap-3">
                 <img src="/images/dumb-logo.png" alt="" class="size-10 rounded-full" />
                 Onboarding Wizard
             </h1>
-            <NuxtLink v-if="installationBackupSupported(store._capabilities) && !isProgress && !submitting" to="/settings#backups" target="_blank" rel="noopener noreferrer" class="text-sm underline underline-offset-4" data-testid="installation-onboarding-restore">Restore an existing installation in a new tab</NuxtLink>
+            <NuxtLink v-if="installationBackupSupported(store._capabilities) && !isProgress && !submitting" to="/settings#backups" target="_blank" rel="noopener noreferrer" class="dumb-button" data-testid="installation-onboarding-restore"><span class="material-symbols-rounded" aria-hidden="true">restore</span> Restore an existing installation</NuxtLink>
         </header>
 
         <p ref="stepTitle" tabindex="-1" class="step-title" aria-live="polite">
@@ -160,12 +160,12 @@ async function leaveSetup(destination = '/') {
           </div>
         </div>
 
-        <div class="wizard-panel">
+        <div class="dumb-panel wizard-panel">
         <Suspense>
           <template #default>
             <div>
               <SetupStatusPanel v-if="isProgress && store._capabilities?.setup_arrangements === true" always guided-entry walkthrough-handoff @walkthrough="view => leaveSetup(view === 'checklist' ? '/setup-connections?view=checklist' : '/setup-connections')" />
-              <details v-if="isProgress && store._capabilities?.setup_arrangements === true" class="mt-5 rounded border border-gray-600 p-4 text-gray-200"><summary class="cursor-pointer">Installation logs</summary><component :is="Current" :key="store.currentWizardStep.id" class="mt-4" /></details>
+              <details v-if="isProgress && store._capabilities?.setup_arrangements === true" class="dumb-panel dumb-panel--quiet mt-5 p-4"><summary class="cursor-pointer font-semibold">Installation logs</summary><component :is="Current" :key="store.currentWizardStep.id" class="mt-4" /></details>
               <component v-else :is="Current" :key="store.currentWizardStep.id" @next="store.next()" />
             </div>
           </template>
@@ -176,13 +176,13 @@ async function leaveSetup(destination = '/') {
         <p v-if="store.navigationError" role="alert" class="mt-4 text-amber-200">{{ store.navigationError }}</p>
         </div>
         <footer class="wizard-actions flex flex-wrap justify-between gap-3">
-            <button v-if="step === 1" :disabled="skipping" @click="skipOnboarding" class="px-4 py-2 bg-gray-600 text-white rounded">{{ skipping ? 'Skipping…' : 'Skip Onboarding' }}</button>
-            <button v-else-if="!isProgress && !isTerminal" @click="store.back()" :disabled="submitting" class="px-4 py-2 bg-gray-700 text-white rounded">Back</button>
-            <button v-if="!isReview && !isProgress && !isTerminal" @click="store.next()" :disabled="nextBlocked" class="px-4 py-2 bg-indigo-600 text-white rounded disabled:opacity-50">{{ nextLabel }}</button>
-            <button v-if="isReview" @click="store.submit()" :disabled="startBlocked" class="px-4 py-2 bg-green-700 text-white rounded disabled:opacity-50">{{ submitting ? 'Starting…' : 'Start services' }}</button>
+            <button v-if="step === 1" :disabled="skipping" @click="skipOnboarding" class="dumb-button">{{ skipping ? 'Skipping…' : 'Skip Onboarding' }}</button>
+            <button v-else-if="!isProgress && !isTerminal" @click="store.back()" :disabled="submitting" class="dumb-button">Back</button>
+            <button v-if="!isReview && !isProgress && !isTerminal" @click="store.next()" :disabled="nextBlocked" class="dumb-button dumb-button--primary">{{ nextLabel }}</button>
+            <button v-if="isReview" @click="store.submit()" :disabled="startBlocked" class="dumb-button dumb-button--primary">{{ submitting ? 'Starting…' : 'Start services' }}</button>
             <template v-if="isProgress || isTerminal">
-              <button v-if="isTerminal && store.currentWizardStep.id === 'error'" @click="store.step = store.reviewStep" class="px-4 py-2 bg-gray-700 text-white rounded">Review configuration</button>
-              <button @click="leaveSetup()" :disabled="leaving" class="px-4 py-2 bg-indigo-700 text-white rounded">Continue to dashboard</button>
+              <button v-if="isTerminal && store.currentWizardStep.id === 'error'" @click="store.step = store.reviewStep" class="dumb-button">Review configuration</button>
+              <button @click="leaveSetup()" :disabled="leaving" class="dumb-button dumb-button--primary">Continue to dashboard</button>
             </template>
         </footer>
     </main>
@@ -230,36 +230,15 @@ async function leaveSetup(destination = '/') {
 .workflow-issue__copy { display: grid; gap: .2rem; min-width: 0; color: var(--app-text-muted); font-size: .78rem; line-height: 1.45; }
 .workflow-issue__copy strong { color: var(--app-text); font-size: .85rem; }
 .wizard-panel {
-  background: var(--app-surface);
-  border: 1px solid var(--line);
-  border-radius: 1rem;
+  border-color: color-mix(in srgb, var(--signal) 24%, var(--line));
   padding: clamp(.875rem, 3vw, 2rem);
 }
 .wizard-actions {
   padding: 1rem 0;
   background: var(--app-bg);
 }
-.wizard-actions button {
-  min-height: 2.75rem;
-  padding-inline: 1rem;
-  font-size: .9rem;
-  font-weight: 600;
-  border: 1px solid var(--line);
-  border-radius: .65rem;
-  background: var(--app-surface) !important;
-  color: var(--app-text) !important;
-}
-.wizard-actions button:last-child, .wizard :deep(button.bg-indigo-600) {
-  background: var(--ink) !important;
-  color: var(--app-bg) !important;
-  border-color: transparent;
-}
-.wizard-actions button:last-child:disabled {
-  background: var(--app-surface-muted) !important;
-  color: var(--app-text-muted) !important;
-  opacity: 1;
-}
-.wizard-actions button:last-child { margin-left: auto; }
+.wizard-actions .dumb-button { min-height: 2.75rem; padding-inline: 1rem; font-size: .9rem; }
+.wizard-actions .dumb-button--primary { margin-left: auto; }
 .wizard :deep(button:disabled) { cursor: not-allowed; }
 .wizard :deep(button:enabled:hover) { box-shadow: 0 0 0 2px var(--signal); }
 .wizard :deep(:focus-visible) {

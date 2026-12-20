@@ -22,6 +22,9 @@ const serviceSearch = ref('')
 const quickFilter = ref('all')
 const savedViews = useLocalStorage('sidebar.savedViews', [])
 const activeSavedViewId = useLocalStorage('sidebar.activeSavedViewId', '')
+const savedViewNameDialog = ref(null)
+const savedViewName = ref('')
+const savedViewNameError = ref('')
 const serviceShortcuts = useLocalStorage('sidebar.serviceShortcuts', {})
 const paletteOpen = ref(false)
 const paletteQuery = ref('')
@@ -165,12 +168,22 @@ const statusClass = (service) => {
 }
 
 const saveCurrentView = () => {
-  const name = window.prompt('Saved view name')
-  if (!name || !name.trim()) return
+  savedViewName.value = ''
+  savedViewNameError.value = ''
+  savedViewNameDialog.value?.showModal()
+  nextTick(() => savedViewNameDialog.value?.querySelector('input')?.focus())
+}
+
+const confirmSaveCurrentView = () => {
+  const name = savedViewName.value.trim()
+  if (!name) {
+    savedViewNameError.value = 'Enter a name with at least one visible character.'
+    return
+  }
   const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
   const next = {
     id,
-    name: name.trim(),
+    name,
     showAllServices: !!showAllServices.value,
     compactMode: !!compactMode.value,
     search: serviceSearch.value || '',
@@ -178,6 +191,17 @@ const saveCurrentView = () => {
   }
   savedViews.value = [...savedViewsList.value, next].slice(-20)
   activeSavedViewId.value = id
+  savedViewNameDialog.value?.close()
+}
+
+const statusLabel = (service) => {
+  const snapshot = statusForService(service)
+  if (isUnhealthyStatus(snapshot)) return 'Unhealthy'
+  if (snapshot.health_status === 'degraded') return 'Degraded'
+  if (snapshot.health_status === 'starting') return 'Starting'
+  if (snapshot.status === 'running') return 'Running'
+  if (snapshot.status === 'stopped') return 'Stopped'
+  return 'Status unavailable'
 }
 
 const applySavedViewById = (id) => {
@@ -340,7 +364,7 @@ const onGlobalKeydown = (event) => {
     return
   }
 
-  if (isPaletteShortcut) {
+  if (isPaletteShortcut && !inEditable) {
     event.preventDefault()
     paletteOpen.value = !paletteOpen.value
   } else if (mappedService && !inEditable) {
@@ -562,8 +586,9 @@ watch([
           >
             <span class="flex items-center justify-between gap-2">
               <span class="flex items-center gap-2 min-w-0">
-                <span class="inline-block h-2 w-2 shrink-0 rounded-full" :class="statusClass(service)"></span>
+                <span class="inline-block h-2 w-2 shrink-0 rounded-full" :class="statusClass(service)" aria-hidden="true"></span>
                 <span class="truncate">{{ service.process_name || service.name }}</span>
+                <span class="sr-only">{{ statusLabel(service) }}</span>
               </span>
             </span>
           </NuxtLink>
@@ -593,7 +618,23 @@ watch([
       </div>
     </div>
 
-    <dialog ref="palette" aria-label="Command palette" class="service-palette" @cancel="paletteOpen = false" @click.self="paletteOpen = false">
+    <dialog ref="savedViewNameDialog" aria-labelledby="saved-view-name-title" class="saved-view-dialog dumb-menu" @click.self="savedViewNameDialog?.close()">
+      <form class="saved-view-form" @submit.prevent="confirmSaveCurrentView">
+        <div>
+          <h2 id="saved-view-name-title">Save this view</h2>
+          <p>Keep these service filters and display options for later.</p>
+        </div>
+        <label for="saved-view-name">View name</label>
+        <input id="saved-view-name" v-model="savedViewName" class="dumb-control" type="text" maxlength="60" required autofocus placeholder="For example: Running services" :aria-invalid="Boolean(savedViewNameError)" aria-describedby="saved-view-name-error" @input="savedViewNameError = ''" />
+        <p v-if="savedViewNameError" id="saved-view-name-error" class="saved-view-error" role="alert">{{ savedViewNameError }}</p>
+        <div class="saved-view-actions">
+          <button type="button" class="dumb-button" @click="savedViewNameDialog?.close()">Cancel</button>
+          <button type="submit" class="dumb-button dumb-button--primary">Save view</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog ref="palette" aria-label="Command palette" class="service-palette dumb-menu" @cancel="paletteOpen = false" @click.self="paletteOpen = false">
       <div>
         <div class="p-3 border-b border-slate-700">
           <div class="flex items-center gap-2">
@@ -613,8 +654,9 @@ watch([
             class="w-full rounded px-2 hover:bg-slate-800 flex items-center gap-2"
           >
             <button class="flex-1 justify-start py-3 min-w-0" @click="paletteOpen = false; openService(service)">
-              <span class="inline-block h-2 w-2 shrink-0 rounded-full" :class="statusClass(service)"></span>
+              <span class="inline-block h-2 w-2 shrink-0 rounded-full" :class="statusClass(service)" aria-hidden="true"></span>
               <span class="truncate">{{ service.process_name || service.name }}</span>
+              <span class="sr-only">{{ statusLabel(service) }}</span>
             </button>
             <span class="flex items-center gap-1">
               <button
@@ -694,7 +736,16 @@ watch([
   border: 1px solid var(--app-border);
   border-radius: 1rem;
 }
-.service-palette::backdrop { background: rgb(3 9 23 / 70%); }
+.service-palette::backdrop, .saved-view-dialog::backdrop { background: rgb(3 9 23 / 72%); backdrop-filter: blur(5px); }
+.saved-view-dialog { width: min(27rem, calc(100vw - 2rem)); margin: auto; padding: 1.15rem; }
+.saved-view-form { display: grid; gap: .8rem; }
+.saved-view-form h2 { margin: 0; color: var(--app-text); font-size: 1.05rem; font-weight: 700; }
+.saved-view-form p { margin: .2rem 0 0; color: var(--app-text-muted); font-size: .82rem; }
+.saved-view-form .saved-view-error { color: var(--app-danger); }
+.saved-view-form label { color: var(--app-text-muted); font-size: .78rem; font-weight: 600; }
+.saved-view-form input { width: 100%; padding: .6rem .75rem; }
+.saved-view-actions { display: flex; justify-content: flex-end; gap: .5rem; margin-top: .35rem; }
+.service-palette input { border: 1px solid var(--app-border); background: var(--app-panel-deep); color: var(--app-text); }
 .app-sidebar :is(input, select):focus-visible {
   outline: 2px solid var(--dashboard-signal);
   outline-offset: 2px;

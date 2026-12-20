@@ -6378,7 +6378,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="h-full">
+  <div class="dumb-page h-full">
     <ServiceResetModal
       v-if="serviceResetPanelOpen"
       :process-name="currentServiceName"
@@ -6417,33 +6417,33 @@ onMounted(async () => {
         @completed="handleArrPostgresMigrationCompleted"
         @job-status="handlePostgresMigrationJobStatus"
       />
-      <div class="flex flex-wrap items-center justify-between gap-2 w-full px-4 py-2">
-        <div class="flex flex-col gap-1">
+      <header class="dumb-page-head mx-4 mt-2">
+        <div class="dumb-page-head__copy flex flex-col gap-1">
           <div class="flex items-center gap-3">
-            <p class="text-xl font-bold">{{ service?.process_name }}</p>
+            <h1 class="dumb-page-title min-w-0 break-words">{{ service?.process_name }}</h1>
             <div :class="serviceStatusDotClass" :title="serviceStatusTitle" class="w-3 h-3 rounded-full" />
             <span
               v-if="serviceHealthDisplayStatus"
-              class="text-xs px-2 py-0.5 rounded-full border"
+              class="dumb-badge"
               :class="serviceHealthBadgeClass(serviceHealthDisplayStatus)"
               :title="serviceStatusTitle"
             >
               {{ serviceHealthLabel(serviceHealthDisplayStatus) }}
             </span>
-            <span v-if="geekModeEnabled && service?.config_key" class="text-[10px] font-mono text-slate-400/80">
+            <span v-if="geekModeEnabled && service?.config_key" class="dumb-badge font-mono !text-[10px]">
               {{ service.config_key }}:{{ service.process_name }}
             </span>
           </div>
-          <div v-if="restartEnabledDisplay === true" class="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+          <div v-if="restartEnabledDisplay === true" class="dumb-page-description flex flex-wrap items-center gap-2 text-xs">
             <span
               v-if="restartTotal !== null"
-              class="px-2 py-0.5 rounded-full border border-slate-600/60 bg-slate-800/60 text-slate-200"
+              class="dumb-badge"
             >
               Restarts: {{ restartTotal }}
             </span>
             <span
               v-if="restartWindow !== null"
-              class="px-2 py-0.5 rounded-full border border-slate-600/60 bg-slate-800/60 text-slate-200"
+              class="dumb-badge"
             >
               Window: {{ restartWindow }}
             </span>
@@ -6458,12 +6458,12 @@ onMounted(async () => {
             </span>
           </div>
         </div>
-        <div class="flex shrink-0 flex-wrap items-center justify-end gap-2">
+        <div class="dumb-page-actions">
           <a
             :href="serviceDocsUrl"
             target="_blank"
             rel="noopener noreferrer"
-            class="button-small border border-slate-50/20 hover:apply shrink-0"
+            class="dumb-button shrink-0"
             title="Open service documentation"
           >
             <span class="material-symbols-rounded !text-[18px]">help</span>
@@ -6472,7 +6472,7 @@ onMounted(async () => {
           <a
             v-if="localUiDirectUrl"
             :href="localUiDirectUrl"
-            class="button-small border border-slate-50/20 hover:apply shrink-0"
+            class="dumb-button shrink-0"
             target="_blank"
             rel="noopener noreferrer"
             title="Open the service directly at its local address"
@@ -6483,7 +6483,7 @@ onMounted(async () => {
           <a
             v-if="servicePublicPortalUrl"
             :href="servicePublicPortalUrl"
-            class="button-small border border-slate-50/20 hover:apply shrink-0"
+            class="dumb-button shrink-0"
             target="_blank"
             rel="noopener noreferrer"
           >
@@ -6491,7 +6491,7 @@ onMounted(async () => {
             <span>{{ uiOpenLabel }}</span>
           </a>
         </div>
-      </div>
+      </header>
 
       <RcloneOptimizerJobBanner
         v-if="showRcloneOptimizer"
@@ -6500,16 +6500,16 @@ onMounted(async () => {
       />
 
       <div v-if="mediaProtectionStatus?.active?.length" class="px-4 pb-2">
-        <div class="flex flex-wrap items-center justify-between gap-3 rounded border border-amber-500/50 bg-amber-950/35 px-3 py-2 text-amber-100">
+        <div class="dumb-panel dumb-panel--quiet flex flex-wrap items-center justify-between gap-3 !border-[var(--app-warning)] px-3 py-2">
           <span class="flex min-w-0 items-center gap-2">
-            <span class="material-symbols-rounded text-amber-300">shield</span>
+            <span class="material-symbols-rounded text-[var(--app-warning)]">shield</span>
             <span>
-              <span class="block font-semibold">Media Library Protection is active</span>
-              <span class="block text-xs text-amber-200/80">{{ mediaProtectionStatus.active[0].target_process }} · {{ mediaProtectionStatus.active[0].status }}. Recovery waits for stable storage before restoring scans and DUMB-stopped servers.</span>
+              <span class="block font-semibold text-[var(--app-warning)]">Media Library Protection is active</span>
+              <span class="block text-xs text-[var(--app-text-muted)]">{{ mediaProtectionStatus.active[0].target_process }} · {{ mediaProtectionStatus.active[0].status }}. Recovery waits for stable storage before restoring scans and DUMB-stopped servers.</span>
             </span>
           </span>
-          <button v-if="showMediaProtection" class="button-small border border-amber-400/40 !px-3 !py-1.5" @click="mediaProtectionPanelOpen = true">Open protection</button>
-          <a v-else href="https://dumbarr.com/features/media-library-protection/" target="_blank" rel="noopener noreferrer" class="text-xs text-sky-300 hover:text-sky-200">Recovery guide ↗</a>
+          <button v-if="showMediaProtection" class="dumb-button !min-h-8 !px-3 !py-1.5" @click="mediaProtectionPanelOpen = true">Open protection</button>
+          <a v-else href="https://dumbarr.com/features/media-library-protection/" target="_blank" rel="noopener noreferrer" class="text-xs text-[var(--app-accent)] hover:underline">Recovery guide ↗</a>
         </div>
       </div>
       <RcloneOptimizerJobBanner
@@ -6709,15 +6709,15 @@ onMounted(async () => {
           <div v-if="selectedTab === 0 || selectedTab === 1">
             <div class="flex flex-wrap items-center justify-between gap-2 py-2 px-4">
               <div v-if="showServiceControls" class="flex items-center">
-                <button @click="handleServiceAction(SERVICE_ACTIONS.START, PROCESS_STATUS.RUNNING)" :disabled="isProcessing || serviceStatus === PROCESS_STATUS.RUNNING" class="button-small border border-slate-50/20 hover:start !py-2 !pr-4 !gap-0.5 rounded-r-none">
+                <button @click="handleServiceAction(SERVICE_ACTIONS.START, PROCESS_STATUS.RUNNING)" :disabled="isProcessing || serviceStatus === PROCESS_STATUS.RUNNING" class="dumb-button dumb-button--primary !rounded-r-none !py-2 !pr-4 !gap-1">
                   <span class="material-symbols-rounded !text-[20px] font-fill">play_arrow</span>
                   Start
                 </button>
-                <button @click="handleServiceAction(SERVICE_ACTIONS.STOP, PROCESS_STATUS.STOPPED)" :disabled="isProcessing || serviceStatus === PROCESS_STATUS.STOPPED" class="button-small border-t border-b border-slate-50/20 hover:stop !py-2 !px-4 !gap-0.5 rounded-none">
+                <button @click="handleServiceAction(SERVICE_ACTIONS.STOP, PROCESS_STATUS.STOPPED)" :disabled="isProcessing || serviceStatus === PROCESS_STATUS.STOPPED" class="dumb-button dumb-button--danger !rounded-none !px-4 !py-2 !gap-1">
                   <span class="material-symbols-rounded !text-[20px] font-fill">stop</span>
                   Stop
                 </button>
-                <button @click="handleServiceAction(SERVICE_ACTIONS.RESTART, null)" :disabled="isProcessing" class="button-small border border-slate-50/20 hover:restart !py-2 !gap-0.5 !pl-4 rounded-l-none">
+                <button @click="handleServiceAction(SERVICE_ACTIONS.RESTART, null)" :disabled="isProcessing" class="dumb-button !rounded-l-none !py-2 !pl-4 !gap-1">
                   <span class="material-symbols-rounded !text-[20px] font-fill">refresh</span>
                   Restart
                 </button>
@@ -9049,24 +9049,24 @@ onMounted(async () => {
 
           <!-- LOGS TAB -->
           <div v-if="selectedTab === serviceLogsTabId" class="grow flex flex-col overflow-hidden">
-            <div class="flex flex-col gap-2 py-2 px-4 w-full border-b border-slate-700">
+            <div class="flex flex-col gap-2 py-2 px-4 w-full border-b border-[var(--app-border-soft)]">
               <div class="flex flex-wrap items-center gap-2">
-                <Input v-model="filterText" :placeholder="'Enter text to filter logs'" class="w-full sm:w-64" />
-                <Input v-model="maxLength" min="1" :placeholder="'Max Logs'" type="number" class="w-24" />
-                <SelectComponent v-model="selectedFilter" :items="items" class="min-w-[140px]" />
+                <Input v-model="filterText" :placeholder="'Enter text to filter logs'" class="dumb-control w-full px-3 py-2 sm:w-64" />
+                <Input v-model="maxLength" min="1" :placeholder="'Max Logs'" type="number" class="dumb-control w-24 px-3 py-2" />
+                <SelectComponent v-model="selectedFilter" :items="items" class="dumb-control min-w-[140px] px-3 py-2" />
 
-                <div v-if="logSizeBytes !== null" class="text-xs text-gray-300 whitespace-nowrap shrink-0">
+                <div v-if="logSizeBytes !== null" class="text-xs text-[var(--app-text-muted)] whitespace-nowrap shrink-0">
                   Log size: {{ formatBytes(logSizeBytes) }}
                 </div>
 
                 <!-- Follow tail -->
-                <label class="flex items-center gap-1 text-xs text-gray-300 select-none whitespace-nowrap shrink-0">
+                <label class="flex items-center gap-1 text-xs text-[var(--app-text-muted)] select-none whitespace-nowrap shrink-0">
                   <input type="checkbox" v-model="followTail" class="accent-slate-400" />
                   Follow tail
                 </label>
 
                 <!-- Auto-refresh interval -->
-                <SelectComponent v-model="autoRefreshMs" :items="refreshOptions" class="min-w-[140px]" />
+                <SelectComponent v-model="autoRefreshMs" :items="refreshOptions" class="dumb-control min-w-[140px] px-3 py-2" />
 
                 <!-- Custom interval input (shown only when 'Custom' is chosen) -->
                 <Input
@@ -9075,24 +9075,24 @@ onMounted(async () => {
                   type="number"
                   min="100"
                   :placeholder="'Custom ms'"
-                  class="w-28"
+                  class="dumb-control w-28 px-3 py-2"
                 />
 
                 <!-- Manual refresh -->
-                <button @click="refreshNow" class="button-small border border-slate-50/20 hover:apply !py-2 !px-3 !gap-1 w-full sm:w-auto">
+                <button @click="refreshNow" class="dumb-button w-full !px-3 !py-2 !gap-1 sm:w-auto">
                   <span class="material-symbols-rounded !text-[18px]">refresh</span>
                   <span class="hidden md:inline">Refresh now</span>
                 </button>
 
                 <!-- Download -->
-                <button @click="downloadLogs" class="button-small download w-full sm:w-auto">
+                <button @click="downloadLogs" class="dumb-button w-full sm:w-auto">
                   <span class="material-symbols-rounded !text-[18px]">download</span>
                   <span class="hidden md:inline">Download Logs</span>
                 </button>
               </div>
             </div>
 
-            <div class="relative overflow-auto grow" ref="logContainer">
+            <div class="dumb-panel--inset relative grow overflow-auto" ref="logContainer">
               <div v-if="logsLoading && !filteredLogs.length" class="absolute inset-0 flex items-center justify-center bg-slate-950/40">
                 <span class="animate-spin material-symbols-rounded text-gray-300 mr-2">progress_activity</span>
                 <span class="text-sm text-gray-300">Loading logs...</span>
@@ -9100,8 +9100,8 @@ onMounted(async () => {
               <div v-else-if="serviceLogsKnown && !hasLogs" class="absolute inset-0 flex items-center justify-center bg-slate-950/40">
                 <span class="text-sm text-gray-300">No logs available yet.</span>
               </div>
-              <table class="w-full text-sm text-left rtl:text-right text-gray-500 dark:text-gray-400 relative">
-                <thead class="text-xs text-gray-700 uppercase bg-gray-50 dark:bg-gray-800 dark:text-gray-300 sticky top-0">
+              <table class="relative w-full text-left text-sm text-[var(--app-text-muted)] rtl:text-right">
+                <thead class="sticky top-0 bg-[var(--app-surface-muted)] text-xs font-semibold text-[var(--app-text)]">
                   <tr>
                     <th scope="col" class="px-2 py-2">Timestamp</th>
                     <th scope="col" class="px-2 py-2">Level</th>
@@ -9111,7 +9111,7 @@ onMounted(async () => {
                 </thead>
                 <tbody>
                   <tr v-for="(log, index) in filteredLogs" :key="index" :class="getLogLevelClass(log.level)"
-                    class="whitespace-nowrap odd:bg-gray-900 even:bg-gray-800">
+                    class="whitespace-nowrap odd:bg-[var(--app-bg-soft)] even:bg-[var(--app-surface)]">
                     <td class="text-xs px-2 py-0.1">{{ formatLogTimestamp(log.timestamp) }}</td>
                     <td class="text-xs px-2 py-0.1">{{ log.level }}</td>
                     <td class="text-xs px-2 py-0.1">{{ log.process }}</td>
@@ -9122,7 +9122,7 @@ onMounted(async () => {
             </div>
 
             <button
-              class="fixed bottom-4 right-4 rounded-full bg-slate-700 hover:bg-slate-500 flex items-center justify-center w-8 h-8"
+              class="dumb-button fixed bottom-4 right-4 !h-9 !min-h-9 !w-9 !rounded-full !p-0"
               @click="scrollToBottom">
               <span class="material-symbols-rounded !text-[26px]">keyboard_arrow_down</span>
             </button>
@@ -9130,22 +9130,22 @@ onMounted(async () => {
 
           <!-- TRAEFIK ACCESS LOGS TAB -->
           <div v-if="selectedTab === traefikAccessLogsTabId" class="grow flex flex-col overflow-hidden">
-        <div class="flex flex-col gap-2 py-2 px-4 w-full border-b border-slate-700">
+        <div class="flex flex-col gap-2 py-2 px-4 w-full border-b border-[var(--app-border-soft)]">
           <div class="flex flex-wrap items-center gap-2">
-            <Input v-model="filterText" :placeholder="'Enter text to filter logs'" class="w-full sm:w-64" />
-            <Input v-model="maxLength" min="1" :placeholder="'Max Logs'" type="number" class="w-24" />
-            <SelectComponent v-model="selectedFilter" :items="items" class="min-w-[140px]" />
+            <Input v-model="filterText" :placeholder="'Enter text to filter logs'" class="dumb-control w-full px-3 py-2 sm:w-64" />
+            <Input v-model="maxLength" min="1" :placeholder="'Max Logs'" type="number" class="dumb-control w-24 px-3 py-2" />
+            <SelectComponent v-model="selectedFilter" :items="items" class="dumb-control min-w-[140px] px-3 py-2" />
 
-            <div v-if="traefikAccessLogSizeBytes !== null" class="text-xs text-gray-300 whitespace-nowrap shrink-0">
+            <div v-if="traefikAccessLogSizeBytes !== null" class="text-xs text-[var(--app-text-muted)] whitespace-nowrap shrink-0">
               Log size: {{ formatBytes(traefikAccessLogSizeBytes) }}
             </div>
 
-            <label class="flex items-center gap-1 text-xs text-gray-300 select-none whitespace-nowrap shrink-0">
+            <label class="flex items-center gap-1 text-xs text-[var(--app-text-muted)] select-none whitespace-nowrap shrink-0">
               <input type="checkbox" v-model="followTail" class="accent-slate-400" />
               Follow tail
             </label>
 
-            <SelectComponent v-model="autoRefreshMs" :items="refreshOptions" class="min-w-[140px]" />
+            <SelectComponent v-model="autoRefreshMs" :items="refreshOptions" class="dumb-control min-w-[140px] px-3 py-2" />
 
             <Input
               v-if="autoRefreshMs === -1"
@@ -9153,24 +9153,24 @@ onMounted(async () => {
               type="number"
               min="100"
               :placeholder="'Custom ms'"
-              class="w-28"
+              class="dumb-control w-28 px-3 py-2"
             />
 
-            <button @click="refreshNow" class="button-small border border-slate-50/20 hover:apply !py-2 !px-3 !gap-1 w-full sm:w-auto">
+            <button @click="refreshNow" class="dumb-button w-full !px-3 !py-2 !gap-1 sm:w-auto">
               <span class="material-symbols-rounded !text-[18px]">refresh</span>
               <span class="hidden md:inline">Refresh now</span>
             </button>
 
-            <button @click="downloadTraefikAccessLogs" class="button-small download w-full sm:w-auto">
+            <button @click="downloadTraefikAccessLogs" class="dumb-button w-full sm:w-auto">
               <span class="material-symbols-rounded !text-[18px]">download</span>
               <span class="hidden md:inline">Download Logs</span>
             </button>
           </div>
         </div>
 
-        <div class="relative overflow-auto grow" ref="traefikAccessLogContainer">
-          <table class="w-full text-sm text-left rtl:text-right text-gray-500 dark:text-gray-400 relative">
-            <thead class="text-xs text-gray-700 uppercase bg-gray-50 dark:bg-gray-800 dark:text-gray-300 sticky top-0">
+        <div class="dumb-panel--inset relative grow overflow-auto" ref="traefikAccessLogContainer">
+          <table class="relative w-full text-left text-sm text-[var(--app-text-muted)] rtl:text-right">
+            <thead class="sticky top-0 bg-[var(--app-surface-muted)] text-xs font-semibold text-[var(--app-text)]">
               <tr>
                 <th scope="col" class="px-2 py-2">Timestamp</th>
                 <th scope="col" class="px-2 py-2">Level</th>
@@ -9180,7 +9180,7 @@ onMounted(async () => {
             </thead>
             <tbody>
               <tr v-for="(log, index) in filteredTraefikAccessLogs" :key="index" :class="getLogLevelClass(log.level)"
-                class="whitespace-nowrap odd:bg-gray-900 even:bg-gray-800">
+                class="whitespace-nowrap odd:bg-[var(--app-bg-soft)] even:bg-[var(--app-surface)]">
                 <td class="text-xs px-2 py-0.1">{{ formatLogTimestamp(log.timestamp) }}</td>
                 <td class="text-xs px-2 py-0.1">{{ log.level }}</td>
                 <td class="text-xs px-2 py-0.1">{{ log.process }}</td>
@@ -9191,7 +9191,7 @@ onMounted(async () => {
         </div>
 
         <button
-          class="fixed bottom-4 right-4 rounded-full bg-slate-700 hover:bg-slate-500 flex items-center justify-center w-8 h-8"
+          class="dumb-button fixed bottom-4 right-4 !h-9 !min-h-9 !w-9 !rounded-full !p-0"
           @click="scrollToBottom(traefikAccessLogContainer)">
           <span class="material-symbols-rounded !text-[26px]">keyboard_arrow_down</span>
         </button>
@@ -9199,22 +9199,22 @@ onMounted(async () => {
 
           <!-- DBREPAIR LOGS TAB -->
           <div v-if="selectedTab === dbrepairLogsTabId" class="grow flex flex-col overflow-hidden">
-        <div class="flex flex-col gap-2 py-2 px-4 w-full border-b border-slate-700">
+        <div class="flex flex-col gap-2 py-2 px-4 w-full border-b border-[var(--app-border-soft)]">
           <div class="flex flex-wrap items-center gap-2">
-            <Input v-model="filterText" :placeholder="'Enter text to filter logs'" class="w-full sm:w-64" />
-            <Input v-model="maxLength" min="1" :placeholder="'Max Logs'" type="number" class="w-24" />
-            <SelectComponent v-model="selectedFilter" :items="items" class="min-w-[140px]" />
+            <Input v-model="filterText" :placeholder="'Enter text to filter logs'" class="dumb-control w-full px-3 py-2 sm:w-64" />
+            <Input v-model="maxLength" min="1" :placeholder="'Max Logs'" type="number" class="dumb-control w-24 px-3 py-2" />
+            <SelectComponent v-model="selectedFilter" :items="items" class="dumb-control min-w-[140px] px-3 py-2" />
 
-            <div v-if="dbrepairLogSizeBytes !== null" class="text-xs text-gray-300 whitespace-nowrap shrink-0">
+            <div v-if="dbrepairLogSizeBytes !== null" class="text-xs text-[var(--app-text-muted)] whitespace-nowrap shrink-0">
               Log size: {{ formatBytes(dbrepairLogSizeBytes) }}
             </div>
 
-            <label class="flex items-center gap-1 text-xs text-gray-300 select-none whitespace-nowrap shrink-0">
+            <label class="flex items-center gap-1 text-xs text-[var(--app-text-muted)] select-none whitespace-nowrap shrink-0">
               <input type="checkbox" v-model="followTail" class="accent-slate-400" />
               Follow tail
             </label>
 
-            <SelectComponent v-model="autoRefreshMs" :items="refreshOptions" class="min-w-[140px]" />
+            <SelectComponent v-model="autoRefreshMs" :items="refreshOptions" class="dumb-control min-w-[140px] px-3 py-2" />
 
             <Input
               v-if="autoRefreshMs === -1"
@@ -9222,24 +9222,24 @@ onMounted(async () => {
               type="number"
               min="100"
               :placeholder="'Custom ms'"
-              class="w-28"
+              class="dumb-control w-28 px-3 py-2"
             />
 
-            <button @click="refreshNow" class="button-small border border-slate-50/20 hover:apply !py-2 !px-3 !gap-1 w-full sm:w-auto">
+            <button @click="refreshNow" class="dumb-button w-full !px-3 !py-2 !gap-1 sm:w-auto">
               <span class="material-symbols-rounded !text-[18px]">refresh</span>
               <span class="hidden md:inline">Refresh now</span>
             </button>
 
-            <button @click="downloadDbrepairLogs" class="button-small download w-full sm:w-auto">
+            <button @click="downloadDbrepairLogs" class="dumb-button w-full sm:w-auto">
               <span class="material-symbols-rounded !text-[18px]">download</span>
               <span class="hidden md:inline">Download Logs</span>
             </button>
           </div>
         </div>
 
-        <div class="relative overflow-auto grow" ref="dbrepairLogContainer">
-          <table class="w-full text-sm text-left rtl:text-right text-gray-500 dark:text-gray-400 relative">
-            <thead class="text-xs text-gray-700 uppercase bg-gray-50 dark:bg-gray-800 dark:text-gray-300 sticky top-0">
+        <div class="dumb-panel--inset relative grow overflow-auto" ref="dbrepairLogContainer">
+          <table class="relative w-full text-left text-sm text-[var(--app-text-muted)] rtl:text-right">
+            <thead class="sticky top-0 bg-[var(--app-surface-muted)] text-xs font-semibold text-[var(--app-text)]">
               <tr>
                 <th scope="col" class="px-2 py-2">Timestamp</th>
                 <th scope="col" class="px-2 py-2">Level</th>
@@ -9249,7 +9249,7 @@ onMounted(async () => {
             </thead>
             <tbody>
               <tr v-for="(log, index) in filteredDbrepairLogs" :key="index" :class="getLogLevelClass(log.level)"
-                class="whitespace-nowrap odd:bg-gray-900 even:bg-gray-800">
+                class="whitespace-nowrap odd:bg-[var(--app-bg-soft)] even:bg-[var(--app-surface)]">
                 <td class="text-xs px-2 py-0.1">{{ formatLogTimestamp(log.timestamp) }}</td>
                 <td class="text-xs px-2 py-0.1">{{ log.level }}</td>
                 <td class="text-xs px-2 py-0.1">{{ log.process }}</td>
@@ -9260,7 +9260,7 @@ onMounted(async () => {
         </div>
 
         <button
-          class="fixed bottom-4 right-4 rounded-full bg-slate-700 hover:bg-slate-500 flex items-center justify-center w-8 h-8"
+          class="dumb-button fixed bottom-4 right-4 !h-9 !min-h-9 !w-9 !rounded-full !p-0"
           @click="scrollToBottom(dbrepairLogContainer)">
           <span class="material-symbols-rounded !text-[26px]">keyboard_arrow_down</span>
         </button>
