@@ -4,13 +4,19 @@ import SetupStatusPanel from '~/components/SetupStatusPanel.vue'
 import StartupReadinessAction from '~/components/StartupReadinessAction.vue'
 import { useConfigStore } from '~/stores/config.js'
 import { useUiStore } from '~/stores/ui.js'
-import { useGeekMetricsStore } from '~/stores/geekMetrics.js'
 import { useStatusStore } from '~/stores/status.js'
+import { useGeekMetricsStore } from '~/stores/geekMetrics.js'
 import { useAuthStore } from '~/stores/auth.js'
 import { authRepository } from '~/services/auth.js'
 import MediaProtectionDecisionModal from '~/components/MediaProtectionDecisionModal.vue'
 import { useLocalStorage } from '@vueuse/core'
-import { mergeServiceOrder, orderServicesByPreference } from '~/helper/serviceOrder.js'
+import {
+  mergeServiceOrder,
+  moveServiceInOrder,
+  orderServicesByPreference,
+  saveServiceOrderWithRollback,
+} from '~/helper/serviceOrder.js'
+import { dashboardInventoryViewState, summarizeDashboardServices } from '~/helper/dashboardStatus.js'
 import {
   dashboardInstallableNames,
   dashboardProcessSourceIdentity,
@@ -37,8 +43,8 @@ import { localServiceUiLaunchUrl, serviceUiMetadataSupported } from '~/helper/se
 const processesStore = useProcessesStore()
 const configStore = useConfigStore()
 const uiStore = useUiStore()
-const geekMetricsStore = useGeekMetricsStore()
 const statusStore = useStatusStore()
+const geekMetricsStore = useGeekMetricsStore()
 const authStore = useAuthStore()
 const authService = authRepository()
 const { processService, configService } = useService()
@@ -47,6 +53,7 @@ const route = useRoute()
 const splitViewEnabled = useState('appSplitViewEnabled', () => false)
 const splitPanePath = useState('appSplitPanePath', () => '/')
 const touchReorderUnlocked = useLocalStorage('dashboard.touchReorderUnlocked', false)
+const dashboardTitleRef = ref(null)
 
 const draggedServiceName = ref('')
 const touchDraggingServiceName = ref('')
@@ -85,11 +92,25 @@ const enabledProcesses = computed(() => {
   )
 })
 const displayedProcesses = ref([])
-const serviceLaunchUrls = computed(() => new Map(displayedProcesses.value.map(service => [
-  service.process_name,
-  localServiceUiLaunchUrl(service, serviceUiMetadata.value, import.meta.client ? window.location : null),
-])))
-const geekModeEnabled = computed(() => !!uiStore.sidebarPreferences?.geek_mode)
+const inventoryViewState = computed(() => dashboardInventoryViewState({
+  loaded: processesStore.processesLoaded,
+  loading: processesStore.processesLoading,
+  error: processesStore.processesLoadError,
+  enabledCount: enabledProcesses.value.length,
+}))
+const summaryItems = [
+  { key: 'attention', icon: 'warning', label: 'requiring attention' },
+  { key: 'stopped', icon: 'stop_circle', label: 'stopped' },
+  { key: 'starting', icon: 'autorenew', label: 'starting' },
+  { key: 'unknown', icon: 'schedule', label: 'pending' },
+]
+const stackSummary = computed(() => {
+  // Use the same backup and restore overrides as the cards.
+  const statuses = new Map(displayedProcesses.value.map(service => [
+    service.process_name, statusStore.statusForService(service),
+  ]))
+  return summarizeDashboardServices(displayedProcesses.value, statuses)
+})
 const dashboardLiveStatus = computed(() => {
   const connection = statusStore.status || 'disconnected'
   const fallback = statusStore.fallbackStatus || 'idle'
@@ -121,8 +142,16 @@ const dashboardLiveStatus = computed(() => {
   if (connection === 'connecting') {
     return { state: 'connecting', label: 'Connecting to live service status' }
   }
-  return { state: 'disconnected', label: fallback === 'waiting' ? 'Waiting for the service list to load' : 'Live service status disconnected' }
+  return {
+    state: 'disconnected',
+    label: fallback === 'waiting' ? 'Waiting for the service list to load' : 'Live service status disconnected',
+  }
 })
+const serviceLaunchUrls = computed(() => new Map(displayedProcesses.value.map(service => [
+  service.process_name,
+  localServiceUiLaunchUrl(service, serviceUiMetadata.value, import.meta.client ? window.location : null),
+])))
+const geekModeEnabled = computed(() => !!uiStore.sidebarPreferences?.geek_mode)
 const dashboardUpdatesSupported = computed(() => backendCapabilities.value?.dashboard_bulk_updates === true)
 const updateTimingSupported = computed(() => backendCapabilities.value?.update_timing_metrics === true)
 const dashboardMediaProtectionSupported = computed(() => backendCapabilities.value?.media_library_protection === true)
@@ -151,6 +180,17 @@ const selectedInstallCacheCleanup = computed(() => (
   installCacheCleanupOptions.find((option) => option.value === installCacheCleanupScope.value)
   || installCacheCleanupOptions[0]
 ))
+
+const retryProcessInventory = async () => {
+  const loadRequest = processesStore.getProcesses()
+  await nextTick()
+  dashboardTitleRef.value?.focus()
+  try {
+    await loadRequest
+  } catch {
+    // The store exposes a safe, user-facing error state for the dashboard.
+  }
+}
 
 const errorMessage = (error, fallback) => String(
   error?.response?.data?.detail
@@ -700,7 +740,7 @@ const toggleTouchReorderLock = () => {
   touchReorderUnlocked.value = !touchReorderUnlocked.value
 }
 
-const persistServiceOrder = async (orderedVisibleServices) => {
+const persistServiceOrder = async (orderedVisibleServices, previousVisibleOrder) => {
   const visibleOrderedNames = (orderedVisibleServices || [])
     .map((service) => String(service?.process_name || '').trim())
     .filter(Boolean)
@@ -709,17 +749,47 @@ const persistServiceOrder = async (orderedVisibleServices) => {
     .filter(Boolean)
   const existingOrder = uiStore.sidebarPreferences?.service_order || []
   const nextOrder = mergeServiceOrder({ visibleOrderedNames, allServiceNames, existingOrder })
-  if (JSON.stringify(nextOrder) === JSON.stringify(existingOrder)) return
+  if (JSON.stringify(nextOrder) === JSON.stringify(existingOrder)) {
+    return { saved: true, order: orderedVisibleServices }
+  }
 
   const nextPrefs = {
     ...(uiStore.sidebarPreferences || {}),
     service_order: nextOrder,
   }
+  const result = await saveServiceOrderWithRollback({
+    nextOrder: orderedVisibleServices,
+    previousOrder: previousVisibleOrder,
+    save: () => uiStore.saveSidebarPreferences(nextPrefs),
+  })
+  if (!result.saved) {
+    console.error('Failed to save service order:', result.error)
+    toast.error({ title: 'Save failed', message: 'Could not persist tile order.' })
+  }
+  return result
+}
+
+const persistDisplayedServiceOrder = async (orderedVisibleServices, previousVisibleOrder) => {
+  if (persistInFlight.value) return false
+  persistInFlight.value = true
+  const rollbackOrder = Array.isArray(previousVisibleOrder)
+    ? [...previousVisibleOrder]
+    : [...enabledProcesses.value]
   try {
-    await uiStore.saveSidebarPreferences(nextPrefs)
+    const result = await persistServiceOrder(orderedVisibleServices, rollbackOrder)
+    if (!result.saved) {
+      displayedProcesses.value = [...result.order]
+      reorderDirty.value = false
+    }
+    return result.saved
   } catch (error) {
     console.error('Failed to save service order:', error)
     toast.error({ title: 'Save failed', message: 'Could not persist tile order.' })
+    displayedProcesses.value = rollbackOrder
+    reorderDirty.value = false
+    return false
+  } finally {
+    persistInFlight.value = false
   }
 }
 
@@ -735,9 +805,39 @@ const reorderDisplayedByName = (sourceName, targetName) => {
   reorderDirty.value = true
 }
 
+const focusReorderControl = (processName, direction) => {
+  if (typeof document === 'undefined') return
+  const dashboard = document.querySelector('.dashboard-service-grid')
+  const card = [...(dashboard?.querySelectorAll('[data-service-name]') || [])]
+    .find((element) => element.dataset?.serviceName === processName)
+  card?.querySelector(`[data-reorder-direction="${direction}"]`)?.focus()
+}
+
+const availableReorderDirection = (orderedServices, processName, requestedDirection) => {
+  const index = orderedServices.findIndex((service) => service?.process_name === processName)
+  if (requestedDirection === 'up' && index === 0) return 'down'
+  if (requestedDirection === 'down' && index === orderedServices.length - 1) return 'up'
+  return requestedDirection
+}
+
+const moveDisplayedService = async (processName, direction) => {
+  if (persistInFlight.value || isReordering.value) return
+  const previousOrder = [...displayedProcesses.value]
+  const nextOrder = moveServiceInOrder(displayedProcesses.value, processName, direction)
+  if (!nextOrder) return
+
+  displayedProcesses.value = nextOrder
+  reorderDirty.value = false
+  const saveRequest = persistDisplayedServiceOrder(nextOrder, previousOrder)
+  const saved = await saveRequest
+  await nextTick()
+  const settledOrder = saved ? nextOrder : previousOrder
+  focusReorderControl(processName, availableReorderDirection(settledOrder, processName, direction))
+}
+
 const onTileDragStart = (service, event) => {
-  if (event?.target?.closest?.('[data-service-launch]')) {
-    event.preventDefault()
+  if (persistInFlight.value || event?.target?.closest?.('[data-service-launch]')) {
+    if (event?.cancelable) event.preventDefault()
     return
   }
   const name = String(service?.process_name || '').trim()
@@ -751,6 +851,10 @@ const onTileDragStart = (service, event) => {
 }
 
 const onTileDragOver = (targetService, event) => {
+  if (persistInFlight.value) {
+    if (event?.cancelable) event.preventDefault()
+    return
+  }
   const targetName = String(targetService?.process_name || '').trim()
   if (!targetName || !draggedServiceName.value || targetName === draggedServiceName.value) return
   event.preventDefault()
@@ -759,6 +863,11 @@ const onTileDragOver = (targetService, event) => {
 }
 
 const onTileDrop = async (targetService, event) => {
+  if (persistInFlight.value) {
+    if (event?.cancelable) event.preventDefault()
+    return
+  }
+  const previousOrder = [...enabledProcesses.value]
   const targetName = String(targetService?.process_name || '').trim()
   const sourceName = draggedServiceName.value
     || String(event?.dataTransfer?.getData('text/plain') || '').trim()
@@ -767,33 +876,35 @@ const onTileDrop = async (targetService, event) => {
     if (sourceName && targetName && sourceName !== targetName) {
       reorderDisplayedByName(sourceName, targetName)
     }
-    if (reorderDirty.value && !persistInFlight.value) {
-      persistInFlight.value = true
-      await persistServiceOrder(displayedProcesses.value)
+    if (reorderDirty.value) {
+      await persistDisplayedServiceOrder(displayedProcesses.value, previousOrder)
       reorderDirty.value = false
     }
   } finally {
-    persistInFlight.value = false
     draggedServiceName.value = ''
     isReordering.value = false
   }
 }
 
 const onTileDragEnd = async () => {
-  if (reorderDirty.value && !persistInFlight.value) {
-    try {
-      persistInFlight.value = true
-      await persistServiceOrder(displayedProcesses.value)
+  if (persistInFlight.value) return
+  const previousOrder = [...enabledProcesses.value]
+  try {
+    if (reorderDirty.value) {
+      await persistDisplayedServiceOrder(displayedProcesses.value, previousOrder)
       reorderDirty.value = false
-    } finally {
-      persistInFlight.value = false
     }
+  } finally {
+    draggedServiceName.value = ''
+    isReordering.value = false
   }
-  draggedServiceName.value = ''
-  isReordering.value = false
 }
 
 const onDragHandleTouchStart = (service, event) => {
+  if (persistInFlight.value) {
+    if (event?.cancelable) event.preventDefault()
+    return
+  }
   if (!touchReorderUnlocked.value) return
   const name = String(service?.process_name || '').trim()
   if (!name) return
@@ -804,6 +915,10 @@ const onDragHandleTouchStart = (service, event) => {
 }
 
 const onTileTouchMove = (event) => {
+  if (persistInFlight.value) {
+    if (event?.cancelable) event.preventDefault()
+    return
+  }
   if (!touchReorderUnlocked.value) return
   if (!touchDraggingServiceName.value) return
   const touch = event?.touches?.[0]
@@ -818,15 +933,20 @@ const onTileTouchMove = (event) => {
 }
 
 const onTileTouchEnd = async () => {
+  if (persistInFlight.value) return
   if (!touchReorderUnlocked.value) return
   if (!touchDraggingServiceName.value) return
-  if (reorderDirty.value) {
-    await persistServiceOrder(displayedProcesses.value)
-    reorderDirty.value = false
+  const previousOrder = [...enabledProcesses.value]
+  try {
+    if (reorderDirty.value) {
+      await persistDisplayedServiceOrder(displayedProcesses.value, previousOrder)
+      reorderDirty.value = false
+    }
+  } finally {
+    touchDraggingServiceName.value = ''
+    draggedServiceName.value = ''
+    isReordering.value = false
   }
-  touchDraggingServiceName.value = ''
-  draggedServiceName.value = ''
-  isReordering.value = false
 }
 
 watch(enabledProcesses, (next) => {
@@ -864,8 +984,11 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="dumb-dashboard-shell relative min-h-full text-white bg-gray-900 flex flex-col gap-8 px-4 py-4 md:px-8">
-    <InfoBar />
+  <div class="dashboard-page relative min-h-full flex flex-col gap-5 px-4 py-5 md:gap-6 md:px-8 md:py-7">
+    <header class="dashboard-header">
+      <h1 ref="dashboardTitleRef" class="dashboard-title" tabindex="-1">Service Dashboard</h1>
+      <InfoBar class="dashboard-tools" />
+    </header>
     <SetupStatusPanel />
     <div
       v-if="mediaProtectionDecision"
@@ -884,40 +1007,50 @@ onUnmounted(() => {
       />
     </div>
 
-    <div class="dumb-dashboard-heading flex flex-wrap items-center justify-between gap-4">
-      <div class="min-w-0">
-        <p class="dumb-dashboard-eyebrow">
-          <span class="material-symbols-rounded !text-[15px]" aria-hidden="true">deployed_code</span>
-          DUMB Control Plane
-        </p>
-        <h1 class="text-3xl font-bold tracking-tight sm:text-4xl">Service Dashboard</h1>
-        <p class="mt-1 max-w-2xl text-sm text-slate-400">
-          Monitor service health, open apps, and manage updates from one place.
-          Drag tiles to set your preferred order.
-          <span class="md:hidden">
-            Touch reordering is {{ touchReorderUnlocked ? 'unlocked' : 'locked' }}.
-          </span>
-        </p>
-        <div
-          class="dumb-live-status"
-          :data-state="dashboardLiveStatus.state"
-          role="status"
-          aria-live="polite"
-        >
-          <span class="dumb-live-status__dot" aria-hidden="true" />
-          {{ dashboardLiveStatus.label }}
-        </div>
+    <section v-if="inventoryViewState === 'ready'" class="dashboard-glance" aria-label="Stack overview">
+      <BridgeSignal />
+      <div
+        class="dashboard-live-label"
+        :data-live="dashboardLiveStatus.state === 'connected'"
+        :data-state="dashboardLiveStatus.state"
+        role="status"
+        aria-live="polite"
+      >
+        <span class="dashboard-live-label__dot" aria-hidden="true" />
+        {{ dashboardLiveStatus.label }}
       </div>
-      <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Dashboard actions">
+      <p v-if="stackSummary.unknown === stackSummary.total" class="dashboard-running">
+        <strong>{{ stackSummary.total }}</strong> enabled · Waiting for status
+      </p>
+      <p v-else class="dashboard-running">
+        <strong>{{ stackSummary.running }}</strong> of {{ stackSummary.total }} services running
+      </p>
+      <div class="dashboard-breakdown">
+        <span v-for="item in summaryItems" :key="item.key" :data-attention="item.key === 'attention' && stackSummary.attention > 0">
+          <span class="material-symbols-rounded" aria-hidden="true">{{ item.icon }}</span>
+          <b>{{ stackSummary[item.key] }}</b> {{ item.label }}
+        </span>
+      </div>
+    </section>
+
+    <div v-if="inventoryViewState === 'ready' || dashboardUpdatesSupported" class="dashboard-toolbar">
+      <div>
+        <h2 class="text-xl font-semibold">Your media stack</h2>
+        <p v-if="inventoryViewState === 'ready'" class="dashboard-reorder-hint">
+          <span class="hidden md:inline">Drag or use the arrows to reorder services.</span>
+          <span class="md:hidden">{{ touchReorderUnlocked ? 'Drag the handles to reorder.' : 'Use the arrows or enable touch reordering.' }}</span>
+        </p>
+      </div>
+      <div class="dashboard-header__actions flex flex-wrap items-center gap-2">
         <StartupReadinessAction />
         <button
           v-if="dashboardUpdatesSupported"
-          class="button-small border border-emerald-500/30 hover:start !py-2 !px-3 !gap-1"
+          class="dashboard-action dashboard-action--updates"
           title="Check, review, and install updates for enabled services."
           @click="openUpdatesPanel"
         >
           <span
-            class="material-symbols-rounded !text-[18px]"
+            aria-hidden="true" class="material-symbols-rounded !text-[18px]"
             :class="dashboardUpdateBusy ? 'animate-spin' : ''"
           >{{ dashboardUpdateBusy ? 'sync' : 'system_update_alt' }}</span>
           <span>{{ dashboardUpdateBusy ? 'Updates running' : 'Updates' }}</span>
@@ -929,21 +1062,20 @@ onUnmounted(() => {
           </span>
         </button>
         <button
-          class="button-small border border-slate-50/20 hover:apply !py-2 !px-3 !gap-1 md:hidden"
+          class="dashboard-action md:hidden" :aria-pressed="touchReorderUnlocked"
           :title="touchReorderUnlocked ? 'Lock touch reordering' : 'Unlock touch reordering'"
           @click="toggleTouchReorderLock"
         >
-          <span class="material-symbols-rounded !text-[18px]">
+          <span aria-hidden="true" class="material-symbols-rounded !text-[18px]">
             {{ touchReorderUnlocked ? 'lock_open' : 'lock' }}
           </span>
           <span>{{ touchReorderUnlocked ? 'Reorder On' : 'Reorder Off' }}</span>
         </button>
         <button
-          class="button-small border border-slate-50/20 hover:apply !py-2 !px-3 !gap-1"
-          :aria-label="splitViewEnabled ? 'Exit split view' : 'Open split view'"
-          @click="toggleSplitView"
+          class="dashboard-action"
+          :aria-pressed="splitViewEnabled" @click="toggleSplitView"
         >
-          <span class="material-symbols-rounded !text-[18px]">
+          <span aria-hidden="true" class="material-symbols-rounded !text-[18px]">
             {{ splitViewEnabled ? 'splitscreen' : 'splitscreen_right' }}
           </span>
           <span>{{ splitViewEnabled ? 'Exit Split' : 'Split View' }}</span>
@@ -964,19 +1096,79 @@ onUnmounted(() => {
       </span>
       <span class="text-xs font-medium">Open progress</span>
     </button>
+
+    <section
+      v-if="inventoryViewState === 'loading'"
+      class="dashboard-inventory-state"
+      role="status"
+      aria-live="polite"
+    >
+      <span class="material-symbols-rounded dashboard-inventory-state__icon animate-spin" aria-hidden="true">progress_activity</span>
+      <div class="dashboard-inventory-state__copy">
+        <h2>Loading services</h2>
+        <p>Reading your enabled services and their current status.</p>
+      </div>
+    </section>
+    <section
+      v-else-if="inventoryViewState === 'error'"
+      class="dashboard-inventory-state dashboard-inventory-state--error"
+      role="alert"
+      aria-labelledby="dashboard-inventory-error-title"
+    >
+      <span class="material-symbols-rounded dashboard-inventory-state__icon" aria-hidden="true">error</span>
+      <div class="dashboard-inventory-state__copy">
+        <h2 id="dashboard-inventory-error-title">Services could not be loaded</h2>
+        <p>Check your connection, then retry. The dashboard will show service counts after the inventory loads.</p>
+      </div>
+      <button
+        type="button"
+        class="dashboard-action dashboard-inventory-state__retry"
+        :disabled="processesStore.processesLoading"
+        @click="retryProcessInventory"
+      >
+        Retry
+      </button>
+    </section>
+    <section
+      v-else-if="processesStore.processesLoaded && processesStore.processesLoading"
+      class="dashboard-inventory-state"
+      role="status"
+      aria-live="polite"
+    >
+      <span class="material-symbols-rounded dashboard-inventory-state__icon animate-spin" aria-hidden="true">progress_activity</span>
+      <div class="dashboard-inventory-state__copy">
+        <h2>Refreshing services</h2>
+        <p>Keeping the last loaded inventory visible while checking for changes.</p>
+      </div>
+    </section>
+    <section
+      v-else-if="processesStore.processesLoaded && processesStore.processesLoadError"
+      class="dashboard-inventory-state dashboard-inventory-state--error"
+      role="alert"
+      aria-labelledby="dashboard-inventory-refresh-error-title"
+    >
+      <span class="material-symbols-rounded dashboard-inventory-state__icon" aria-hidden="true">error</span>
+      <div class="dashboard-inventory-state__copy">
+        <h2 id="dashboard-inventory-refresh-error-title">Service list refresh failed</h2>
+        <p>Showing the last loaded inventory. Retry to check for changes.</p>
+      </div>
+      <button type="button" class="dashboard-action dashboard-inventory-state__retry" @click="retryProcessInventory">
+        Retry
+      </button>
+    </section>
     <div
-      v-if="displayedProcesses?.length"
-      class="dumb-service-card-grid"
+      v-if="inventoryViewState === 'ready' && displayedProcesses?.length"
+      class="dashboard-service-grid grid gap-4"
       @touchmove="onTileTouchMove"
       @touchend="onTileTouchEnd"
       @touchcancel="onTileTouchEnd"
     >
       <div
-        v-for="service in displayedProcesses"
+        v-for="(service, serviceIndex) in displayedProcesses"
         :key="service.process_name"
         draggable="true"
         :data-service-name="service.process_name"
-        class="dumb-service-card-shell w-full cursor-grab active:cursor-grabbing transition-transform duration-150"
+        class="dashboard-service-item w-full cursor-grab active:cursor-grabbing"
         :class="draggedServiceName === service.process_name ? 'opacity-75 scale-[0.99]' : ''"
         @dragstart="onTileDragStart(service, $event)"
         @dragover="onTileDragOver(service, $event)"
@@ -989,13 +1181,28 @@ onUnmounted(() => {
           :geek-metrics="geekModeEnabled ? geekMetricsStore.metricsByProcessName[service.process_name] : null"
           :database-health="geekModeEnabled ? geekMetricsStore.databaseHealthByProcessName[service.process_name] : null"
           :show-drag-handle="true"
+          :reorder-enabled="true"
+          :can-move-up="serviceIndex > 0"
+          :can-move-down="serviceIndex < displayedProcesses.length - 1"
+          :reorder-busy="persistInFlight"
           :update-status="updateRowsByProcessName.get(service.process_name)?.update_status || null"
           :update-loading="updateRowsByProcessName.get(service.process_name)?.operation === 'installing'"
           @drag-handle-touchstart="onDragHandleTouchStart(service, $event)"
+          @move-service-up="moveDisplayedService(service.process_name, 'up')"
+          @move-service-down="moveDisplayedService(service.process_name, 'down')"
           @install-update="installDashboardServiceUpdate(service)"
         />
       </div>
     </div>
+
+    <section v-else-if="inventoryViewState === 'empty'" role="status" class="dashboard-empty">
+      <span class="material-symbols-rounded dashboard-empty__icon" aria-hidden="true">stacks</span>
+      <div>
+        <h2>No services are enabled yet</h2>
+        <p>Choose the media tools you want to run, then return here to manage their status and updates.</p>
+      </div>
+      <NuxtLink :to="{ name: 'onboarding' }" class="dashboard-empty__link">Open setup guide</NuxtLink>
+    </section>
 
     <div
       v-if="updatesPanelOpen"
@@ -1028,7 +1235,7 @@ onUnmounted(() => {
               :disabled="dashboardUpdateBusy || updateInventoryLoading || !dashboardUpdateRows.length"
               @click="checkAllDashboardUpdates"
             >
-              <span class="material-symbols-rounded !text-[18px]" :class="checkingAllUpdates ? 'animate-spin' : ''">sync</span>
+              <span aria-hidden="true" class="material-symbols-rounded !text-[18px]" :class="checkingAllUpdates ? 'animate-spin' : ''">sync</span>
               <span>{{ checkingAllUpdates ? 'Checking...' : 'Check all' }}</span>
             </button>
             <button
@@ -1043,7 +1250,7 @@ onUnmounted(() => {
               :disabled="dashboardUpdateBusy || !selectedInstallableNames.length"
               @click="installSelectedDashboardUpdates"
             >
-              <span class="material-symbols-rounded !text-[18px]" :class="installingUpdates ? 'animate-spin' : ''">
+              <span aria-hidden="true" class="material-symbols-rounded !text-[18px]" :class="installingUpdates ? 'animate-spin' : ''">
                 {{ installingUpdates ? 'sync' : 'download' }}
               </span>
               <span>{{ installingUpdates ? 'Installation running' : `Install selected (${selectedInstallableNames.length})` }}</span>

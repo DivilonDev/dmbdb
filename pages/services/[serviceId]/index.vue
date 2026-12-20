@@ -478,6 +478,7 @@ const serviceDocsUrlByKey = {
   mediastorm: 'https://dumbarr.com/services/optional/mediastorm/',
   aiostreams: 'https://dumbarr.com/services/optional/aiostreams/',
   audiobookshelf: 'https://dumbarr.com/services/optional/audiobookshelf/',
+  kavita: 'https://dumbarr.com/services/optional/kavita/',
   chaptarr: 'https://dumbarr.com/dev/services/optional/chaptarr/',
   traefikproxyadmin: 'https://dumbarr.com/services/optional/traefik-proxy-admin/',
   authelia: 'https://dumbarr.com/services/optional/authelia/',
@@ -1777,6 +1778,11 @@ const uiEmbedSrc = computed(() => {
   const match = uiServiceMatch.value
   const defaultSrc = serviceUiDefaultEmbedSrc(match)
   if (!defaultSrc) return null
+  // Kavita derives API and SignalR hub URLs from the document <base>.
+  // Keep the embedded document under its configured /kavita/ prefix.
+  if (normalizeName(match.name) === 'kavita') {
+    return `/ui/${encodeURIComponent(normalizeUiServiceCookieValue(match.name))}/kavita/`
+  }
   if (uiPathOptions.value.length) {
     const selection = uiPathSelection.value || '/'
     if (selection !== '/') return `/ui/${encodeURIComponent(match.name)}${selection}`

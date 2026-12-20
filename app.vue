@@ -299,6 +299,10 @@ onMounted(async () => {
   statusStore.resume({ interval: 2, health: true })
   void noticePreferences.ensureLoaded()
 
+  // Start the shared status stream before the dashboard mounts service cards.
+  // Cards can use its initial snapshot instead of issuing one HTTP request each.
+  statusStore.resume({ interval: 2, health: true })
+
   try {
     await processesStore.getProcesses()
   } catch (err) {
