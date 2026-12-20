@@ -335,6 +335,7 @@ const handleLogout = () => {
 // Auth toggle state
 const showDisableAuthWarning = ref(false)
 const disableAuthLoading = ref(false)
+const authActionError = ref('')
 
 // User management state
 const usersList = ref([])
@@ -465,6 +466,7 @@ const handleDeleteUser = async (username) => {
 
 // Auth toggle functions
 const handleEnableAuth = async () => {
+  authActionError.value = ''
   // If no users exist, show the add user modal to create first user
   if (!authStore.hasUsers) {
     showAddUserModal.value = true
@@ -478,15 +480,16 @@ const handleEnableAuth = async () => {
       // Reload to show updated state
       await authStore.checkAuthStatus()
     } else {
-      alert('Failed to enable authentication. Please try again.')
+      authActionError.value = authStore.error || 'Could not enable authentication. Retry this action.'
     }
   } catch (e) {
     console.error('Failed to enable auth:', e)
-    alert('An error occurred while enabling authentication.')
+    authActionError.value = e?.response?.data?.detail || 'Could not enable authentication. Retry this action.'
   }
 }
 
 const handleDisableAuth = async () => {
+  authActionError.value = ''
   disableAuthLoading.value = true
   try {
     const success = await authStore.disableAuth()
@@ -495,11 +498,11 @@ const handleDisableAuth = async () => {
       // Redirect to home since we're logged out
       router.push('/')
     } else {
-      alert('Failed to disable authentication. Please try again.')
+      authActionError.value = authStore.error || 'Could not disable authentication. Retry this action.'
     }
   } catch (e) {
     console.error('Failed to disable auth:', e)
-    alert('An error occurred while disabling authentication.')
+    authActionError.value = e?.response?.data?.detail || 'Could not disable authentication. Retry this action.'
   } finally {
     disableAuthLoading.value = false
   }
@@ -898,6 +901,11 @@ onMounted(() => {
                   : 'Authentication is disabled. API access is unrestricted.'
                 }}
               </p>
+              <div v-if="authActionError && !showDisableAuthWarning" class="workflow-inline-issue mb-4" role="alert" aria-live="polite">
+                <span class="material-symbols-rounded" aria-hidden="true">error</span>
+                <span class="min-w-0 flex-1">{{ authActionError }}</span>
+                <button type="button" class="text-sm underline" @click="authStore.isAuthEnabled ? handleDisableAuth() : handleEnableAuth()">Retry</button>
+              </div>
               <div v-if="!authStore.isAuthEnabled && !authStore.hasUsers" class="bg-blue-900/30 border border-blue-700/50 rounded-lg p-4 mb-4">
                 <div class="flex items-start gap-3">
                   <span class="material-symbols-rounded text-blue-400 text-xl">info</span>
@@ -1239,6 +1247,12 @@ onMounted(() => {
               </p>
             </div>
           </div>
+        </div>
+
+        <div v-if="authActionError" class="workflow-inline-issue mb-4" role="alert" aria-live="polite">
+          <span class="material-symbols-rounded" aria-hidden="true">error</span>
+          <span class="min-w-0 flex-1">Disable authentication failed: {{ authActionError }}</span>
+          <button type="button" class="text-sm underline" :disabled="disableAuthLoading" @click="handleDisableAuth">Retry</button>
         </div>
 
         <div class="flex gap-3 mt-6">

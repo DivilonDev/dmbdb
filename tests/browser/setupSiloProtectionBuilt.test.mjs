@@ -113,7 +113,6 @@ for (const [name, browserType] of [['chromium', chromium], ['firefox', firefox]]
       for (const label of consentLabels) assert.equal(await current.getByRole('checkbox', { name: label, exact: true }).isChecked(), false)
       assert.equal(state.writes.length, autoscanOnly ? 1 : 2)
       await page.setViewportSize({ width: 430, height: 900 })
-      const hide = page.getByRole('button', { name: 'Hide sidebar', exact: true }); if (await hide.count()) await hide.click()
       await page.getByRole('button', { name: 'Show sidebar', exact: true }).waitFor()
       const beforeJump = calls.filter(call => call.operation === 'apply').length
       await current.locator('[data-setup-apply-jump]').click()

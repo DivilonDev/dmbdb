@@ -1,11 +1,20 @@
 <script setup>
-import { ref, computed, onUnmounted } from 'vue'
+import { ref, computed, nextTick, onUnmounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { useLocalStorage } from '@vueuse/core'
+import { useLocalStorage, useMediaQuery } from '@vueuse/core'
 import { useMetricsStore } from "~/stores/metrics.js"
 
-const sideBar = ref(true)
-const toggleSideBar = (value) => { sideBar.value = value ?? !sideBar.value }
+const mobile = useMediaQuery('(max-width: 767px)')
+const processesStore = useProcessesStore()
+const sideBar = ref(!mobile.value)
+const sidebarToggle = ref(null)
+const navigationContent = ref(null)
+watch(mobile, small => { sideBar.value = !small })
+const toggleSideBar = async (value) => {
+  sideBar.value = value ?? !sideBar.value
+  await nextTick()
+  sidebarToggle.value?.focus({ preventScroll: true })
+}
 const sideBarToggleLabel = computed(() => (sideBar.value ? 'Hide sidebar' : 'Show sidebar'))
 
 // get the current path
@@ -13,8 +22,30 @@ const route = useRoute()
 
 // only show sidebar when *not* on the onboarding page
 const showSidebar = computed(() => !route.path.startsWith('/onboarding'))
+const drawerOpen = computed(() => showSidebar.value && mobile.value && sideBar.value)
+watch(drawerOpen, open => {
+  if (import.meta.client) document.body.style.overflow = open ? 'hidden' : ''
+  if (open) nextTick(() => navigationContent.value?.querySelector('a, button, input')?.focus({ preventScroll: true }))
+})
+const onDrawerKeydown = event => {
+  if (!drawerOpen.value) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    toggleSideBar(false)
+    return
+  }
+  if (event.key === 'Tab') {
+    const items = [...(navigationContent.value?.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])') || [])]
+      .filter(item => item.offsetParent !== null)
+    if (!items.length) return
+    const first = items[0], last = items[items.length - 1]
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() }
+  }
+}
 
 const metricsStore = useMetricsStore()
+const minimalMode = useLocalStorage('dumb.minimalMode', false)
 const alertsEnabled = useLocalStorage('metrics.alertsEnabled', true)
 const cpuWarnThreshold = useLocalStorage('metrics.cpuWarnThreshold', 85)
 const memWarnThreshold = useLocalStorage('metrics.memWarnThreshold', 85)
@@ -101,40 +132,47 @@ const startSplitResize = (event) => {
 
 onUnmounted(() => {
   onSplitResizeEnd()
+  document.body.style.overflow = ''
 })
 </script>
 
 <template>
-  <div class="h-full max-h-full relative antialiased">
-    <div class="flex w-full h-full max-h-full overflow-hidden min-w-0">
-      <!-- Sidebar: only when showSidebar AND sideBar are both true -->
-      <SideBar v-if="showSidebar && sideBar" @toggleSideBar="toggleSideBar" />
-
-      <!-- Toggle button: also only when not onboarding -->
-      <button
-        v-if="showSidebar"
-        type="button"
-        class="fixed bottom-4 left-0 z-20 h-14 w-12 rounded-r-full bg-blue-600 pr-1 shadow-lg shadow-black/40 transition-all ease-in-out duration-200 hover:w-14"
-        :title="sideBarToggleLabel"
-        :aria-label="sideBarToggleLabel"
-        :aria-expanded="sideBar"
-        @click="toggleSideBar()"
-      >
-        <span class="material-symbols-rounded !text-[28px]" aria-hidden="true">
-          {{ sideBar ? 'menu_open' : 'menu' }}
-        </span>
-      </button>
+  <div class="min-h-dvh relative antialiased">
+    <div class="flex flex-col md:flex-row w-full min-h-dvh min-w-0">
+      <div v-if="drawerOpen" aria-hidden="true" class="drawer-scrim" @click="toggleSideBar(false)" />
+      <div v-if="showSidebar" class="navigation" :class="{ 'navigation--open': sideBar, 'navigation--drawer': drawerOpen }" @keydown="onDrawerKeydown">
+        <button
+          ref="sidebarToggle"
+          type="button"
+          class="navigation-toggle"
+          :title="sideBarToggleLabel"
+          :aria-label="sideBarToggleLabel"
+          :aria-expanded="sideBar"
+          @click="toggleSideBar()"
+        >
+          <span class="material-symbols-rounded !text-[22px]" aria-hidden="true">
+            {{ sideBar ? 'menu_open' : 'menu' }}
+          </span>
+        </button>
+        <NuxtLink v-if="mobile && !sideBar" to="/" class="mobile-brand">
+          <img src="/images/dumb-logo.png" alt="" width="26" height="26" />
+          {{ processesStore.projectName }}
+        </NuxtLink>
+        <div v-if="sideBar" ref="navigationContent" class="navigation-content" :role="drawerOpen ? 'dialog' : undefined" :aria-modal="drawerOpen ? 'true' : undefined" :aria-label="drawerOpen ? 'Navigation menu' : undefined">
+          <SideBar @toggleSideBar="toggleSideBar" />
+        </div>
+      </div>
 
       <!-- Main Content -->
-      <div class="flex-1 min-h-0 flex flex-col min-w-0">
+      <div class="flex-1 min-h-0 flex flex-col min-w-0" :inert="drawerOpen" :data-minimal-mode="minimalMode ? 'true' : null">
         <div v-if="globalAlerts.length" class="px-4 md:px-8 pt-2">
           <div class="rounded border border-amber-600/50 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
             <span class="font-semibold">System alerts:</span>
             <span class="ml-2">{{ globalAlerts.join(' · ') }}</span>
           </div>
         </div>
-        <div class="flex-1 min-h-0 flex overflow-hidden min-w-0" ref="splitContainer">
-          <div class="flex-1 min-h-0 overflow-y-auto overflow-x-auto no-scrollbar min-w-0">
+        <div class="flex-1 min-h-0 flex min-w-0" ref="splitContainer">
+          <div class="flex-1 min-w-0">
             <slot />
           </div>
           <div
@@ -170,3 +208,57 @@ onUnmounted(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+.navigation {
+  flex: none;
+  position: relative;
+  width: 3.25rem;
+  background: var(--app-bg-soft);
+  border-right: 1px solid var(--app-border-soft);
+}
+.drawer-scrim { position: fixed; inset: 0; z-index: 29; background: rgb(2 8 23 / 68%); backdrop-filter: blur(2px); }
+.navigation-content { height: 100%; }
+.navigation--drawer .navigation-content { overflow-y: auto; overscroll-behavior: contain; }
+.navigation--open {
+  width: min(16rem, 90vw);
+  border: none;
+}
+.navigation--drawer { position: fixed; inset: 0 auto 0 0; z-index: 30; height: 100dvh; box-shadow: 20px 0 60px rgb(0 0 0 / 30%); }
+.navigation-toggle {
+  position: absolute;
+  top: 1.25rem;
+  right: .75rem;
+  width: 2.5rem;
+  height: 2.5rem;
+  z-index: 20;
+  border-radius: .65rem;
+  color: var(--app-text-muted);
+}
+.navigation:not(.navigation--open) .navigation-toggle { right: .35rem; }
+.navigation-toggle:hover { background: var(--app-surface-muted); color: var(--app-text); }
+.navigation-toggle:focus-visible { outline: 2px solid var(--dashboard-signal); }
+.mobile-brand {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  width: fit-content;
+  height: 100%;
+  margin-left: 4rem;
+  font-weight: 700;
+}
+.mobile-brand:focus-visible { outline: 2px solid var(--dashboard-signal); }
+.mobile-brand img { border-radius: 50%; }
+@media (max-width: 767px) {
+  .navigation { position: absolute; inset: 0 auto 0 0; z-index: 40; }
+  .navigation:not(.navigation--open) {
+    position: relative;
+    width: 100%;
+    height: 3.25rem;
+    border: 0;
+    border-bottom: 1px solid var(--app-border-soft);
+    z-index: auto;
+  }
+  .navigation:not(.navigation--open) .navigation-toggle { top: .35rem; left: .65rem; }
+}
+</style>

@@ -103,6 +103,7 @@ const { state: infinidyskV2State, update: updateInfiniDyskV2State } = useInfiniD
 const projectName = computed(() => processesStore.projectName)
 
 const loading = ref(true)
+const serviceLoadError = ref('')
 const process_name_param = ref(null)
 const service = ref(null)
 const Config = ref(null)
@@ -478,6 +479,7 @@ const serviceDocsUrlByKey = {
   mediastorm: 'https://dumbarr.com/services/optional/mediastorm/',
   aiostreams: 'https://dumbarr.com/services/optional/aiostreams/',
   audiobookshelf: 'https://dumbarr.com/services/optional/audiobookshelf/',
+  kavita: 'https://dumbarr.com/services/optional/kavita/',
   chaptarr: 'https://dumbarr.com/dev/services/optional/chaptarr/',
   traefikproxyadmin: 'https://dumbarr.com/services/optional/traefik-proxy-admin/',
   authelia: 'https://dumbarr.com/services/optional/authelia/',
@@ -1777,6 +1779,11 @@ const uiEmbedSrc = computed(() => {
   const match = uiServiceMatch.value
   const defaultSrc = serviceUiDefaultEmbedSrc(match)
   if (!defaultSrc) return null
+  // Kavita derives API and SignalR hub URLs from the document <base>.
+  // Keep the embedded document under its configured /kavita/ prefix.
+  if (normalizeName(match.name) === 'kavita') {
+    return `/ui/${encodeURIComponent(normalizeUiServiceCookieValue(match.name))}/kavita/`
+  }
   if (uiPathOptions.value.length) {
     const selection = uiPathSelection.value || '/'
     if (selection !== '/') return `/ui/${encodeURIComponent(match.name)}${selection}`
@@ -2282,8 +2289,11 @@ const getServiceStatus = async (processName, options = {}) => {
 }
 
 const getConfig = async (processName) => {
+  loading.value = true
+  serviceLoadError.value = ''
   try {
     service.value = await processService.fetchProcess(processName)
+    if (!service.value) throw new Error('The service was not returned by the API.')
     // If backend returns a raw string, keep it for the editor, but we'll parse on change/save
     Config.value = service.value?.config_raw ?? service.value?.config ?? {}
     const retainedUpdateOperation = serviceUpdateOperationFor(
@@ -2335,6 +2345,7 @@ const getConfig = async (processName) => {
     updateServiceLogsAvailability()
   } catch (error) {
     console.error(`Failed to load ${projectName.value} config:`, error)
+    serviceLoadError.value = error?.response?.data?.detail || error?.response?.data?.message || error?.message || 'The service details could not be loaded.'
   } finally { loading.value = false }
 }
 
@@ -6379,6 +6390,19 @@ onMounted(async () => {
       <span class="text-center text-xl text-gray-400">Loading configuration...</span>
     </div>
 
+    <section v-else-if="serviceLoadError" class="mx-auto mt-12 w-full max-w-2xl rounded-2xl border border-rose-400/30 bg-rose-950/25 p-6" role="alert" aria-live="assertive">
+      <div class="flex items-start gap-3">
+        <span class="material-symbols-rounded text-rose-300" aria-hidden="true">error</span>
+        <div class="min-w-0 flex-1">
+          <h1 class="text-lg font-semibold text-slate-100">Could not open {{ process_name_param }}</h1>
+          <p class="mt-2 break-words text-sm text-rose-100/80">{{ serviceLoadError }}</p>
+          <div class="mt-5 flex flex-wrap gap-3">
+            <button type="button" class="button-primary" @click="getConfig(process_name_param)">Try again</button>
+            <NuxtLink to="/" class="button-secondary">Back to dashboard</NuxtLink>
+          </div>
+        </div>
+      </div>
+    </section>
     <div v-else class="h-full flex flex-col">
       <SetupStatusPanel :service-key="currentServiceConfigKey" :process-name="currentServiceName" />
       <CleanuparrNativeCredentials ref="cleanuparrNativeCredentials" v-if="currentServiceConfigKey === 'cleanuparr' && backendCapabilities?.cleanuparr_native_credentials === true" :key="currentServiceName" :instance-name="service?.instance_name || service?.config?.instance_name || ''" :notice-subject="service?.native_signin_notice_subject || ''" :capabilities="backendCapabilities" />
@@ -6967,7 +6991,7 @@ onMounted(async () => {
                         Flow
                       </button>
                     </div>
-                    <div v-if="dependencyGraphError" class="text-amber-200">{{ dependencyGraphError }}</div>
+                    <div v-if="dependencyGraphError" class="workflow-inline-issue" role="alert" aria-live="polite"><span class="material-symbols-rounded" aria-hidden="true">error</span><span>Dependency workflow failed for {{ currentServiceName }}: {{ dependencyGraphError }}</span></div>
                     <div v-else-if="dependencyGraphLoading" class="text-slate-400">Loading dependency relationships...</div>
                     <div
                       v-else-if="!dependencyGraphContext && !dependencyGraphOutgoingRows.length && !dependencyGraphIncomingRows.length"
@@ -7174,7 +7198,7 @@ onMounted(async () => {
                       <div class="rounded border border-slate-700/60 bg-slate-900/20 p-2 space-y-2">
                         <div class="font-semibold text-slate-200">Mermaid flow</div>
                         <div v-if="dependencyGraphMermaidRendering" class="text-slate-400">Rendering flow graph...</div>
-                        <div v-else-if="dependencyGraphMermaidError" class="text-amber-200">{{ dependencyGraphMermaidError }}</div>
+                        <div v-else-if="dependencyGraphMermaidError" class="workflow-inline-issue" role="alert" aria-live="polite"><span class="material-symbols-rounded" aria-hidden="true">error</span><span>Dependency flow visualization failed: {{ dependencyGraphMermaidError }}</span></div>
                         <div
                           v-else-if="dependencyGraphMermaidSvg"
                           class="overflow-auto rounded border border-slate-700/60 bg-slate-950/40 p-2"
@@ -8988,7 +9012,7 @@ onMounted(async () => {
                 </button>
               </div>
 
-              <div v-if="aiError" class="rounded border border-red-500/30 bg-red-950/30 p-2 text-xs text-red-200">{{ aiError }}</div>
+              <div v-if="aiError" class="workflow-inline-issue" role="alert" aria-live="polite"><span class="material-symbols-rounded" aria-hidden="true">error</span><span>AI workflow for {{ currentServiceName }} failed: {{ aiError }}</span></div>
               <div v-if="aiTestResult" class="rounded border border-emerald-500/30 bg-emerald-950/20 p-2 text-xs text-emerald-100">
                 <div class="font-semibold">Provider test passed</div>
                 <div class="text-emerald-100/80">{{ aiTestResult.response || 'Provider responded.' }}</div>
@@ -9375,7 +9399,7 @@ onMounted(async () => {
         <div class="flex flex-col gap-2 px-4 py-3 border-t border-slate-700 text-xs text-slate-300 sm:flex-row sm:items-center sm:justify-between">
           <span v-if="autoRestartLoading">Saving...</span>
           <span v-else-if="autoRestartSaved" class="text-emerald-300">Saved</span>
-          <span v-else-if="autoRestartError" class="text-rose-300">{{ autoRestartError }}</span>
+          <span v-else-if="autoRestartError" class="workflow-inline-issue" role="alert" aria-live="polite"><span class="material-symbols-rounded" aria-hidden="true">error</span><span>Auto-restart settings workflow for {{ currentServiceName }}: {{ autoRestartError }}</span></span>
           <span v-else class="text-slate-400">Apply in memory (temporary), or apply + save to file (persisted).</span>
           <div class="flex flex-wrap items-center gap-2">
             <button
