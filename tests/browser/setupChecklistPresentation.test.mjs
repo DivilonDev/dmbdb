@@ -90,7 +90,7 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
       await saved.getByText('Configuration saved; not rechecked', { exact: true }).waitFor()
       await panel.getByLabel('Task status', { exact: true }).selectOption('attention')
       const failed = await expandSetupTask(page, 'failed-check')
-      assert.equal(await saved.evaluate(element => element.open), false)
+      assert.equal(await saved.count(), 0, 'Configured but unverified tasks leave the unfinished-task filter')
       assert.equal(await failed.evaluate(element => element.open), true)
       assert.equal(await panel.locator('[data-setup-action-details]').count(), 1)
       await page.setViewportSize({ width: 430, height: 850 })

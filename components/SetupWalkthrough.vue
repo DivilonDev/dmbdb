@@ -143,7 +143,7 @@ async function reloadPosition() {
       <input type="checkbox" :checked="preference.includeOptionalChecks" :disabled="busy || positionLoading" @change="optionalChanged">
       Include optional workflow checks
     </label>
-    <p class="flex flex-wrap gap-2 text-sm text-gray-300" data-setup-walkthrough-count><span class="dumb-badge">{{ summary.verified }} checked</span><span class="dumb-badge">{{ summary.manual }} confirmed by you</span><span class="dumb-badge">{{ summary.unverified }} configured, not verified</span><span class="dumb-badge dumb-badge--signal">{{ summary.remaining.length }} still need attention</span></p>
+    <p class="flex flex-wrap gap-2 text-sm text-gray-300" :aria-label="`${summary.verified} checked; ${summary.manual} confirmed by you; ${summary.unverified} configured, not verified; ${summary.remaining.length} still need attention`" data-setup-walkthrough-count><span class="dumb-badge">{{ summary.verified }} checked</span><span class="dumb-badge">{{ summary.manual }} confirmed by you</span><span class="dumb-badge">{{ summary.unverified }} configured, not verified</span><span class="dumb-badge dumb-badge--signal">{{ summary.remaining.length }} still need attention</span></p>
 
     <template v-if="!positionLoading && active && !summaryOpen">
       <article class="dumb-panel dumb-panel--quiet space-y-4 p-4" :data-setup-walkthrough-action="active.id">

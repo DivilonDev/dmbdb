@@ -11,21 +11,35 @@ jobs:
   announce:
     runs-on: ubuntu-latest
     steps:
+      - name: Check Discord announcement configuration
+        id: webhook
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          if [[ -n "${DISCORD_WEBHOOK_URL:-}" ]]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "Discord announcement skipped because DISCORD_WEBHOOK_URL is not configured."
+          fi
       - name: Checkout code
+        if: steps.webhook.outputs.available == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         
       - name: Extract Release Version
         id: get_version
+        if: steps.webhook.outputs.available == 'true'
         run: echo "version=${GITHUB_REF#refs/tags/v}" >> $GITHUB_ENV
 
       - name: Post announcement to Discord
+        if: steps.webhook.outputs.available == 'true'
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           VERSION: ${{ env.version }}
         run: |
-          RELEASE_NOTES=$(sed -n '/^## \[[0-9]\+\.[0-9]\+\.[0-9]\+\](/,$p' CHANGELOG.md | sed -n '1!{/^## \[/q;p}')
-          ANNOUNCEMENT_BODY="<@&1360241608649605240> 🚀 **New Release: Version [${{ env.VERSION }}]**${RELEASE_NOTES}"
+          RELEASE_NOTES=$(awk '/^## \[[0-9]+\.[0-9]+\.[0-9]+\]/{if (seen) exit; seen=1} seen' CHANGELOG.md)
+          ANNOUNCEMENT_BODY="🚀 **New Release: Version [${VERSION}]**${RELEASE_NOTES}"
           ESCAPED_BODY=$(echo "$ANNOUNCEMENT_BODY" | jq -Rsa .)
-          curl -H "Content-Type: application/json" \
+          curl --fail --silent --show-error -H "Content-Type: application/json" \
                -d "{\"content\": $ESCAPED_BODY, \"flags\": 4}" \
                "$DISCORD_WEBHOOK_URL"
