@@ -1,3 +1,4 @@
+import { openFeed } from '~/helper/sharedFeed.js'
 import { createInfiniDyskV2ServiceObserver } from '~/helper/infinidyskV2Services.js'
 import { processRepository } from '~/services/process.js'
 import { defineStore } from 'pinia'
@@ -99,6 +100,7 @@ export const useStatusStore = defineStore('status', {
     error: null,
     now: 0,
     lastSnapshot: 0,
+    appearanceTheme: null,
     lastPoll: 0,
     installationJob: null,
     installationPaused: false,
@@ -318,14 +320,15 @@ export const useStatusStore = defineStore('status', {
 
       if (!monitor) {
         monitor = setInterval(() => this.checkFreshness(), 5000)
-        document.addEventListener('visibilitychange', this.checkFreshness)
+        document.addEventListener('visibilitychange', this.syncVisibility)
       }
+      if (document.visibilityState === 'hidden') return
       isConnecting = true
       this.status = 'connecting'
       this.error = null
       authFailurePause = false
 
-      const ws = new WebSocket(buildUrl(lastOptions))
+      const ws = openFeed(buildUrl(lastOptions))
       socket = ws
 
       ws.addEventListener('open', () => {
@@ -382,12 +385,28 @@ export const useStatusStore = defineStore('status', {
         }
       })
     },
+    syncVisibility() {
+      if (document.visibilityState !== 'hidden') {
+        // Give the shared stream a chance before the next fallback sweep.
+        this.now = Date.now()
+        this.connect(lastOptions)
+        return
+      }
+      epoch++
+      clearTimeout(reconnectTimer)
+      reconnectTimer = null
+      const previous = socket
+      socket = null
+      previous?.close()
+      isConnecting = false
+      this.status = 'disconnected'
+    },
     disconnect() {
       epoch++
       if (monitor) {
         clearInterval(monitor)
         monitor = null
-        document.removeEventListener('visibilitychange', this.checkFreshness)
+        document.removeEventListener('visibilitychange', this.syncVisibility)
       }
       this.lastSnapshot = this.lastPoll = 0
       if (!this.installationPaused) this.statusByName.clear()
@@ -421,6 +440,7 @@ export const useStatusStore = defineStore('status', {
       if (!payload || payload.type !== 'status') return
 
       if (!Array.isArray(payload.processes) && !Array.isArray(payload.running)) return
+      if (typeof payload.appearance_theme === 'string') this.appearanceTheme = payload.appearance_theme
       this.lastSnapshot = this.now = Date.now()
       if (Array.isArray(payload.processes)) {
         payload.processes.forEach((process) => {

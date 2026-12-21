@@ -237,7 +237,7 @@ const openBrowser = async (type, origin) => {
   try {
     const context = await browser.newContext({ viewport: { width: 1100, height: 900 } })
     await context.addInitScript(() => {
-      localStorage.setItem('dumb_access_token', 'fixture-dashboard-token')
+      localStorage.setItem('dumb_access_token', location.search === '?otherSession=1' ? 'fixture-other-session' : 'fixture-dashboard-token')
       localStorage.setItem('dumb_remember_me', 'true')
     })
     await context.route('**/*', route => {
@@ -317,6 +317,108 @@ test('packaged fixture permits exact metadata reads but still rejects updates an
 })
 
 for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
+  test(`${name}: visible tabs share authenticated status, fail over and isolate other credentials`, builtOnly, async () => {
+    const app = await fixture({ supported: false })
+    let browser
+    try {
+      const opened = await openBrowser(type, app.origin)
+      browser = opened.browser
+      const { page, errors } = opened
+      const context = page.context()
+      const connections = []
+      await context.routeWebSocket('**/ws/status**', socket => {
+        connections.push(socket)
+        socket.send(JSON.stringify({ type: 'status', processes: [] }))
+      })
+      const snapshot = () => document.querySelector('#__nuxt')?.__vue_app__?.config.globalProperties.$pinia?.state.value.status?.lastSnapshot
+      await page.goto(app.origin + '/')
+      await page.waitForFunction(snapshot)
+      const follower = await context.newPage()
+      await follower.goto(app.origin + '/')
+      await follower.waitForFunction(() => document.querySelector('#__nuxt')?.__vue_app__?.config.globalProperties.$pinia?.state.value.status?.status === 'connecting')
+      const timer = setInterval(() => connections[0].send(JSON.stringify({ type: 'status', processes: [] })), 100)
+      try { await follower.waitForFunction(snapshot, null, { timeout: 6000 }) } finally { clearInterval(timer) }
+      assert.equal(connections.length, 1)
+      await page.close()
+      await follower.waitForFunction(async () => (await navigator.locks.query()).held.some(lock => lock.name.startsWith('dumb-feed:')))
+      for (let n = 0; n < 80 && connections.length < 2; n++) await delay(50)
+      assert.equal(connections.length, 2)
+      const other = await context.newPage()
+      await other.goto(app.origin + '/?otherSession=1')
+      await other.waitForFunction(snapshot, null, { timeout: 6000 })
+      assert.equal(connections.length, 3)
+      assert.deepEqual(errors, [])
+    } finally { await browser?.close(); await app.close() }
+  })
+
+  test(`${name}: metrics polling pauses in hidden tabs and the socket belongs to the visible Metrics page`, builtOnly, async () => {
+    const app = await fixture({ supported: false })
+    let browser
+    try {
+      const opened = await openBrowser(type, app.origin)
+      browser = opened.browser
+      const { page, errors } = opened
+      await page.addInitScript(() => {
+        let visible = true
+        Object.defineProperty(document, 'visibilityState', { get: () => visible ? 'visible' : 'hidden' })
+        window.setVisible = value => {
+          visible = value
+          document.dispatchEvent(new Event('visibilitychange'))
+        }
+        const interval = window.setInterval.bind(window)
+        window.setInterval = (fn, ms, ...args) => {
+          if (ms === 15000) window.pollMetrics = fn
+          return interval(fn, ms, ...args)
+        }
+      })
+      let polls = 0
+      let connections = 0
+      let closed = 0
+      let historyReads = 0
+      await page.route('**/api/metrics/history_series?**', route => {
+        historyReads++
+        return route.fulfill({ json: { items: [{ timestamp: 1 }], timestamps: [1], series: { cpu: [0] } } })
+      })
+      await page.route('**/api/metrics', route => {
+        polls++
+        return route.fulfill({ json: { timestamp: Date.now() / 1000, system: {} } })
+      })
+      await page.routeWebSocket('**/ws/metrics**', socket => {
+        assert.equal(new URL(socket.url()).searchParams.get('bootstrap'), 'false')
+        connections++
+        socket.onClose(() => { closed++ })
+        socket.send(JSON.stringify({ type: 'bootstrap', snapshot: { timestamp: Date.now() / 1000, system: {} }, items: [] }))
+      })
+      const waitUntil = async predicate => {
+        for (let count = 0; count < 120 && !predicate(); count++) await delay(50)
+        assert.ok(predicate(), JSON.stringify({ polls, connections, closed }))
+      }
+      await page.goto(app.origin + '/')
+      await waitUntil(() => polls === 1)
+      await page.waitForFunction(() => !!window.pollMetrics)
+      assert.equal(app.state.calls.filter(call => call.path.startsWith('/api/logs')).length, 0)
+      await page.evaluate(() => { window.setVisible(false); window.pollMetrics() })
+      await delay(200)
+      assert.equal(polls, 1)
+      await page.evaluate(() => { window.setVisible(true); window.pollMetrics() })
+      await waitUntil(() => polls === 2)
+      const navigate = path => page.evaluate(path => document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$router.push(path), path)
+      await navigate('/metrics')
+      await waitUntil(() => connections === 1)
+      await page.evaluate(() => window.pollMetrics())
+      await delay(200)
+      assert.equal(polls, 2)
+      await page.evaluate(() => window.setVisible(false))
+      await waitUntil(() => closed === 1)
+      await page.evaluate(() => window.setVisible(true))
+      await waitUntil(() => connections === 2)
+      await navigate('/')
+      await waitUntil(() => closed === 2)
+      assert.equal(historyReads, 1)
+      assert.deepEqual(errors, [])
+    } finally { await browser?.close(); await app.close() }
+  })
+
   test(`${name}: dashboard retries failed inventory and uses live status before per-card requests`, builtOnly, async () => {
     const app = await fixture({ supported: false })
     let browser
@@ -729,5 +831,62 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
         assert.deepEqual(errors, [])
       } finally { await browser?.close(); await app.close() }
     }
+  })
+}
+
+for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
+  test(name + ': shared appearance follows status and respects a browser override', builtOnly, async () => {
+    const app = await fixture({ supported: false })
+    let browser
+    try {
+      const opened = await openBrowser(type, app.origin)
+      browser = opened.browser
+      const { page, errors } = opened
+      let socket
+      let theme = 'forest'
+      const send = () => socket.send(JSON.stringify({ type: 'status', processes: [], appearance_theme: theme }))
+      await page.context().routeWebSocket('**/ws/status**', ws => { socket = ws; send() })
+      const writes = []
+      await page.route('**/api/config/', route => {
+        if (route.request().method() !== 'POST') return route.fallback()
+        const payload = route.request().postDataJSON()
+        if (!payload.updates?.dumb?.ui?.appearance_theme) return route.fallback()
+        writes.push(payload)
+        return route.fulfill({ status: writes.length === 3 ? 409 : 200, json: {} })
+      })
+      const choice = value => page.waitForFunction(id => document.documentElement.dataset.appearanceChoice === id, value, {timeout: 6000})
+      await page.goto(app.origin + '/settings#appearance')
+      await choice('forest')
+      const scope = page.getByLabel('Apply theme to')
+      assert.equal(await scope.inputValue(), 'shared')
+      const palette = label => page.locator('.appearance-theme-card').filter({hasText: label}).first().click()
+      await palette('Dracula')
+      await choice('dracula')
+      assert.deepEqual(writes, [{updates:{dumb:{ui:{appearance_theme:'dracula'}}}}])
+      await scope.selectOption('browser')
+      await palette('Night')
+      await choice('night')
+      theme = 'retro'
+      send()
+      await page.waitForFunction(() => localStorage.getItem('dmbdb.appearance.shared') === 'retro')
+      await page.reload()
+      await choice('night')
+      assert.equal(await scope.inputValue(), 'browser')
+      assert.equal(writes.length, 1)
+      await scope.selectOption('shared')
+      await choice('retro')
+      theme = 'light'
+      send()
+      await choice('light')
+      await scope.selectOption('browser')
+      await palette('Dim')
+      await page.getByRole('button', {name:'Use this theme for all browsers'}).click()
+      await page.waitForFunction(() => localStorage.getItem('dmbdb.appearance.theme') === null)
+      assert.equal(writes[1].updates.dumb.ui.appearance_theme, 'dim')
+      await palette('Night')
+      await page.getByText('Could not save the shared theme. Try again.').waitFor()
+      await choice('dim')
+      assert.deepEqual(errors, [])
+    } finally { await browser?.close(); await app.close() }
   })
 }

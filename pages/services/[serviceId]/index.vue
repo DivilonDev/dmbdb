@@ -2921,7 +2921,7 @@ const startSeerrSyncPolling = () => {
   if (seerrSyncTimer) return
   seerrSyncPolling.value = true
   seerrSyncTimer = setInterval(async () => {
-    await loadSeerrSyncStatus()
+    if (!document.hidden) await loadSeerrSyncStatus()
   }, 30000)
 }
 
@@ -4583,7 +4583,7 @@ const clearSymlinkJobCenterTimer = () => {
 const startSymlinkJobCenterTimer = () => {
   if (symlinkJobCenterTimer) return
   symlinkJobCenterTimer = setInterval(() => {
-    if (!symlinkRepairPanelOpen.value || !symlinkJobCenterOpen.value) return
+    if (document.hidden || !symlinkRepairPanelOpen.value || !symlinkJobCenterOpen.value) return
     if (!symlinkActiveJobList.value.length) return
     refreshSymlinkJobCenter()
   }, 5000)
@@ -6260,7 +6260,7 @@ onMounted(async () => {
 
 <template>
   <div class="dumb-page h-full">
-    <ServiceResetModal
+    <LazyServiceResetModal
       v-if="serviceResetPanelOpen"
       :process-name="currentServiceName"
       @close="serviceResetPanelOpen = false"
@@ -6757,7 +6757,7 @@ onMounted(async () => {
                   close
                 </button>
                 <div class="p-4 overflow-y-auto max-h-[90vh]">
-                  <GeekInfoPanel
+                  <LazyGeekInfoPanel
                     :process-name="currentServiceName"
                     :enabled="geekModeEnabled"
                     :restart-info="restartInfo"
@@ -6767,16 +6767,16 @@ onMounted(async () => {
                 </div>
               </div>
             </div>
-            <DatabaseHealthPanel
+            <LazyDatabaseHealthPanel
               v-if="databaseHealthPanelOpen"
               :process-name="currentServiceName"
               @close="databaseHealthPanelOpen = false"
             />
-            <PlexStatusPanel
+            <LazyPlexStatusPanel
               v-if="plexStatusPanelOpen"
               @close="plexStatusPanelOpen = false"
             />
-            <MediaProtectionPanel
+            <LazyMediaProtectionPanel
               v-if="mediaProtectionPanelOpen && showMediaProtection"
               :process-name="currentServiceName"
               :service-key="currentServiceConfigKey"
@@ -8923,7 +8923,7 @@ onMounted(async () => {
             </details>
           </div>
 
-          <RcloneOptimizerPanel
+          <LazyRcloneOptimizerPanel
             v-if="selectedTab === rcloneOptimizerTabId && showRcloneOptimizer"
             :process-name="currentServiceName"
           />
