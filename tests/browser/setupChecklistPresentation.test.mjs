@@ -168,6 +168,28 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
     } finally { await browser.close() }
   })
 
+  test(name + ': collapsed summary can recheck saved setup against current services', { timeout: 30000 }, async () => {
+    const values = input()
+    values.run.actions = [task('connection', 'sonarr', { automation: 'automatic', label: 'Check the saved Sonarr connection' })]
+    const { browser, page, errors } = await open(type, values)
+    try {
+      const panel = page.locator('[data-setup-status]')
+      const toggle = panel.locator('[data-setup-toggle]')
+      const recheck = panel.getByRole('button', { name: 'Recheck setup', exact: true })
+      assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
+      assert.equal(await recheck.isEnabled(), true)
+      await recheck.click()
+      await page.waitForFunction(() => setupWizard.snapshot().requests.some(request => request.method === 'recheck'))
+      assert.equal(await toggle.getAttribute('aria-expanded'), 'false', 'Rechecking keeps the dashboard summary compact')
+      assert.deepEqual(
+        (await page.evaluate(() => setupWizard.snapshot())).requests.filter(request => request.method === 'recheck').map(request => request.method),
+        ['recheck'],
+      )
+      assert.deepEqual(mutations(await page.evaluate(() => setupWizard.snapshot())).map(request => request.method), ['recheck'])
+      assert.deepEqual(errors, [])
+    } finally { await browser.close() }
+  })
+
   test(name + ': a successful recheck stays open for review and closing it restores filter focus', { timeout: 30000 }, async () => {
     const values = input()
     values.run.actions = [
