@@ -1610,6 +1610,144 @@ html, body { min-height: 100%; width: 100%; }
         animation-delay: var(--service-motion-delay, 0s);
     }
 
+    /* Individual service signatures; these stay in the card's right art zone
+       and animate only opacity/transform so controls and text remain clear. */
+    .service-tile[data-service-motion-key='dmbapiservice']::after,
+    .service-tile[data-service-motion-key='dmbapi']::after,
+    .service-tile[data-service-motion-key='dmbfrontend']::after,
+    .service-tile[data-service-motion-key='dumbapi']::after,
+    .service-tile[data-service-motion-key='dumbapiservice']::after,
+    .service-tile[data-service-motion-key='dumbfrontend']::after {
+        border-radius: 50% 50% 14% 14%;
+        background: radial-gradient(ellipse at 50% 100%, transparent 0 34%, color-mix(in srgb, var(--service-motion-accent) 46%, transparent) 35% 37%, transparent 38%);
+        animation-name: service-tile-bridge-orbit;
+    }
+    .service-tile[data-service-motion-key='chaptarr']::after,
+    .service-tile[data-service-motion-key='kavita']::after,
+    .service-tile[data-service-motion-key='readarr']::after {
+        top: 16%; right: 7%; width: min(14%, 4.5rem); height: 68%; aspect-ratio: auto;
+        border-radius: .3rem .1rem .1rem .3rem;
+        background: linear-gradient(90deg, transparent 47%, color-mix(in srgb, var(--service-motion-accent) 38%, transparent) 48% 51%, transparent 52%), repeating-linear-gradient(to bottom, transparent 0 10%, color-mix(in srgb, var(--service-motion-accent) 20%, transparent) 11% 13%, transparent 14% 23%);
+        transform-origin: left center;
+        animation-name: service-tile-book-page-turn;
+    }
+    .service-tile[data-service-motion-key='jellyfin']::after,
+    .service-tile[data-service-motion-key='plex']::after,
+    .service-tile[data-service-motion-key='emby']::after {
+        border-radius: 50%;
+        animation-name: service-tile-media-ring;
+    }
+    .service-tile[data-service-motion-key='mediastorm']::after {
+        border: 0;
+        border-radius: 50%;
+        background: repeating-radial-gradient(ellipse at 50% 100%, transparent 0 8px, color-mix(in srgb, var(--service-motion-accent) 30%, transparent) 9px 10px, transparent 11px 18px);
+        animation-name: service-tile-stream-ripple;
+    }
+    .service-tile[data-service-motion-key='lidarr']::after,
+    .service-tile[data-service-motion-key='navidrome']::after {
+        animation-name: service-tile-waveform-rise;
+    }
+    .service-tile[data-service-motion-key='kometa']::after {
+        border-radius: .5rem;
+        background: linear-gradient(90deg, transparent 0 31%, color-mix(in srgb, var(--service-motion-accent) 28%, transparent) 32% 34%, transparent 35% 66%, color-mix(in srgb, var(--service-motion-accent) 28%, transparent) 67% 69%, transparent 70%), linear-gradient(to bottom, transparent 0 31%, color-mix(in srgb, var(--service-motion-accent) 28%, transparent) 32% 34%, transparent 35% 66%, color-mix(in srgb, var(--service-motion-accent) 28%, transparent) 67% 69%, transparent 70%);
+        animation-name: service-tile-mosaic-turn;
+    }
+    .service-tile[data-service-motion-key='pulsarr']::after,
+    .service-tile[data-service-motion-key='seerr']::after,
+    .service-tile[data-service-motion-key='overseerr']::after,
+    .service-tile[data-service-motion-key='jellyseerr']::after {
+        border: 0;
+        border-radius: 50%;
+        background: radial-gradient(circle, transparent 0 27%, color-mix(in srgb, var(--service-motion-accent) 38%, transparent) 28% 30%, transparent 31% 52%, color-mix(in srgb, var(--service-motion-accent) 25%, transparent) 53% 55%, transparent 56%);
+        animation-name: service-tile-request-pulse;
+    }
+    .service-tile[data-service-motion-key='silo']::after,
+    .service-tile[data-service-motion-key='tautulli']::after {
+        border-radius: .4rem;
+        background: repeating-linear-gradient(to bottom, transparent 0 7px, color-mix(in srgb, var(--service-motion-accent) 32%, transparent) 8px 10px, transparent 11px 15px);
+        animation-name: service-tile-meter-pulse;
+    }
+    .service-tile[data-service-motion-key='radarr']::after,
+    .service-tile[data-service-motion-key='whisparr']::after { animation-name: service-tile-film-advance; }
+    .service-tile[data-service-motion-key='sonarr']::after { animation-name: service-tile-episode-stack; }
+    .service-tile[data-service-motion-key='bazarr']::after {
+        border: 0;
+        border-radius: .25rem;
+        background: repeating-linear-gradient(to bottom, transparent 0 14%, color-mix(in srgb, var(--service-motion-accent) 38%, transparent) 15% 19%, transparent 20% 30%);
+        animation-name: service-tile-subtitle-slide;
+    }
+    .service-tile[data-service-motion-key='cleanuparr']::after,
+    .service-tile[data-service-motion-key='maintainerr']::after {
+        border-radius: 50%;
+        background: conic-gradient(from 20deg, transparent 0 67%, color-mix(in srgb, var(--service-motion-accent) 40%, transparent) 76%, transparent 86%);
+        mask: radial-gradient(circle, transparent 0 52%, #000 54% 60%, transparent 62%);
+        animation-name: service-tile-clean-sweep;
+    }
+    .service-tile[data-service-motion-key='neutarr']::after { animation-name: service-tile-thermal-cycle; }
+    .service-tile[data-service-motion-key='profilarr']::after {
+        border: 0;
+        border-radius: 0;
+        background: linear-gradient(to right, color-mix(in srgb, var(--service-motion-accent) 42%, transparent) 0 42%, transparent 43%) 0 20% / 100% 1px, linear-gradient(to right, color-mix(in srgb, var(--service-motion-accent) 42%, transparent) 0 58%, transparent 59%) 0 50% / 100% 1px, linear-gradient(to right, color-mix(in srgb, var(--service-motion-accent) 42%, transparent) 0 32%, transparent 33%) 0 80% / 100% 1px;
+        background-repeat: no-repeat;
+        animation-name: service-tile-profile-scan;
+    }
+    .service-tile[data-service-motion-key='jackett']::after { animation-name: service-tile-indexer-sweep; }
+    .service-tile[data-service-motion-key='zilean']::after {
+        border: 0;
+        border-radius: .3rem;
+        background: radial-gradient(circle at 16% 20%, var(--service-motion-accent) 0 2px, transparent 3px), radial-gradient(circle at 82% 18%, var(--service-motion-accent) 0 2px, transparent 3px), radial-gradient(circle at 50% 50%, var(--service-motion-accent) 0 2px, transparent 3px), radial-gradient(circle at 18% 82%, var(--service-motion-accent) 0 2px, transparent 3px), radial-gradient(circle at 82% 80%, var(--service-motion-accent) 0 2px, transparent 3px), linear-gradient(26deg, transparent 48%, color-mix(in srgb, var(--service-motion-accent) 34%, transparent) 49% 50%, transparent 51%);
+        animation-name: service-tile-network;
+    }
+    .service-tile[data-service-motion-key='flaresolverr']::after {
+        border-radius: 25% 25% 50% 50%;
+        clip-path: polygon(50% 0, 94% 19%, 88% 68%, 50% 100%, 12% 68%, 6% 19%);
+        animation-name: service-tile-shield-pulse;
+    }
+    .service-tile[data-service-motion-key='deluge']::after,
+    .service-tile[data-service-motion-key='slskd']::after { animation-name: service-tile-peer-pulse; }
+    .service-tile[data-service-motion-key='transmission']::after {
+        border: 0;
+        border-radius: 0;
+        clip-path: polygon(50% 0, 100% 28%, 68% 28%, 68% 100%, 32% 100%, 32% 28%, 0 28%);
+        animation-name: service-tile-upload-rise;
+    }
+    .service-tile[data-service-motion-key='rclone']::after { animation-name: service-tile-sync-orbit; }
+    .service-tile[data-service-motion-key='altmount']::after,
+    .service-tile[data-service-motion-key='infinidysk']::after,
+    .service-tile[data-service-motion-key='nzbdav']::after {
+        border-radius: 50%;
+        background: repeating-radial-gradient(ellipse at 50% 50%, transparent 0 8px, color-mix(in srgb, var(--service-motion-accent) 30%, transparent) 9px 10px, transparent 11px 17px);
+        animation-name: service-tile-storage-orbit;
+    }
+    .service-tile[data-service-motion-key='aiostreams']::after {
+        border: 0;
+        border-radius: 0;
+        background: repeating-linear-gradient(to bottom, transparent 0 10px, color-mix(in srgb, var(--service-motion-accent) 36%, transparent) 11px 13px, transparent 14px 21px);
+        mask: linear-gradient(110deg, transparent, #000 35% 80%, transparent);
+        animation-name: service-tile-stream-ripple;
+    }
+    .service-tile[data-service-motion-key='decypharr']::after,
+    .service-tile[data-service-motion-key='clidebrid']::after,
+    .service-tile[data-service-motion-key='clibattery']::after,
+    .service-tile[data-service-motion-key='rivenbackend']::after,
+    .service-tile[data-service-motion-key='rivenfrontend']::after,
+    .service-tile[data-service-motion-key='zurg']::after { animation-name: service-tile-bridge-signature; }
+    .service-tile[data-service-motion-key='postgres']::after,
+    .service-tile[data-service-motion-key='mariadb']::after,
+    .service-tile[data-service-motion-key='mysql']::after,
+    .service-tile[data-service-motion-key='phalanxdb']::after { animation-name: service-tile-db-stack; }
+    .service-tile[data-service-motion-key='redis']::after {
+        border: 0;
+        border-radius: 50%;
+        background: radial-gradient(circle at 24% 30%, var(--service-motion-accent) 0 2px, transparent 3px), radial-gradient(circle at 72% 22%, var(--service-motion-accent) 0 2px, transparent 3px), radial-gradient(circle at 50% 52%, var(--service-motion-accent) 0 3px, transparent 4px), radial-gradient(circle at 28% 78%, var(--service-motion-accent) 0 2px, transparent 3px), radial-gradient(circle at 75% 78%, var(--service-motion-accent) 0 2px, transparent 3px);
+        animation-name: service-tile-cache-pulse;
+    }
+    .service-tile[data-service-motion-key='pgadmin']::after { animation-name: service-tile-query-scan; }
+    .service-tile[data-service-motion-key='traefik']::after,
+    .service-tile[data-service-motion-key='traefikproxyadmin']::after { animation-name: service-tile-route-flow; }
+    .service-tile[data-service-motion-key='cloudflared']::after { animation-name: service-tile-tunnel-flow; }
+    .service-tile[data-service-motion-key='authelia']::after { animation-name: service-tile-lock-breathe; }
+
     @keyframes service-tile-media-ring { 0%, 100% { opacity: .26; transform: scale(.78); } 55% { opacity: .92; transform: scale(1.12); } }
     @keyframes service-tile-film-advance { 0%, 100% { opacity: .24; transform: translateY(-7px); } 50% { opacity: .52; transform: translateY(7px); } }
     @keyframes service-tile-episode-stack { 0%, 100% { opacity: .22; transform: translateX(4px) scale(.96); } 50% { opacity: .5; transform: translateX(-3px) scale(1.01); } }
@@ -1634,6 +1772,23 @@ html, body { min-height: 100%; width: 100%; }
     @keyframes service-tile-bridge-signature { 0%, 100% { opacity: .24; transform: rotate(-12deg) scale(.93); } 50% { opacity: .58; transform: rotate(12deg) scale(1.04); } }
     @keyframes service-tile-data-signature { 0%, 100% { opacity: .2; transform: scaleY(.82); } 50% { opacity: .56; transform: scaleY(1.08); } }
     @keyframes service-tile-platform-signature { to { opacity: .5; transform: rotate(360deg); } }
+    @keyframes service-tile-stream-ripple { 0%, 100% { opacity: .18; transform: scale(.9) translateY(3px); } 50% { opacity: .52; transform: scale(1.05) translateY(-3px); } }
+    @keyframes service-tile-mosaic-turn { 0%, 100% { opacity: .24; transform: rotate(-8deg) scale(.92); } 50% { opacity: .56; transform: rotate(8deg) scale(1.03); } }
+    @keyframes service-tile-request-pulse { 0%, 100% { opacity: .18; transform: scale(.82); } 55% { opacity: .56; transform: scale(1.08); } }
+    @keyframes service-tile-meter-pulse { 0%, 100% { opacity: .22; transform: scaleY(.78) translateY(4px); } 50% { opacity: .5; transform: scaleY(1.04) translateY(-2px); } }
+    @keyframes service-tile-subtitle-slide { 0%, 100% { opacity: .24; transform: translateX(5px); } 50% { opacity: .52; transform: translateX(-4px); } }
+    @keyframes service-tile-clean-sweep { to { opacity: .56; transform: rotate(360deg); } }
+    @keyframes service-tile-thermal-cycle { 0%, 100% { opacity: .16; transform: scale(.8); } 50% { opacity: .48; transform: scale(1.1); } }
+    @keyframes service-tile-profile-scan { 0%, 100% { opacity: .22; transform: translateY(5px); } 50% { opacity: .52; transform: translateY(-5px); } }
+    @keyframes service-tile-shield-pulse { 0%, 100% { opacity: .2; transform: scale(.92); } 50% { opacity: .56; transform: scale(1.04); } }
+    @keyframes service-tile-upload-rise { 0%, 100% { opacity: .18; transform: translateY(7px); } 50% { opacity: .52; transform: translateY(-6px); } }
+    @keyframes service-tile-sync-orbit { 0%, 100% { opacity: .18; transform: rotate(-10deg) scale(.94); } 50% { opacity: .52; transform: rotate(10deg) scale(1.03); } }
+    @keyframes service-tile-storage-orbit { to { opacity: .5; transform: rotate(360deg); } }
+    @keyframes service-tile-cache-pulse { 0%, 100% { opacity: .2; transform: scale(.88); } 50% { opacity: .58; transform: scale(1.06); } }
+    @keyframes service-tile-query-scan { 0%, 100% { opacity: .2; transform: translateY(-5px) scale(.94); } 50% { opacity: .52; transform: translateY(5px) scale(1.02); } }
+    @keyframes service-tile-route-flow { 0%, 100% { opacity: .2; transform: rotate(-9deg) scale(.93); } 50% { opacity: .52; transform: rotate(9deg) scale(1.03); } }
+    @keyframes service-tile-tunnel-flow { 0%, 100% { opacity: .16; transform: translateX(-5px) scale(.92); } 50% { opacity: .5; transform: translateX(5px) scale(1.04); } }
+    @keyframes service-tile-lock-breathe { 0%, 100% { opacity: .2; transform: scale(.88); } 50% { opacity: .52; transform: scale(1.04); } }
 }
 .service-tile__status {
     display: inline-flex;
