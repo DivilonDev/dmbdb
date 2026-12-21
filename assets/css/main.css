@@ -1656,6 +1656,20 @@ html, body { min-height: 100%; width: 100%; }
     font-weight: 650;
     letter-spacing: -.015em;
 }
+.service-tile__update-indicator {
+    display: inline-flex;
+    width: 1.35rem;
+    height: 1.35rem;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid color-mix(in srgb, var(--dashboard-ok) 50%, transparent);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--dashboard-ok) 12%, var(--app-panel-deep));
+    color: var(--dashboard-ok);
+}
+.service-tile__update-indicator .material-symbols-rounded { font-size: .95rem; animation: service-update-arrow 1.2s ease-in-out infinite; }
+@keyframes service-update-arrow { 0%, 100% { transform: translateY(2px); opacity: .7; } 50% { transform: translateY(-2px); opacity: 1; } }
 .service-tile__loading {
     color: var(--dashboard-signal);
     font-size: 1.15rem;
@@ -1819,6 +1833,7 @@ html, body { min-height: 100%; width: 100%; }
     .dashboard-empty__link, .dashboard-inventory-state__retry { margin-left: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
+    .service-tile__update-indicator .material-symbols-rounded { animation: none; }
     .dashboard-page *,
     .app-sidebar *,
     .service-tile {
@@ -2050,4 +2065,115 @@ html {
         scroll-behavior: auto !important;
         transition-duration: 0.01ms !important;
     }
+}
+
+/* A single service-specific ambient loop per card. The icon well keeps its
+   brand mark unobstructed; only this low-contrast motif moves. */
+@media (prefers-reduced-motion: no-preference) {
+    .service-tile[data-service-motion]::before,
+    .service-tile[data-service-motion] .service-tile__motion::before,
+    .service-tile[data-service-motion] .service-tile__motion::after {
+        animation: none;
+    }
+
+    .service-tile[data-service-motion-key]::after {
+        top: 10%;
+        right: 4%;
+        width: min(22%, 8rem);
+        height: 80%;
+        aspect-ratio: auto;
+        border: 0;
+        border-radius: .45rem;
+        background-color: transparent;
+        opacity: .31;
+        animation-delay: var(--service-motion-delay, 0s);
+        animation-timing-function: ease-in-out;
+        animation-iteration-count: infinite;
+        pointer-events: none;
+        transform-origin: center;
+    }
+
+    .service-tile[data-service-motion-key='dmbapiservice']::after { background: radial-gradient(circle at 50% 50%, var(--service-motion-accent) 0 2px, transparent 3px), linear-gradient(34deg, transparent 48%, color-mix(in srgb, var(--service-motion-accent) 46%, transparent) 49% 51%, transparent 52%); animation-name: service-card-dmb-api; animation-duration: 5.4s; }
+    .service-tile[data-service-motion-key='dmbfrontend']::after { background: radial-gradient(circle at 50% 18%, var(--service-motion-accent) 0 2px, transparent 3px), linear-gradient(90deg, transparent 48%, color-mix(in srgb, var(--service-motion-accent) 35%, transparent) 49% 51%, transparent 52%); animation-name: service-card-dmb-frontend; animation-duration: 6s; }
+    .service-tile[data-service-motion-key='dumbapiservice']::after { background: radial-gradient(circle at 25% 30%, var(--service-motion-accent) 0 2px, transparent 3px), radial-gradient(circle at 75% 70%, var(--service-motion-accent) 0 2px, transparent 3px), linear-gradient(135deg, transparent 48%, color-mix(in srgb, var(--service-motion-accent) 40%, transparent) 49% 51%, transparent 52%); animation-name: service-card-dumbapiservice; animation-duration: 5.8s; }
+    .service-tile[data-service-motion-key='dumbfrontend']::after { border: 1px solid color-mix(in srgb, var(--service-motion-accent) 38%, transparent); background: linear-gradient(90deg, transparent 47%, color-mix(in srgb, var(--service-motion-accent) 36%, transparent) 48% 50%, transparent 51%); animation-name: service-card-dumb-frontend; animation-duration: 6.4s; }
+    .service-tile[data-service-motion-key='bazarr']::after { background: repeating-linear-gradient(to bottom, transparent 0 12%, color-mix(in srgb, var(--service-motion-accent) 46%, transparent) 13% 15%, transparent 16% 26%); animation-name: service-card-bazarr; animation-duration: 4.2s; }
+    .service-tile[data-service-motion-key='altmount']::after { border: 1px solid color-mix(in srgb, var(--service-motion-accent) 44%, transparent); border-radius: 50%; background: radial-gradient(ellipse, transparent 0 38%, color-mix(in srgb, var(--service-motion-accent) 24%, transparent) 40% 42%, transparent 44%); animation-name: service-card-altmount; animation-duration: 5.6s; }
+    .service-tile[data-service-motion-key='aiostreams']::after { background: repeating-linear-gradient(165deg, transparent 0 16%, color-mix(in srgb, var(--service-motion-accent) 42%, transparent) 17% 19%, transparent 20% 31%); animation-name: service-card-aiostreams; animation-duration: 4.8s; }
+    .service-tile[data-service-motion-key='audiobookshelf']::after { top: 14%; right: 7%; width: min(13%, 4.5rem); height: 72%; border: 1px solid color-mix(in srgb, var(--service-motion-accent) 40%, transparent); border-radius: .32rem .12rem .12rem .32rem; background: repeating-linear-gradient(to bottom, transparent 0 9%, color-mix(in srgb, var(--service-motion-accent) 25%, transparent) 10% 12%, transparent 13% 21%); -webkit-mask: linear-gradient(100deg, #000 0 78%, transparent 100%); mask: linear-gradient(100deg, #000 0 78%, transparent 100%); transform-origin: left center; animation-name: service-card-audiobookshelf; animation-duration: 6.2s; }
+    .service-tile[data-service-motion-key='chaptarr']::after { background: radial-gradient(circle at 20% 50%, var(--service-motion-accent) 0 2px, transparent 3px), radial-gradient(circle at 50% 50%, var(--service-motion-accent) 0 2px, transparent 3px), radial-gradient(circle at 80% 50%, var(--service-motion-accent) 0 2px, transparent 3px), linear-gradient(90deg, transparent 18%, color-mix(in srgb, var(--service-motion-accent) 42%, transparent) 19% 81%, transparent 82%); animation-name: service-card-chaptarr; animation-duration: 5.2s; }
+    .service-tile[data-service-motion-key='cleanuparr']::after { background: linear-gradient(135deg, transparent 45%, color-mix(in srgb, var(--service-motion-accent) 46%, transparent) 46% 50%, transparent 51%), radial-gradient(ellipse at 68% 30%, color-mix(in srgb, var(--service-motion-accent) 30%, transparent) 0 20%, transparent 22%); animation-name: service-card-cleanuparr; animation-duration: 4.6s; }
+    .service-tile[data-service-motion-key='decypharr']::after { border: 1px dashed color-mix(in srgb, var(--service-motion-accent) 52%, transparent); border-radius: 50%; background: linear-gradient(45deg, transparent 47%, color-mix(in srgb, var(--service-motion-accent) 38%, transparent) 48% 51%, transparent 52%); animation-name: service-card-decypharr; animation-duration: 5.8s; }
+    .service-tile[data-service-motion-key='clidebrid']::after { background: radial-gradient(circle at 25% 35%, var(--service-motion-accent) 0 2px, transparent 3px), radial-gradient(circle at 75% 65%, var(--service-motion-accent) 0 2px, transparent 3px), linear-gradient(25deg, transparent 47%, color-mix(in srgb, var(--service-motion-accent) 48%, transparent) 48% 50%, transparent 51%); animation-name: service-card-clidebrid; animation-duration: 4.4s; }
+    .service-tile[data-service-motion-key='clibattery']::after { border: 2px solid color-mix(in srgb, var(--service-motion-accent) 40%, transparent); border-radius: .3rem; background: linear-gradient(to right, color-mix(in srgb, var(--service-motion-accent) 30%, transparent) 0 60%, transparent 61%); clip-path: inset(0 0 0 0 round .3rem); animation-name: service-card-clibattery; animation-duration: 5s; }
+    .service-tile[data-service-motion-key='emby']::after { border: 1px solid color-mix(in srgb, var(--service-motion-accent) 42%, transparent); border-radius: 50%; background: radial-gradient(circle at 52% 50%, color-mix(in srgb, var(--service-motion-accent) 22%, transparent) 0 20%, transparent 22%); animation-name: service-card-emby; animation-duration: 4.8s; }
+    .service-tile[data-service-motion-key='neutarr']::after { border: 1px dashed color-mix(in srgb, var(--service-motion-accent) 45%, transparent); border-radius: 50%; background: conic-gradient(from 25deg, transparent 0 78%, color-mix(in srgb, var(--service-motion-accent) 52%, transparent) 82% 86%, transparent 90%); animation-name: service-card-neutarr; animation-duration: 8s; animation-timing-function: linear; }
+    .service-tile[data-service-motion-key='jellyfin']::after { border: 1px solid color-mix(in srgb, var(--service-motion-accent) 42%, transparent); border-radius: 50%; background: conic-gradient(from 35deg, transparent 0 28%, color-mix(in srgb, var(--service-motion-accent) 36%, transparent) 29% 42%, transparent 43%); clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%); animation-name: service-card-jellyfin; animation-duration: 4.2s; }
+    .service-tile[data-service-motion-key='lidarr']::after { border: 0; background: repeating-linear-gradient(to top, transparent 0 27%, color-mix(in srgb, var(--service-motion-accent) 48%, transparent) 28% 30%, transparent 31% 45%); animation-name: service-card-lidarr; animation-duration: 3.8s; }
+    .service-tile[data-service-motion-key='maintainerr']::after { border: 1px solid color-mix(in srgb, var(--service-motion-accent) 42%, transparent); border-radius: .3rem; background: repeating-linear-gradient(to bottom, transparent 0 21%, color-mix(in srgb, var(--service-motion-accent) 42%, transparent) 22% 24%, transparent 25% 38%); animation-name: service-card-maintainerr; animation-duration: 5.6s; }
+    .service-tile[data-service-motion-key='mediastorm']::after { border: 1px solid color-mix(in srgb, var(--service-motion-accent) 38%, transparent); border-radius: 50%; background: conic-gradient(from 0deg, transparent, color-mix(in srgb, var(--service-motion-accent) 26%, transparent), transparent 55%); animation-name: service-card-mediastorm; animation-duration: 9s; animation-timing-function: linear; }
+    .service-tile[data-service-motion-key='infinidysk']::after { border: 1px solid color-mix(in srgb, var(--service-motion-accent) 42%, transparent); border-radius: 50% 50% .4rem .4rem; background: radial-gradient(ellipse at 50% 38%, color-mix(in srgb, var(--service-motion-accent) 25%, transparent) 0 24%, transparent 26%); animation-name: service-card-infinidysk; animation-duration: 6.2s; }
+    .service-tile[data-service-motion-key='nzbdav']::after { border: 1px solid color-mix(in srgb, var(--service-motion-accent) 40%, transparent); border-radius: .25rem; background: repeating-linear-gradient(to bottom, transparent 0 13%, color-mix(in srgb, var(--service-motion-accent) 40%, transparent) 14% 16%, transparent 17% 28%); animation-name: service-card-nzbdav; animation-duration: 4.5s; }
+    .service-tile[data-service-motion-key='phalanxdb']::after { border: 1px solid color-mix(in srgb, var(--service-motion-accent) 42%, transparent); border-radius: 50%; background: repeating-linear-gradient(to bottom, transparent 0 22%, color-mix(in srgb, var(--service-motion-accent) 30%, transparent) 23% 26%, transparent 27% 40%); animation-name: service-card-phalanxdb; animation-duration: 5.8s; }
+    .service-tile[data-service-motion-key='plex']::after { border: 1px solid color-mix(in srgb, var(--service-motion-accent) 40%, transparent); border-radius: 50%; background: radial-gradient(circle, transparent 0 24%, color-mix(in srgb, var(--service-motion-accent) 35%, transparent) 25% 28%, transparent 29% 52%, color-mix(in srgb, var(--service-motion-accent) 28%, transparent) 53% 56%, transparent 57%); animation-name: service-card-plex; animation-duration: 7.2s; animation-timing-function: linear; }
+    .service-tile[data-service-motion-key='postgres']::after { border: 1px solid color-mix(in srgb, var(--service-motion-accent) 42%, transparent); border-radius: 50% / 18%; background: repeating-linear-gradient(to bottom, transparent 0 20%, color-mix(in srgb, var(--service-motion-accent) 30%, transparent) 21% 23%, transparent 24% 40%); animation-name: service-card-postgres; animation-duration: 5.2s; }
+    .service-tile[data-service-motion-key='pgadmin']::after { border: 1px solid color-mix(in srgb, var(--service-motion-accent) 42%, transparent); border-radius: .35rem; background: linear-gradient(90deg, transparent 47%, color-mix(in srgb, var(--service-motion-accent) 42%, transparent) 48% 51%, transparent 52%), linear-gradient(to top, transparent 0 62%, color-mix(in srgb, var(--service-motion-accent) 34%, transparent) 63% 65%, transparent 66%); animation-name: service-card-pgadmin; animation-duration: 5.5s; }
+    .service-tile[data-service-motion-key='profilarr']::after { border: 1px solid color-mix(in srgb, var(--service-motion-accent) 42%, transparent); border-radius: .3rem; background: linear-gradient(90deg, transparent 0 32%, color-mix(in srgb, var(--service-motion-accent) 27%, transparent) 33% 35%, transparent 36%), repeating-linear-gradient(to bottom, transparent 0 21%, color-mix(in srgb, var(--service-motion-accent) 35%, transparent) 22% 24%, transparent 25% 37%); animation-name: service-card-profilarr; animation-duration: 6.8s; }
+    .service-tile[data-service-motion-key='prowlarr']::after { border: 1px solid color-mix(in srgb, var(--service-motion-accent) 40%, transparent); border-radius: 50%; background: conic-gradient(from 25deg, transparent 0 76%, color-mix(in srgb, var(--service-motion-accent) 48%, transparent) 82%, transparent 90%); animation-name: service-card-prowlarr; animation-duration: 7s; animation-timing-function: linear; }
+    .service-tile[data-service-motion-key='radarr']::after { border: 1px solid color-mix(in srgb, var(--service-motion-accent) 40%, transparent); border-radius: .25rem; background: repeating-linear-gradient(to bottom, transparent 0 15%, color-mix(in srgb, var(--service-motion-accent) 36%, transparent) 16% 18%, transparent 19% 30%); animation-name: service-card-radarr; animation-duration: 5.4s; }
+    .service-tile[data-service-motion-key='rclone']::after { border: 1px dashed color-mix(in srgb, var(--service-motion-accent) 52%, transparent); border-radius: 50%; background: linear-gradient(90deg, transparent 48%, color-mix(in srgb, var(--service-motion-accent) 38%, transparent) 49% 51%, transparent 52%); animation-name: service-card-rclone; animation-duration: 5.8s; }
+    .service-tile[data-service-motion-key='rivenbackend']::after { border: 1px solid color-mix(in srgb, var(--service-motion-accent) 42%, transparent); border-radius: .3rem; background: radial-gradient(circle at 25% 25%, var(--service-motion-accent) 0 2px, transparent 3px), radial-gradient(circle at 75% 75%, var(--service-motion-accent) 0 2px, transparent 3px), linear-gradient(135deg, transparent 48%, color-mix(in srgb, var(--service-motion-accent) 37%, transparent) 49% 51%, transparent 52%); animation-name: service-card-rivenbackend; animation-duration: 5.6s; }
+    .service-tile[data-service-motion-key='rivenfrontend']::after { border: 1px solid color-mix(in srgb, var(--service-motion-accent) 38%, transparent); border-radius: 50%; background: radial-gradient(circle at 50% 50%, transparent 0 28%, color-mix(in srgb, var(--service-motion-accent) 35%, transparent) 29% 31%, transparent 32%); animation-name: service-card-rivenfrontend; animation-duration: 6.4s; }
+    .service-tile[data-service-motion-key='sabnzbd']::after { border: 1px solid color-mix(in srgb, var(--service-motion-accent) 42%, transparent); border-radius: .3rem; background: linear-gradient(90deg, transparent 48%, color-mix(in srgb, var(--service-motion-accent) 40%, transparent) 49% 51%, transparent 52%), linear-gradient(30deg, transparent 48%, color-mix(in srgb, var(--service-motion-accent) 35%, transparent) 49% 51%, transparent 52%); animation-name: service-card-sabnzbd; animation-duration: 4.6s; }
+    .service-tile[data-service-motion-key='seerr']::after { border: 1px solid color-mix(in srgb, var(--service-motion-accent) 42%, transparent); border-radius: 50%; background: radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--service-motion-accent) 32%, transparent) 0 8%, transparent 10% 30%, color-mix(in srgb, var(--service-motion-accent) 25%, transparent) 31% 33%, transparent 35%); animation-name: service-card-seerr; animation-duration: 5.2s; }
+    .service-tile[data-service-motion-key='silo']::after { border: 1px solid color-mix(in srgb, var(--service-motion-accent) 44%, transparent); border-radius: 45% 45% 38% 38%; background: linear-gradient(135deg, transparent 48%, color-mix(in srgb, var(--service-motion-accent) 26%, transparent) 49% 51%, transparent 52%); clip-path: polygon(50% 0, 90% 15%, 88% 65%, 50% 100%, 12% 65%, 10% 15%); animation-name: service-card-silo; animation-duration: 6.6s; }
+    .service-tile[data-service-motion-key='sonarr']::after { border: 1px solid color-mix(in srgb, var(--service-motion-accent) 40%, transparent); border-radius: .35rem; background: repeating-linear-gradient(to bottom, color-mix(in srgb, var(--service-motion-accent) 12%, transparent) 0 20%, transparent 21% 30%); animation-name: service-card-sonarr; animation-duration: 5.8s; }
+    .service-tile[data-service-motion-key='tautulli']::after { border: 0; background: linear-gradient(to top, transparent 0 52%, color-mix(in srgb, var(--service-motion-accent) 40%, transparent) 53% 55%, transparent 56%) 0 0 / 18% 100%, linear-gradient(to top, transparent 0 30%, color-mix(in srgb, var(--service-motion-accent) 40%, transparent) 31% 33%, transparent 34%) 28% 0 / 18% 100%, linear-gradient(to top, transparent 0 15%, color-mix(in srgb, var(--service-motion-accent) 40%, transparent) 16% 18%, transparent 19%) 56% 0 / 18% 100%; background-repeat: no-repeat; animation-name: service-card-tautulli; animation-duration: 4.8s; }
+    .service-tile[data-service-motion-key='traefik']::after { background: radial-gradient(circle at 18% 50%, var(--service-motion-accent) 0 2px, transparent 3px), radial-gradient(circle at 82% 50%, var(--service-motion-accent) 0 2px, transparent 3px), linear-gradient(90deg, transparent 17%, color-mix(in srgb, var(--service-motion-accent) 40%, transparent) 18% 82%, transparent 83%); animation-name: service-card-traefik; animation-duration: 5.2s; }
+    .service-tile[data-service-motion-key='traefikproxyadmin']::after { border: 1px solid color-mix(in srgb, var(--service-motion-accent) 40%, transparent); border-radius: .3rem; background: linear-gradient(90deg, transparent 48%, color-mix(in srgb, var(--service-motion-accent) 35%, transparent) 49% 51%, transparent 52%), repeating-linear-gradient(to bottom, transparent 0 23%, color-mix(in srgb, var(--service-motion-accent) 30%, transparent) 24% 26%, transparent 27% 39%); animation-name: service-card-traefik-admin; animation-duration: 6.2s; }
+    .service-tile[data-service-motion-key='whisparr']::after { border: 1px dashed color-mix(in srgb, var(--service-motion-accent) 46%, transparent); border-radius: 50%; background: conic-gradient(from 45deg, transparent 0 72%, color-mix(in srgb, var(--service-motion-accent) 44%, transparent) 78% 85%, transparent 91%); animation-name: service-card-whisparr; animation-duration: 7.8s; animation-timing-function: linear; }
+    .service-tile[data-service-motion-key='zilean']::after { border: 0; background: repeating-linear-gradient(to right, transparent 0 18%, color-mix(in srgb, var(--service-motion-accent) 35%, transparent) 19% 20%, transparent 21% 32%), linear-gradient(to bottom, transparent 48%, color-mix(in srgb, var(--service-motion-accent) 42%, transparent) 49% 51%, transparent 52%); animation-name: service-card-zilean; animation-duration: 6.8s; }
+    .service-tile[data-service-motion-key='zurg']::after { border: 1px dashed color-mix(in srgb, var(--service-motion-accent) 44%, transparent); border-radius: 50% 50% .3rem .3rem; background: linear-gradient(135deg, transparent 48%, color-mix(in srgb, var(--service-motion-accent) 40%, transparent) 49% 51%, transparent 52%); animation-name: service-card-zurg; animation-duration: 5.6s; }
+
+    @keyframes service-card-dmb-api { 0%, 100% { opacity: .22; transform: scale(.92); } 50% { opacity: .43; transform: scale(1.04); } }
+    @keyframes service-card-dumbapiservice { 0%, 100% { opacity: .23; transform: rotate(-4deg) scale(.96); } 55% { opacity: .43; transform: rotate(4deg) scale(1.03); } }
+    @keyframes service-card-dmb-frontend { 0%, 100% { opacity: .2; transform: translateX(-3px); } 50% { opacity: .4; transform: translateX(3px); } }
+    @keyframes service-card-dumb-frontend { 0%, 100% { opacity: .2; transform: translateY(3px) scale(.96); } 50% { opacity: .4; transform: translateY(-3px) scale(1.02); } }
+    @keyframes service-card-bazarr { 0%, 100% { opacity: .22; transform: translateY(-5px); } 50% { opacity: .4; transform: translateY(5px); } }
+    @keyframes service-card-altmount { 0%, 100% { opacity: .2; transform: scaleX(.86) rotate(-4deg); } 50% { opacity: .4; transform: scaleX(1.02) rotate(4deg); } }
+    @keyframes service-card-aiostreams { 0%, 100% { opacity: .2; transform: translateX(-5px) skewY(-2deg); } 50% { opacity: .4; transform: translateX(5px) skewY(2deg); } }
+    @keyframes service-card-audiobookshelf { 0%, 24%, 100% { opacity: .25; transform: perspective(5rem) rotateY(0); } 52% { opacity: .42; transform: perspective(5rem) rotateY(-145deg); } 70% { opacity: .16; transform: perspective(5rem) rotateY(-178deg); } 86% { opacity: .3; transform: perspective(5rem) rotateY(-12deg); } }
+    @keyframes service-card-chaptarr { 0%, 100% { opacity: .22; transform: scaleX(.9); } 50% { opacity: .4; transform: scaleX(1.04); } }
+    @keyframes service-card-cleanuparr { 0%, 100% { opacity: .18; transform: translate(4px, -3px) rotate(-8deg); } 50% { opacity: .38; transform: translate(-4px, 3px) rotate(8deg); } }
+    @keyframes service-card-decypharr { 0%, 100% { opacity: .2; transform: rotate(-12deg) scale(.96); } 50% { opacity: .42; transform: rotate(12deg) scale(1.02); } }
+    @keyframes service-card-clidebrid { 0%, 100% { opacity: .2; transform: translateY(5px) rotate(4deg); } 50% { opacity: .43; transform: translateY(-5px) rotate(-4deg); } }
+    @keyframes service-card-clibattery { 0%, 100% { opacity: .19; transform: scaleX(.88); } 50% { opacity: .42; transform: scaleX(1.04); } }
+    @keyframes service-card-emby { 0%, 100% { opacity: .19; transform: scale(.78); } 58% { opacity: .42; transform: scale(1.12); } }
+    @keyframes service-card-neutarr { to { opacity: .42; transform: rotate(360deg); } }
+    @keyframes service-card-jellyfin { 0%, 100% { opacity: .2; transform: scale(.9); } 46% { opacity: .42; transform: scale(1.08); } }
+    @keyframes service-card-lidarr { 0%, 100% { opacity: .2; transform: scaleY(.78) translateY(2px); } 52% { opacity: .42; transform: scaleY(1.08) translateY(-2px); } }
+    @keyframes service-card-maintainerr { 0%, 100% { opacity: .19; transform: translateY(4px); } 50% { opacity: .4; transform: translateY(-4px); } }
+    @keyframes service-card-mediastorm { to { opacity: .39; transform: rotate(360deg) scale(1.02); } }
+    @keyframes service-card-infinidysk { 0%, 100% { opacity: .2; transform: scale(.94) translateY(3px); } 50% { opacity: .4; transform: scale(1.05) translateY(-3px); } }
+    @keyframes service-card-nzbdav { 0%, 100% { opacity: .18; transform: translateY(-6px); } 55% { opacity: .4; transform: translateY(6px); } }
+    @keyframes service-card-phalanxdb { 0%, 100% { opacity: .19; transform: scaleY(.82); } 50% { opacity: .4; transform: scaleY(1.08); } }
+    @keyframes service-card-plex { to { opacity: .42; transform: rotate(-360deg); } }
+    @keyframes service-card-postgres { 0%, 100% { opacity: .2; transform: scaleY(.85) translateY(2px); } 50% { opacity: .42; transform: scaleY(1.05) translateY(-2px); } }
+    @keyframes service-card-pgadmin { 0%, 100% { opacity: .19; transform: rotate(-5deg); } 50% { opacity: .4; transform: rotate(5deg); } }
+    @keyframes service-card-profilarr { 0%, 100% { opacity: .2; transform: translateX(4px) scale(.97); } 50% { opacity: .4; transform: translateX(-4px) scale(1.02); } }
+    @keyframes service-card-prowlarr { to { opacity: .42; transform: rotate(360deg); } }
+    @keyframes service-card-radarr { 0%, 100% { opacity: .2; transform: translateY(-7px); } 50% { opacity: .42; transform: translateY(7px); } }
+    @keyframes service-card-rclone { 0%, 100% { opacity: .19; transform: translateX(-6px) scaleX(.94); } 50% { opacity: .42; transform: translateX(6px) scaleX(1.02); } }
+    @keyframes service-card-rivenbackend { 0%, 100% { opacity: .18; transform: translate(3px, 3px); } 50% { opacity: .42; transform: translate(-3px, -3px); } }
+    @keyframes service-card-rivenfrontend { 0%, 100% { opacity: .2; transform: scale(.9) rotate(-3deg); } 50% { opacity: .4; transform: scale(1.04) rotate(3deg); } }
+    @keyframes service-card-sabnzbd { 0%, 100% { opacity: .2; transform: translateY(-5px) scale(.96); } 55% { opacity: .42; transform: translateY(5px) scale(1.02); } }
+    @keyframes service-card-seerr { 0%, 100% { opacity: .18; transform: scale(.84); } 52% { opacity: .42; transform: scale(1.12); } }
+    @keyframes service-card-silo { 0%, 100% { opacity: .2; transform: scaleY(.94); } 50% { opacity: .4; transform: scaleY(1.03); } }
+    @keyframes service-card-sonarr { 0%, 100% { opacity: .18; transform: translateX(4px) scale(.95); } 50% { opacity: .42; transform: translateX(-3px) scale(1.02); } }
+    @keyframes service-card-tautulli { 0%, 100% { opacity: .18; transform: scaleY(.78); } 50% { opacity: .42; transform: scaleY(1.1); } }
+    @keyframes service-card-traefik { 0%, 100% { opacity: .2; transform: translateX(-4px); } 50% { opacity: .4; transform: translateX(4px); } }
+    @keyframes service-card-traefik-admin { 0%, 100% { opacity: .18; transform: translateY(3px) scale(.96); } 50% { opacity: .42; transform: translateY(-3px) scale(1.02); } }
+    @keyframes service-card-whisparr { to { opacity: .42; transform: rotate(-360deg); } }
+    @keyframes service-card-zilean { 0%, 100% { opacity: .18; transform: translateX(-7px); } 50% { opacity: .42; transform: translateX(7px); } }
+    @keyframes service-card-zurg { 0%, 100% { opacity: .2; transform: translateY(4px) scaleX(.92); } 50% { opacity: .42; transform: translateY(-4px) scaleX(1.04); } }
 }

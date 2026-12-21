@@ -15,6 +15,9 @@ const minimalMode = useLocalStorage('dumb.minimalMode', false)
 const metrics = ref(null)
 const history = ref([])
 const historyTruncated = ref(false)
+import { useStatusStore } from '~/stores/status.js'
+const liveServices = useStatusStore()
+const managedStatus = name => liveServices.statusForService({ process_name: name })
 const connectionStatus = ref('disconnected')
 const errorMessage = ref(null)
 const lastUpdated = ref(null)
@@ -3241,7 +3244,9 @@ watch(historyHours, (value) => {
                     {{ isPinned(managedPinned, proc.name) ? '★' : '☆' }}
                   </button>
                 </td>
-                <td class="py-2 pr-2 font-medium">{{ proc.name }}</td>
+                <td class="py-2 pr-2 font-medium">{{ proc.name }}
+                  <small class="block opacity-80">{{ managedStatus(proc.name).status || 'unknown' }} {{ managedStatus(proc.name).health_status }}</small>
+                </td>
                 <td class="py-2 pr-2">{{ proc.pid ?? '-' }}</td>
                 <td class="py-2 pr-2">
                   <div>{{ formatPercent(normalizeProcessCpu(proc.cpu_percent)) }}</div>

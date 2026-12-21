@@ -7,6 +7,11 @@ import { createStatusIndex, setStatusEntry } from '~/helper/statusIndex.js'
 import { installationServiceStatus, installationServicesHeld, installationControlService, installationScopedServices, installationServiceAffected } from '~/helper/installationServiceStatus.js'
 import { refreshTokenForWebSocket } from '@/services/auth'
 
+import { queueInitialStatus } from '~/helper/initialStatus.js'
+
+let monitor
+let epoch = 0
+const pendingReads = new Set()
 const migrationObservers = new WeakMap()
 let socket = null
 let reconnectTimer = null
@@ -82,10 +87,46 @@ export const useStatusStore = defineStore('status', {
     fallbackStatus: 'idle',
     fallbackEmptyRetries: 0,
     error: null,
+    now: 0,
+    lastSnapshot: 0,
+    lastPoll: 0,
     installationJob: null,
     installationPaused: false,
   }),
   actions: {
+    async refreshService(name, options = {}) {
+      const previous = this.statusByName.get(name)
+      const generation = epoch
+      const held = () => this.installationPaused || (installationServicesHeld(this.installationJob)
+        && installationServiceAffected(this.installationJob, { process_name: name }))
+      if (held() || authFailurePause) return this.statusForService({ process_name: name })
+      const data = await processRepository().fetchProcessStatusDetails(name, { includeHealth: true, timeout: 10000, ...options })
+      if (generation === epoch && !held() && previous === this.statusByName.get(name)) {
+        this.lastPoll = this.now = Date.now()
+        setStatusEntry(this.statusByName, name, { ...data, observed: this.now })
+      }
+      return this.statusForService({ process_name: name })
+    },
+    checkFreshness() {
+      this.now = Date.now()
+      if (!shouldReconnect || authFailurePause || this.installationPaused || document.hidden) return
+      for (const service of useProcessesStore().enabledProcesses || []) {
+        const name = service.process_name
+        const due = () => Date.now() - (this.statusByName.get(name)?.observed || 0) >= 10000
+        if (!name || !due() || pendingReads.has(name)) continue
+        pendingReads.add(name)
+        const generation = epoch
+        queueInitialStatus(async () => {
+          try {
+            if (generation === epoch && due() && !document.hidden) await this.refreshService(name)
+          } catch {
+            // Keep the last observation until it expires; never infer a stop.
+          } finally {
+            pendingReads.delete(name)
+          }
+        })
+      }
+    },
     observeMigrationServices(job, options = {}) {
       let observer = migrationObservers.get(this)
       if (!observer) {
@@ -102,7 +143,11 @@ export const useStatusStore = defineStore('status', {
     resetMigrationServices() { migrationObservers.get(this)?.reset() },
     statusForService(service) {
       const name = service?.process_name || service?.name
-      return installationServiceStatus(this.installationJob, this.statusByName.get(name) || {}, service)
+      const entry = this.statusByName.get(name) || {}
+      const stale = entry.observed && this.now - entry.observed > 20000
+      return installationServiceStatus(this.installationJob, stale
+        ? { status: 'unknown', stale: true, healthy: null, health_status: null, health_reason: null, health_details: null, restart: null }
+        : entry, service)
     },
     setStatusForService(process) {
       const name = process?.process_name
@@ -248,6 +293,10 @@ export const useStatusStore = defineStore('status', {
       }
       if (isConnecting) return
 
+      if (!monitor) {
+        monitor = setInterval(() => this.checkFreshness(), 5000)
+        document.addEventListener('visibilitychange', this.checkFreshness)
+      }
       lastOptions = { ...lastOptions, ...options }
       isConnecting = true
       this.status = 'connecting'
@@ -312,6 +361,14 @@ export const useStatusStore = defineStore('status', {
       })
     },
     disconnect() {
+      epoch++
+      if (monitor) {
+        clearInterval(monitor)
+        monitor = null
+        document.removeEventListener('visibilitychange', this.checkFreshness)
+      }
+      this.lastSnapshot = this.lastPoll = 0
+      if (!this.installationPaused) this.statusByName.clear()
       shouldReconnect = false
       authFailurePause = false
       if (reconnectTimer) {
@@ -341,12 +398,15 @@ export const useStatusStore = defineStore('status', {
     applyPayload(payload) {
       if (!payload || payload.type !== 'status') return
 
+      if (!Array.isArray(payload.processes) && !Array.isArray(payload.running)) return
+      this.lastSnapshot = this.now = Date.now()
       if (Array.isArray(payload.processes)) {
         payload.processes.forEach((process) => {
           const name = process?.process_name
           if (!name) return
           const restart = extractRestartInfo(process)
           setStatusEntry(this.statusByName, name, {
+            observed: this.now,
             status: process.status ?? 'unknown',
             healthy: typeof process.healthy === 'boolean' ? process.healthy : null,
             health_status: typeof process.health_status === 'string' ? process.health_status : null,
@@ -386,6 +446,7 @@ export const useStatusStore = defineStore('status', {
             const currentStatus = this.statusByName.get(processName)
             setStatusEntry(this.statusByName, processName, {
               ...(currentStatus || {}),
+              observed: this.now,
               status: isRunning ? 'running' : 'stopped',
               healthy: null,
               health_status: null,
@@ -407,6 +468,7 @@ export const useStatusStore = defineStore('status', {
           const currentStatus = this.statusByName.get(name)
           setStatusEntry(this.statusByName, name, {
             ...(currentStatus || {}),
+            observed: this.now,
             status: 'running',
             healthy: null,
             health_status: null,
@@ -418,6 +480,7 @@ export const useStatusStore = defineStore('status', {
         Array.from(this.statusByName.entries()).forEach(([name, currentStatus]) => {
           setStatusEntry(this.statusByName, name, {
             ...currentStatus,
+            observed: this.now,
             status: runningSet.has(name) ? 'running' : 'stopped',
             healthy: null,
             health_status: null,

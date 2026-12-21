@@ -325,7 +325,7 @@ onMounted(async () => {
   // Start the shared stream early so dashboard cards do not each fetch their
   // own copy of service health while the rest of the shell loads.
   statusStore.resume({ interval: minimalMode.value ? 30 : 2, health: !minimalMode.value })
-  if (!minimalMode.value) void noticePreferences.ensureLoaded()
+  void noticePreferences.ensureLoaded()
 
   try {
     await processesStore.getProcesses()

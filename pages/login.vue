@@ -17,26 +17,6 @@
         </p>
       </div>
 
-      <div class="login-orbit" aria-hidden="true">
-        <svg viewBox="0 0 420 250" fill="none" focusable="false">
-          <ellipse cx="210" cy="125" rx="173" ry="56" transform="rotate(-20 210 125)" stroke="url(#login-orbit-spectrum)" stroke-opacity=".65" />
-          <ellipse cx="210" cy="125" rx="134" ry="88" transform="rotate(24 210 125)" stroke="url(#login-orbit-spectrum)" stroke-opacity=".34" />
-          <ellipse cx="210" cy="125" rx="94" ry="94" stroke="url(#login-orbit-spectrum)" stroke-opacity=".28" />
-          <path d="M39 184 118 160 185 178 253 77 314 124 381 65" stroke="url(#login-orbit-spectrum)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-          <circle cx="253" cy="77" r="9" fill="#55DCCB" fill-opacity=".18" />
-          <circle cx="253" cy="77" r="3.5" fill="#73F0D8" />
-          <circle cx="381" cy="65" r="7" fill="#A99AFF" fill-opacity=".25" />
-          <circle cx="381" cy="65" r="3" fill="#C0B5FF" />
-          <defs>
-            <linearGradient id="login-orbit-spectrum" x1="38" y1="190" x2="383" y2="64" gradientUnits="userSpaceOnUse">
-              <stop stop-color="#54E4D7" />
-              <stop offset=".56" stop-color="#5BC9FF" />
-              <stop offset="1" stop-color="#AA96FF" />
-            </linearGradient>
-          </defs>
-        </svg>
-      </div>
-
       <ul class="login-story__features" aria-label="DUMB dashboard features">
         <li><span class="material-symbols-rounded" aria-hidden="true">monitor_heart</span><span>Service health</span></li>
         <li><span class="material-symbols-rounded" aria-hidden="true">account_tree</span><span>Live workflows</span></li>
@@ -146,6 +126,7 @@
       </div>
       <p class="login-access__footnote">Distributed Unlimited Media Bridge</p>
     </section>
+    <BridgeSignal class="login-bridge-signature" />
   </main>
 </template>
 
@@ -228,7 +209,7 @@ const handleLogin = async () => {
 
 // The middleware has already verified we need login
 // We don't need to check authentication again
-// Try to load processes for project name (users exist so API should work)
+// Use the cached project name or its default; inventory requires a signed-in session.
 onMounted(async () => {
   if (!authStore._initialized) {
     await authStore.initialize()
@@ -258,18 +239,13 @@ onMounted(async () => {
     errorMessage.value = authStore.error || 'SSO login failed.'
     loading.value = false
   }
-
-  try {
-    await processesStore.getProcesses()
-  } catch (err) {
-    console.warn('Failed to load processes:', err)
-    // Continue anyway - project name will use default 'DMB'
-  }
 })
 </script>
 
 <style scoped>
 .dumb-login-shell {
+  position: relative;
+  isolation: isolate;
   display: grid;
   width: min(100%, 84rem);
   min-height: 100dvh;
@@ -366,16 +342,17 @@ onMounted(async () => {
   line-height: 1.65;
   text-wrap: pretty;
 }
-.login-orbit {
+.dumb-login-shell > .login-bridge-signature {
   position: absolute;
   z-index: 0;
-  right: -3.5rem;
-  bottom: 3rem;
-  width: min(58%, 34rem);
-  opacity: .46;
+  right: clamp(.5rem, 3vw, 2rem);
+  bottom: .35rem;
+  width: clamp(12rem, 38vw, 31rem);
+  max-height: 12rem;
+  opacity: .72;
   pointer-events: none;
 }
-.login-orbit svg { display: block; width: 100%; height: auto; overflow: visible; }
+.login-access { position: relative; z-index: 1; }
 .login-story__features {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -429,7 +406,7 @@ onMounted(async () => {
   .login-story { min-height: 0; gap: 2rem; padding: clamp(1.3rem, 4vw, 2rem); }
   .login-story__message { margin-block: .8rem; }
   .login-story__message h1 { max-width: 14ch; font-size: clamp(2.4rem, 8vw, 4rem); }
-  .login-orbit { right: -2rem; bottom: 2rem; width: 48%; opacity: .28; }
+  .dumb-login-shell > .login-bridge-signature { right: .45rem; bottom: .25rem; width: clamp(13rem, 38vw, 20rem); max-height: 6rem; opacity: .48; }
   .login-access { max-width: none; }
 }
 @media (max-width: 34rem) {
@@ -439,7 +416,7 @@ onMounted(async () => {
   .login-story__message h1 { font-size: clamp(2.2rem, 10vw, 3rem); }
   .login-story__description { margin-top: .9rem; font-size: .94rem; }
   .login-story__features { grid-template-columns: minmax(0, 1fr); gap: .45rem; padding-top: .8rem; }
-  .login-orbit { right: -3.5rem; bottom: 4.8rem; width: 62%; opacity: .18; }
+  .dumb-login-shell > .login-bridge-signature { right: .25rem; bottom: .15rem; width: clamp(13rem, 56vw, 17rem); max-height: 4.5rem; opacity: .4; }
   .login-access__panel { padding: 1rem; }
 }
 @media (prefers-reduced-motion: reduce) { .login-access__spinner { animation: none; } }

@@ -75,14 +75,21 @@ const apply = async () => {
     )
     emit('completed', result)
   } catch (candidate) {
-    const detail = errorDetail(candidate, 'The service could not be reset.')
-    if (/preview|paths changed/i.test(detail)) {
+    if (candidate?.code === 'ACTION_BUSY') {
+      preview.value = null
       confirmation.value = ''
+      error.value = candidate.message
+      return
+    }
+    const detail = errorDetail(candidate, 'The service could not be reset.')
+    confirmation.value = ''
+    if (/preview|paths changed/i.test(detail)) {
       await loadPreview()
       if (preview.value) {
         error.value = 'The preview was refreshed. Review the paths and confirm again.'
       }
     } else {
+      preview.value = null
       error.value = detail
     }
   } finally {
@@ -90,7 +97,7 @@ const apply = async () => {
   }
 }
 
-watch(action, () => {
+watch([action, () => props.processName], () => {
   confirmation.value = ''
   loadPreview()
 }, { immediate: true })

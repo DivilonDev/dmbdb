@@ -4,22 +4,56 @@ import { useProcessesStore } from '~/stores/processes.js'
 import { useStatusStore } from '~/stores/status.js'
 import useService from '~/services/useService.js'
 import { serviceBrandUrl } from '~/helper/serviceBrands.js'
+import { useDashboardPreferences } from '~/composables/useDashboardPreferences.js'
+import { feedLabel } from '~/helper/stackStatus.js'
 
 const processesStore = useProcessesStore()
 const statusStore = useStatusStore()
 const { processService } = useService()
+const { showMap, defaultView } = useDashboardPreferences()
 
 const inventoryError = ref('')
 const graphError = ref('')
 const graphLoading = ref(false)
 const graph = ref(null)
+const startupStatus = ref(null)
+const graphProgress = ref({ completed: 0, total: 0, failed: 0 })
+const graphMetrics = ref({ apiCalls: 0, successfulCalls: 0, failedCalls: 0, cacheHits: 0, lastLoadMs: null })
+const activityEvents = ref([])
 const selectedProcessName = ref('')
 const searchQuery = ref('')
 const showDisabled = ref(true)
-const mapView = ref('list')
+const scope = ref('all')
+const mapView = ref(defaultView.value === 'list' ? 'list' : 'map')
 const graphCache = new Map()
 const GRAPH_CACHE_TTL_MS = 5 * 60 * 1000
+const GRAPH_CONCURRENCY = 4
 let graphRequestId = 0
+let statusBaselineReady = false
+let previousObservedStates = new Map()
+
+const orbitalFamilies = [
+  {
+    id: 'violet',
+    label: 'Discovery & automation',
+    keys: ['sonarr', 'radarr', 'lidarr', 'whisparr', 'prowlarr', 'bazarr', 'profilarr', 'seerr', 'overseerr', 'neutarr', 'maintainerr', 'pulsarr', 'jackett', 'flaresolverr', 'chaptarr', 'readarr', 'aiostreams'],
+  },
+  {
+    id: 'amber',
+    label: 'Storage & delivery',
+    keys: ['riven', 'decypharr', 'infinidysk', 'altmount', 'rclone', 'zurg', 'cli debrid', 'clidebrid', 'clid', 'sabnzbd', 'qbittorrent', 'stremthru', 'realdebrid', 'torbox'],
+  },
+  {
+    id: 'green',
+    label: 'Media & playback',
+    keys: ['jellyfin', 'plex', 'emby', 'audiobookshelf', 'tautulli', 'silo', 'kavita', 'ersatztv'],
+  },
+  { id: 'cyan', label: 'Control & platform', keys: [] },
+]
+const familyForNode = (node) => {
+  const identity = `${node?.configKey || ''} ${node?.processName || ''}`.toLowerCase().replace(/[^a-z0-9]+/g, ' ')
+  return orbitalFamilies.find(family => family.keys.some(key => identity.includes(key))) || orbitalFamilies.at(-1)
+}
 
 const services = computed(() => processesStore.getProcessesList || [])
 const snapshots = computed(() => {
@@ -32,8 +66,7 @@ const snapshots = computed(() => {
 
 const inventoryNodes = computed(() => buildProcessMapNodes(services.value, snapshots.value))
 const allMapNodes = computed(() => {
-  // A graph-only node can itself be selected. Retain its identity, never
-  // its old state or neighbours, while resolving its own graph.
+  // Keep API-reported nodes visible when a dependency is outside the inventory.
   const nodes = buildProcessMapNodes(services.value, snapshots.value, graph.value)
   const name = selectedProcessName.value
   if (name && !nodes.some(node => node.processName === name)) {
@@ -41,7 +74,29 @@ const allMapNodes = computed(() => {
   }
   return nodes
 })
-const layout = computed(() => layoutProcessMapNodes(allMapNodes.value))
+const layout = computed(() => {
+  const grouped = orbitalFamilies.map(family => ({
+    family,
+    nodes: allMapNodes.value.filter(node => familyForNode(node).id === family.id),
+  })).filter(group => group.nodes.length)
+  const placedNodes = []
+  const lanes = []
+  let laneTop = 238
+  let rowOffset = 0
+
+  for (const { family, nodes } of grouped) {
+    const familyLayout = layoutProcessMapNodes(nodes)
+    const rows = Math.ceil(nodes.length / 4)
+    const laneHeight = 160 + Math.max(0, rows - 1) * 116
+    const yOffset = laneTop + 100 - 337
+    lanes.push({ id: family.id, label: family.label, top: laneTop, height: laneHeight })
+    placedNodes.push(...familyLayout.nodes.map(node => ({ ...node, y: node.y + yOffset, row: node.row + rowOffset })))
+    laneTop += laneHeight + 16
+    rowOffset += rows
+  }
+
+  return { width: 1100, height: Math.max(520, laneTop + 8), nodes: placedNodes, lanes }
+})
 const visibleNodes = computed(() => {
   const query = searchQuery.value.trim().toLowerCase()
   return layout.value.nodes.filter((node) => {
@@ -50,20 +105,6 @@ const visibleNodes = computed(() => {
     return [node.label, node.processName, node.configKey]
       .some((value) => String(value || '').toLowerCase().includes(query))
   })
-})
-const visibleBusRows = computed(() => {
-  const rows = new Map()
-  for (const node of visibleNodes.value) {
-    const members = rows.get(node.row) || []
-    members.push(node)
-    rows.set(node.row, members)
-  }
-  return [...rows.entries()].map(([row, members]) => ({
-    row,
-    y: members[0].y - 58,
-    minX: members[0].x,
-    maxX: members[members.length - 1].x,
-  }))
 })
 const dependencyEdges = computed(() => buildProcessMapEdges(graph.value?.edges, visibleNodes.value))
 const selectedService = computed(() => services.value.find(
@@ -76,18 +117,28 @@ const selectedStatus = computed(() => selectedNode.value?.state || 'unknown')
 const selectedLinks = computed(() => dependencyEdges.value.filter(
   (edge) => edge.source === selectedProcessName.value || edge.target === selectedProcessName.value
 ))
+const enabledServices = computed(() => services.value.filter(isServiceEnabled))
+const dependencyColumns = computed(() => [
+  { title: 'Dependencies', field: 'source', edges: (graph.value?.edges || []).filter(edge => edge.target === selectedProcessName.value) },
+  { title: 'Dependents', field: 'target', edges: (graph.value?.edges || []).filter(edge => edge.source === selectedProcessName.value) },
+])
+const selectedReadiness = computed(() => startupStatus.value?.services?.[selectedProcessName.value] || null)
+const liveFeedLabel = computed(() => feedLabel(statusStore))
 const graphCheckedAt = computed(() => {
-  const timestamp = graph.value?.updated_at
+  const timestamp = graph.value?.fetched_at || graph.value?.updated_at
   if (!timestamp) return ''
   const date = new Date(timestamp)
   if (Number.isNaN(date.getTime())) return ''
   return new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(date)
 })
-const graphLoadingMessage = computed(() => graph.value
-  ? `Refreshing relationships for ${selectedProcessName.value}…`
-  : `Resolving relationships for ${selectedProcessName.value}…`)
+const graphLoadingMessage = computed(() => {
+  const progress = graphProgress.value
+  const action = graph.value ? 'Refreshing' : 'Resolving'
+  return `${action} real links · ${progress.completed}/${progress.total || services.value.length} services checked`
+})
 const inspectorDescription = computed(() => {
   if (graphError.value) {
+    if (graphProgress.value.failed) return 'Some relationship lookups failed. The map keeps every link DUMB returned.'
     return graph.value
       ? 'The last loaded relationships remain visible. Retry to refresh them.'
       : 'Relationship details are unavailable. Retry to load them.'
@@ -100,7 +151,7 @@ const inspectorDescription = computed(() => {
   return 'Select another node to inspect its dependency path.'
 })
 const relatedCount = computed(() => {
-  const names = new Set(graph.value?.nodes.map(node => node?.process_name || node?.id).filter(Boolean))
+  const names = new Set(selectedLinks.value.flatMap(edge => [edge.source, edge.target]))
   names.delete(selectedProcessName.value)
   return names.size
 })
@@ -130,28 +181,10 @@ const stateLabels = {
   unknown: 'Waiting for status',
 }
 const stateLabel = (state) => stateLabels[state] || stateLabels.unknown
-const orbitalFamilies = [
-  {
-    id: 'violet',
-    label: 'Discovery & automation',
-    keys: ['sonarr', 'radarr', 'lidarr', 'whisparr', 'prowlarr', 'bazarr', 'profilarr', 'seerr', 'overseerr', 'neutarr', 'maintainerr', 'pulsarr', 'jackett', 'flaresolverr', 'chaptarr', 'readarr', 'aiostreams'],
-  },
-  {
-    id: 'amber',
-    label: 'Storage & delivery',
-    keys: ['riven', 'decypharr', 'infinidysk', 'altmount', 'rclone', 'zurg', 'cli debrid', 'clidebrid', 'clid', 'sabnzbd', 'qbittorrent', 'stremthru', 'realdebrid', 'torbox'],
-  },
-  {
-    id: 'green',
-    label: 'Media & playback',
-    keys: ['jellyfin', 'plex', 'emby', 'audiobookshelf', 'tautulli', 'silo', 'kavita', 'ersatztv'],
-  },
-  { id: 'cyan', label: 'Control & platform', keys: [] },
-]
-const familyForNode = (node) => {
-  const identity = `${node?.configKey || ''} ${node?.processName || ''}`.toLowerCase().replace(/[^a-z0-9]+/g, ' ')
-  return orbitalFamilies.find(family => family.keys.some(key => identity.includes(key))) || orbitalFamilies.at(-1)
-}
+const visibleLanes = computed(() => layout.value.lanes.map(lane => ({
+  ...lane,
+  visible: visibleNodes.value.some(node => familyForNode(node).id === lane.id),
+})).filter(lane => lane.visible))
 const nodeIsActive = (node) => statusStore.status === 'connected'
   && ['running', 'starting'].includes(node?.state)
 const selectionAnnouncement = computed(() => selectedNode.value
@@ -171,18 +204,22 @@ const graphCacheIsFresh = (snapshot) => {
 
 const loadGraph = async (processName, { force = false, preserveCache = false } = {}) => {
   const requestId = ++graphRequestId
-  const cached = processName ? graphCache.get(processName) : null
+  const cacheKey = processName ? `${scope.value}:all-services` : ''
+  const cached = cacheKey ? graphCache.get(cacheKey) : null
   graphError.value = ''
-  if (force) graphCache.delete(processName)
+  if (force) graphCache.delete(cacheKey)
   if (!processName) {
     graph.value = null
     graphLoading.value = false
     return
   }
-  if (force && preserveCache && cached) graphCache.set(processName, cached)
+  if (force && preserveCache && cached) graphCache.set(cacheKey, cached)
   if (!force && cached) {
     graph.value = cached
+    startupStatus.value = cached.startupStatus || null
+    graphProgress.value = cached.progress || { completed: services.value.length, total: services.value.length, failed: 0 }
     if (graphCacheIsFresh(cached)) {
+      graphMetrics.value.cacheHits += 1
       graphLoading.value = false
       return
     }
@@ -191,31 +228,100 @@ const loadGraph = async (processName, { force = false, preserveCache = false } =
   }
 
   graphLoading.value = true
+  const loadStartedAt = Date.now()
+  graphProgress.value = { completed: 0, total: services.value.length, failed: 0 }
   try {
-    const response = await processService.getDependencyGraph(processName, 'all')
+    const targets = [...new Set(services.value.map(service => service?.process_name || service?.name).filter(Boolean))]
+    const responses = new Array(targets.length)
+    let nextIndex = 0
+    let completed = 0
+    let failed = 0
+    const runWorker = async () => {
+      while (requestId === graphRequestId) {
+        const index = nextIndex++
+        if (index >= targets.length) return
+        graphMetrics.value.apiCalls += 1
+        try {
+          responses[index] = await processService.getDependencyGraph(targets[index], scope.value)
+          graphMetrics.value.successfulCalls += 1
+        } catch {
+          failed += 1
+          graphMetrics.value.failedCalls += 1
+        } finally {
+          completed += 1
+          if (requestId === graphRequestId) graphProgress.value = { completed, total: targets.length, failed }
+        }
+      }
+    }
+    graphMetrics.value.apiCalls += 1
+    const [, startup] = await Promise.all([
+      Promise.all(Array.from({ length: Math.min(GRAPH_CONCURRENCY, targets.length) }, runWorker)),
+      processService.getStartupStatus().then((result) => {
+        graphMetrics.value.successfulCalls += 1
+        return result
+      }).catch(() => {
+        graphMetrics.value.failedCalls += 1
+        return null
+      }),
+    ])
     if (requestId !== graphRequestId) return
+
+    const nodeById = new Map()
+    const edgeByPair = new Map()
+    const strengthRank = { soft_linkage: 0, hard_configured: 1, hard_runtime: 2 }
+    let updatedAt = null
+    for (const response of responses) {
+      for (const node of (Array.isArray(response?.nodes) ? response.nodes : [])) {
+        const id = String(node?.process_name || node?.id || '').trim()
+        if (id && !nodeById.has(id)) nodeById.set(id, node)
+      }
+      for (const edge of (Array.isArray(response?.edges) ? response.edges : [])) {
+        const source = String(edge?.source || '').trim()
+        const target = String(edge?.target || '').trim()
+        if (!source || !target || source === target) continue
+        const key = `${source}\u0000${target}`
+        const existing = edgeByPair.get(key)
+        if (!existing) edgeByPair.set(key, { ...edge, signals: [...new Set(edge?.signals || [])] })
+        else {
+          existing.signals = [...new Set([...(existing.signals || []), ...(edge?.signals || [])])]
+          if ((strengthRank[edge?.strength] ?? 0) > (strengthRank[existing.strength] ?? 0)) {
+            existing.strength = edge.strength
+            existing.classification = edge.classification
+          }
+        }
+      }
+      if (response?.updated_at && (!updatedAt || response.updated_at > updatedAt)) updatedAt = response.updated_at
+    }
     const graphSnapshot = {
-      nodes: Array.isArray(response?.nodes) ? response.nodes : [],
-      edges: Array.isArray(response?.edges) ? response.edges : [],
-      updated_at: response?.updated_at || null,
+      nodes: [...nodeById.values()],
+      edges: [...edgeByPair.values()],
+      updated_at: updatedAt,
       fetched_at: Date.now(),
+      progress: { completed: targets.length, total: targets.length, failed },
+      startupStatus: startup,
     }
     graph.value = graphSnapshot
-    graphCache.set(processName, graphSnapshot)
-    if (graphCache.size > 12) graphCache.delete(graphCache.keys().next().value)
+    startupStatus.value = startup
+    graphCache.set(cacheKey, graphSnapshot)
+    graphProgress.value = graphSnapshot.progress
+    if (failed) graphError.value = `Some relationship requests were unavailable (${failed}/${targets.length}). Showing the links DUMB returned.`
+    if (graphCache.size > 3) graphCache.delete(graphCache.keys().next().value)
   } catch (error) {
     if (requestId !== graphRequestId) return
     graphError.value = graph.value === cached && cached
       ? 'Links could not be refreshed. The last loaded relationships remain visible.'
       : error?.response?.data?.detail || 'Dependencies could not be loaded. The live service inventory is still available.'
   } finally {
-    if (requestId === graphRequestId) graphLoading.value = false
+    if (requestId === graphRequestId) {
+      graphMetrics.value.lastLoadMs = Math.max(0, Date.now() - loadStartedAt)
+      graphLoading.value = false
+    }
   }
 }
 
 const refreshSelectedGraphIfStale = () => {
   const processName = selectedProcessName.value
-  const cached = processName ? graphCache.get(processName) : null
+  const cached = processName ? graphCache.get(`${scope.value}:all-services`) : null
   if (!cached || graphLoading.value || graphCacheIsFresh(cached)) return
   loadGraph(processName, { force: true, preserveCache: true })
 }
@@ -245,16 +351,52 @@ const loadInventory = async () => {
   inventoryError.value = ''
   try {
     await processesStore.getProcesses()
+    graphCache.clear()
     if (!services.value.some((service) => service?.process_name === selectedProcessName.value)) {
       selectedProcessName.value = ''
     }
     selectInitialService()
+    if (selectedProcessName.value) void loadGraph(selectedProcessName.value)
   } catch {
     inventoryError.value = 'The service inventory could not be loaded.'
   }
 }
 
-watch(selectedProcessName, (processName) => loadGraph(processName))
+watch(scope, () => {
+  if (selectedProcessName.value) void loadGraph(selectedProcessName.value, { force: true, preserveCache: Boolean(graph.value) })
+})
+watch(defaultView, value => { mapView.value = value === 'list' ? 'list' : 'map' })
+watch(() => [...statusStore.statusByName.entries()].map(([name, snapshot]) => ({
+  name,
+  status: String(snapshot?.status || 'unknown'),
+  health: String(snapshot?.health_status || ''),
+  observed: Number(snapshot?.observed || 0),
+})), (entries) => {
+  const current = new Map(entries.map(entry => [entry.name, entry]))
+  if (!statusBaselineReady) {
+    previousObservedStates = current
+    statusBaselineReady = entries.length > 0
+    return
+  }
+  const now = Date.now()
+  const stateFor = entry => ['unhealthy', 'degraded', 'starting'].includes(entry.health) ? entry.health : entry.status
+  for (const entry of entries) {
+    const previous = previousObservedStates.get(entry.name)
+    if (!previous || (previous.status === entry.status && previous.health === entry.health)) continue
+    const service = services.value.find(item => (item?.process_name || item?.name) === entry.name)
+    activityEvents.value.unshift({
+      id: `${entry.name}:${entry.observed || now}:${entry.status}:${entry.health}`,
+      name: entry.name,
+      label: service?.name || entry.name,
+      from: stateFor(previous),
+      to: stateFor(entry),
+      observed: entry.observed || now,
+    })
+  }
+  previousObservedStates = current
+  activityEvents.value.sort((left, right) => right.observed - left.observed)
+  activityEvents.value = activityEvents.value.slice(0, 8)
+}, { flush: 'post' })
 
 onMounted(async () => {
   window.addEventListener('focus', refreshSelectedGraphIfStale)
@@ -282,11 +424,14 @@ onBeforeUnmount(() => {
       </div>
       <div class="map-live-state" :class="`connection-${statusStore.status}`" role="status" aria-live="polite">
         <span class="live-state-dot" aria-hidden="true"></span>
-        <span class="map-live-copy"><strong>{{ statusStore.status === 'connected' ? 'LIVE LINK' : 'RECONNECTING' }}</strong><small>{{ statusStore.status === 'connected' ? 'Service telemetry connected' : 'Waiting for service telemetry' }}</small></span>
+        <span class="map-live-copy"><strong>{{ statusStore.status === 'connected' ? 'LIVE LINK' : 'RECONNECTING' }}</strong><small>{{ liveFeedLabel }}</small></span>
       </div>
     </header>
 
-    <section class="map-summary" aria-label="Service status summary">
+    <p v-if="!showMap" class="map-disabled-message" role="status">
+      The service map is hidden. Enable it in <NuxtLink to="/settings#dashboard">Settings → Dashboard</NuxtLink>.
+    </p>
+    <section v-else class="map-summary" aria-label="Service status summary">
       <div class="summary-cell summary-total"><span class="summary-glyph material-symbols-rounded" aria-hidden="true">hub</span><span class="summary-number">{{ serviceCounts.total }}</span><span class="summary-label">Services</span></div>
       <div class="summary-cell summary-running"><span class="summary-glyph material-symbols-rounded" aria-hidden="true">play_circle</span><span class="summary-number">{{ serviceCounts.running }}</span><span class="summary-label">Running</span></div>
       <div class="summary-cell summary-idle"><span class="summary-glyph material-symbols-rounded" aria-hidden="true">pause_circle</span><span class="summary-number">{{ serviceCounts.idle }}</span><span class="summary-label">Idle</span></div>
@@ -295,7 +440,7 @@ onBeforeUnmount(() => {
       <div class="summary-cell summary-waiting"><span class="summary-glyph material-symbols-rounded" aria-hidden="true">hourglass_top</span><span class="summary-number">{{ serviceCounts.waiting }}</span><span class="summary-label">Waiting for status</span></div>
     </section>
 
-    <section class="map-workspace">
+    <section v-if="showMap" class="map-workspace">
       <div class="map-panel">
         <header class="map-panel-heading">
           <div>
@@ -305,11 +450,16 @@ onBeforeUnmount(() => {
           <div class="map-panel-readout" aria-label="Visible map data">
             <span><strong>{{ visibleNodes.length }}</strong> visible nodes</span>
             <span><strong>{{ dependencyEdges.length }}</strong> visible links</span>
+            <span v-if="graph"><strong>{{ graphProgress.completed }}/{{ graphProgress.total }}</strong> services checked</span>
+            <span :title="`${graphMetrics.successfulCalls} succeeded · ${graphMetrics.failedCalls} failed`"><strong>{{ graphMetrics.apiCalls }}</strong> map API calls</span>
+            <span><strong>{{ graphMetrics.cacheHits }}</strong> cache hits</span>
+            <span v-if="graphMetrics.lastLoadMs != null"><strong>{{ graphMetrics.lastLoadMs }} ms</strong> last graph load</span>
           </div>
         </header>
         <div class="map-mobile-view-toggle" role="group" aria-label="Map display">
           <button type="button" :aria-pressed="mapView === 'list'" @click="mapView = 'list'">Service list</button>
           <button type="button" :aria-pressed="mapView === 'map'" @click="mapView = 'map'">Relationship map</button>
+          <button type="button" :aria-pressed="mapView === 'dependencies'" @click="mapView = 'dependencies'">Dependency paths</button>
         </div>
         <div class="map-toolbar">
           <label class="map-search">
@@ -321,6 +471,18 @@ onBeforeUnmount(() => {
             <input v-model="showDisabled" type="checkbox" />
             <span>Show disabled</span>
           </label>
+          <label class="map-scope">
+            <span>Links</span>
+            <select v-model="scope" aria-label="Dependency scope">
+              <option value="runtime">Required only</option>
+              <option value="all">Required and optional</option>
+            </select>
+          </label>
+          <div class="map-view-desktop" role="group" aria-label="Map view">
+            <button type="button" :aria-pressed="mapView === 'map'" @click="mapView = 'map'">Orbital map</button>
+            <button type="button" :aria-pressed="mapView === 'dependencies'" @click="mapView = 'dependencies'">Dependency paths</button>
+            <button type="button" :aria-pressed="mapView === 'list'" @click="mapView = 'list'">List</button>
+          </div>
           <button
             v-if="selectedProcessName"
             class="map-refresh"
@@ -337,12 +499,21 @@ onBeforeUnmount(() => {
           {{ inventoryError }} <button type="button" @click="loadInventory">Retry</button>
         </p>
         <p v-else-if="graphError" class="map-message map-error" role="status">
-          {{ graph ? 'Could not refresh links. Showing the last loaded relationships.' : graphError }}
+          {{ graphError }}
           <button type="button" @click="loadGraph(selectedProcessName, { force: true, preserveCache: Boolean(graph) })">Retry</button>
         </p>
         <p v-else-if="graphLoading" class="map-message" role="status" aria-live="polite">
           {{ graphLoadingMessage }}
         </p>
+
+        <ServiceGraph
+          v-if="mapView === 'dependencies' && graph && selectedProcessName"
+          :key="`${selectedProcessName}:${scope}`"
+          :selected="selectedProcessName"
+          :columns="dependencyColumns"
+          :services="enabledServices"
+          @select="selectService"
+        />
 
         <div class="map-canvas-scroll" :class="{ 'map-canvas-scroll--active': mapView === 'map' }" role="region" aria-label="Interactive map of all DUMB services">
           <svg
@@ -352,44 +523,29 @@ onBeforeUnmount(() => {
             aria-labelledby="map-svg-title map-svg-description"
           >
             <title id="map-svg-title">DUMB live service network</title>
-            <desc id="map-svg-description">DUMB manages all listed services. Select a service to show its hard dependencies and linked integrations.</desc>
+            <desc id="map-svg-description">All configured services are grouped by role. Arrows show dependencies and integrations reported by DUMB. Select a service to inspect its real links.</desc>
             <defs>
               <pattern id="map-grid" width="36" height="36" patternUnits="userSpaceOnUse">
                 <path d="M 36 0 L 0 0 0 36" class="map-grid-line" fill="none" />
                 <circle cx="0" cy="0" r="1" class="map-grid-dot" />
               </pattern>
-              <linearGradient id="hub-gradient" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0" stop-color="var(--app-surface)" />
-                <stop offset="1" stop-color="var(--app-panel-deep)" />
-              </linearGradient>
               <marker id="dependency-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
                 <path d="M0,0 L7,3.5 L0,7 Z" fill="var(--orbital-violet)" />
+              </marker>
+              <marker id="configured-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+                <path d="M0,0 L7,3.5 L0,7 Z" fill="var(--orbital-amber)" />
+              </marker>
+              <marker id="optional-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+                <path d="M0,0 L7,3.5 L0,7 Z" fill="var(--app-text-faint)" />
               </marker>
             </defs>
             <rect x="0" y="0" :width="layout.width" :height="layout.height" rx="24" class="map-ground" />
             <rect x="0" y="0" :width="layout.width" :height="layout.height" rx="24" fill="url(#map-grid)" />
 
-            <g v-if="visibleBusRows.length" class="management-network" :class="{ 'network-online': statusStore.status === 'connected' }" aria-hidden="true">
-              <path d="M 550 171 V 236" class="network-spine" />
-              <path
-                v-for="row in visibleBusRows"
-                :key="`bus-${row.row}`"
-                :d="`M ${row.minX} ${row.y} H ${row.maxX}`"
-                class="network-bus"
-              />
-              <path
-                v-for="node in visibleNodes"
-                :key="`branch-${node.id}`"
-                :d="`M ${node.x} ${visibleBusRows.find((row) => row.row === node.row)?.y ?? node.y - 58} V ${node.y - 39}`"
-                class="network-branch"
-                :class="[`branch-${node.state}`, { 'branch-active': nodeIsActive(node) }]"
-              />
-              <path
-                v-for="row in visibleBusRows"
-                :key="`spine-${row.row}`"
-                :d="`M 550 236 V ${row.y}`"
-                class="network-spine"
-              />
+            <g v-for="lane in visibleLanes" :key="`lane-${lane.id}`" class="family-lane" :class="`family-${lane.id}`" aria-hidden="true">
+              <rect x="26" :y="lane.top" width="1048" :height="lane.height" rx="18" class="family-lane-shell" />
+              <path d="M 48 0 H 148" :transform="`translate(0 ${lane.top + 31})`" class="family-lane-accent" />
+              <text x="48" :y="lane.top + 24" class="family-lane-label">{{ lane.label }}</text>
             </g>
 
             <g aria-hidden="true">
@@ -399,16 +555,8 @@ onBeforeUnmount(() => {
                 :d="edge.path"
                 class="dependency-edge"
                 :class="[`edge-${edge.strength}`, { 'edge-live': edge.active && statusStore.status === 'connected' }]"
-                marker-end="url(#dependency-arrow)"
-              />
-            </g>
-
-            <g class="hub-node" :class="{ 'hub-live': statusStore.status === 'connected' && nodeIsActive(selectedNode || {}) }" role="img" aria-label="DUMB control plane">
-              <circle cx="550" cy="122" r="54" class="hub-halo" />
-              <path d="M 550 78 L 587 99 L 587 145 L 550 166 L 513 145 L 513 99 Z" class="hub-shell" />
-              <path d="M 550 88 L 578 104 L 578 140 L 550 156 L 522 140 L 522 104 Z" fill="url(#hub-gradient)" />
-              <text x="550" y="119" text-anchor="middle" class="hub-label">DUMB</text>
-              <text x="550" y="137" text-anchor="middle" class="hub-caption">CONTROL PLANE</text>
+                :marker-end="edge.strength === 'soft_linkage' ? 'url(#optional-arrow)' : edge.strength === 'hard_configured' ? 'url(#configured-arrow)' : 'url(#dependency-arrow)'"
+              ><title>{{ edge.source }} → {{ edge.target }} · {{ edge.strength === 'soft_linkage' ? 'optional integration' : edge.strength === 'hard_configured' ? 'configured dependency' : 'runtime dependency' }}</title></path>
             </g>
 
             <g
@@ -496,6 +644,11 @@ onBeforeUnmount(() => {
           <div class="inspector-state" :class="`state-${selectedStatus}`">
             <span class="live-state-dot" aria-hidden="true"></span>{{ stateLabel(selectedStatus) }}
           </div>
+          <div v-if="selectedReadiness" class="inspector-readiness" :data-readiness="selectedReadiness.state || selectedReadiness.status || 'unknown'">
+            <strong>Startup</strong>
+            <span>{{ selectedReadiness.state || selectedReadiness.status || 'Not reported' }}</span>
+            <p v-if="selectedReadiness.reason">{{ selectedReadiness.reason }}</p>
+          </div>
           <p v-if="selectedNode.healthReason" class="health-reason">{{ selectedNode.healthReason }}</p>
           <p v-else class="inspector-description">{{ inspectorDescription }}</p>
 
@@ -516,7 +669,7 @@ onBeforeUnmount(() => {
             <span class="material-symbols-rounded" aria-hidden="true">arrow_forward</span>
           </button>
           <p v-else class="inspector-description">This dependency is not part of the current service inventory.</p>
-          <p class="inspector-footnote">Arrows point from a service to the dependency or integration it uses.</p>
+          <p class="inspector-footnote">Arrows point from a dependency or integration to the service that uses it. Dashed links are optional/documented integrations.</p>
         </template>
         <div v-else class="inspector-empty">
           <span class="material-symbols-rounded" aria-hidden="true">device_hub</span>
@@ -524,6 +677,23 @@ onBeforeUnmount(() => {
           <p>Choose any node on the map to inspect its live state and connected services.</p>
         </div>
       </aside>
+    </section>
+    <section v-if="showMap" class="map-activity" aria-label="Recent live status changes">
+      <header class="activity-heading">
+        <div>
+          <p class="map-eyebrow">LIVE TELEMETRY</p>
+          <h2>Recent status changes</h2>
+        </div>
+        <span class="activity-source"><i class="live-state-dot" aria-hidden="true"></i>Observed from DUMB status snapshots</span>
+      </header>
+      <ol v-if="activityEvents.length" class="activity-timeline">
+        <li v-for="event in activityEvents" :key="event.id" class="activity-event">
+          <span class="activity-event-marker" aria-hidden="true"></span>
+          <div class="activity-event-copy"><strong>{{ event.label }}</strong><span>{{ stateLabel(event.from) }} <i aria-hidden="true">→</i> {{ stateLabel(event.to) }}</span></div>
+          <time :datetime="new Date(event.observed).toISOString()">{{ new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' }).format(event.observed) }}</time>
+        </li>
+      </ol>
+      <p v-else class="activity-empty">No service state changes have been observed in this session. Latest status snapshot: {{ statusStore.lastSnapshot ? new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' }).format(statusStore.lastSnapshot) : 'waiting for DUMB' }}.</p>
     </section>
   </main>
 </template>
@@ -546,6 +716,8 @@ onBeforeUnmount(() => {
 .map-heading h1 { margin: 0; font-size: clamp(1.7rem, 3vw, 2.55rem); line-height: 1.1; letter-spacing: -.045em; }
 .map-intro { max-width: 45rem; margin: .55rem 0 0; color: var(--app-text-muted); font-size: .95rem; }
 .map-live-state { display: flex; align-items: center; gap: .55rem; flex: none; padding: .6rem .8rem; border: 1px solid var(--app-border-soft); border-radius: 999px; background: color-mix(in srgb, var(--app-surface) 82%, transparent); color: var(--app-text-muted); font-size: .78rem; }
+.map-disabled-message { max-width: 1500px; margin: 0 auto; padding: 1rem; border: 1px solid var(--app-border-soft); border-radius: .9rem; color: var(--app-text-muted); background: var(--app-surface); }
+.map-disabled-message a { color: var(--map-cyan); text-decoration: underline; text-underline-offset: .15em; }
 .live-state-dot { width: .48rem; height: .48rem; flex: none; border-radius: 50%; background: #64748b; box-shadow: 0 0 0 3px color-mix(in srgb, #64748b 18%, transparent); }
 .connection-connected .live-state-dot { background: var(--map-cyan); box-shadow: 0 0 0 3px color-mix(in srgb, var(--map-cyan) 18%, transparent); }
 .map-summary { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); max-width: 1500px; margin: 0 auto 1rem; border: 1px solid var(--app-border-soft); border-radius: 1rem; background: color-mix(in srgb, var(--app-surface) 78%, transparent); overflow: hidden; }
@@ -561,6 +733,12 @@ onBeforeUnmount(() => {
 .map-panel, .service-inspector { min-width: 0; border: 1px solid var(--app-border-soft); border-radius: 1.15rem; background: var(--app-surface); box-shadow: 0 18px 48px rgb(3 10 20 / 16%); }
 .map-panel { overflow: hidden; }
 .map-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .7rem; min-height: 4.1rem; padding: .7rem .85rem; border-bottom: 1px solid var(--app-border-soft); }
+.map-scope { display: flex; align-items: center; gap: .4rem; color: var(--app-text-faint); font-size: .7rem; }
+.map-scope select { max-width: 11rem; min-height: 2.2rem; padding: .35rem .5rem; border: 1px solid var(--app-border-soft); border-radius: .6rem; color: var(--app-text); background: var(--app-bg-soft); font-size: .72rem; }
+.map-view-desktop { display: flex; align-items: center; gap: .2rem; padding: .2rem; border: 1px solid var(--app-border-soft); border-radius: .7rem; background: color-mix(in srgb, var(--app-bg) 55%, transparent); }
+.map-view-desktop button { min-height: 1.8rem; padding: .3rem .55rem; border-radius: .48rem; color: var(--app-text-faint); font-size: .68rem; transition: color .18s ease, background .18s ease; }
+.map-view-desktop button[aria-pressed='true'] { color: var(--map-cyan); background: color-mix(in srgb, var(--map-cyan) 10%, var(--app-surface)); }
+.map-view-desktop button:focus-visible, .map-scope select:focus-visible { outline: 2px solid var(--map-cyan); outline-offset: 2px; }
 .map-search { display: flex; align-items: center; gap: .5rem; min-width: 10rem; max-width: 22rem; flex: 1; padding: .48rem .7rem; border: 1px solid var(--app-border-soft); border-radius: .7rem; color: var(--app-text-faint); background: var(--app-bg); }
 .map-search input { width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--app-text); font: inherit; font-size: .82rem; }
 .map-search:focus-within { outline: 2px solid color-mix(in srgb, var(--map-cyan) 60%, transparent); outline-offset: 1px; }
@@ -579,20 +757,10 @@ onBeforeUnmount(() => {
 .map-ground { fill: #081521; stroke: #1b3444; stroke-width: 1; }
 .map-grid-line { stroke: #21404c; stroke-opacity: .3; stroke-width: 1; }
 .map-grid-dot { fill: #47727b; opacity: .3; }
-.management-network { fill: none; stroke: #28616b; stroke-width: 1.5; stroke-opacity: .72; }
-.network-live .network-bus, .network-live .network-spine { stroke-dasharray: 3 10; animation: map-flow 4s linear infinite; }
-.network-branch { stroke: #29515f; stroke-width: 1.25; stroke-opacity: .6; }
-.branch-running, .branch-idle { stroke: #3eaa9b; stroke-opacity: .8; }
-.branch-unhealthy, .branch-degraded { stroke: #b8844d; stroke-opacity: .8; }
 .dependency-edge { fill: none; stroke: var(--map-violet); stroke-width: 2.25; stroke-opacity: .82; }
 .edge-soft_linkage { stroke: #8d98b6; stroke-width: 1.5; stroke-dasharray: 5 7; stroke-opacity: .65; }
 .edge-hard_configured { stroke: var(--map-amber); }
 .edge-live { stroke-dasharray: 5 10; animation: map-flow 2.2s linear infinite; }
-.hub-halo { fill: none; stroke: var(--map-cyan); stroke-opacity: .2; stroke-width: 1.5; }
-.network-live .hub-halo { animation: hub-pulse 3.2s ease-out infinite; }
-.hub-shell { fill: #102331; stroke: var(--map-cyan); stroke-width: 1.4; }
-.hub-label { fill: #e8fffb; font-size: 18px; font-weight: 750; letter-spacing: .09em; }
-.hub-caption { fill: #7fd8cb; font-size: 7px; letter-spacing: .16em; }
 .service-node { cursor: pointer; outline: none; }
 .service-node-shell { fill: #102333; stroke: #285164; stroke-width: 1.15; transition: fill .18s ease, stroke .18s ease, filter .18s ease; }
 .service-node:hover .service-node-shell, .node-selected .service-node-shell { fill: #163144; stroke: var(--map-cyan); stroke-width: 1.7; filter: drop-shadow(0 0 8px rgb(98 229 212 / 24%)); }
@@ -630,6 +798,9 @@ onBeforeUnmount(() => {
 .inspector-state.state-running .live-state-dot, .inspector-state.state-idle .live-state-dot { background: var(--map-cyan); }
 .inspector-state.state-unhealthy .live-state-dot { background: var(--map-rose); }
 .inspector-state.state-degraded .live-state-dot, .inspector-state.state-starting .live-state-dot { background: var(--map-amber); }
+.inspector-readiness { display: grid; grid-template-columns: auto 1fr; gap: .2rem .55rem; margin: 0 0 .75rem; padding: .6rem .7rem; border: 1px solid var(--app-border-soft); border-radius: .7rem; color: var(--app-text-muted); background: color-mix(in srgb, var(--app-bg) 55%, transparent); font-size: .72rem; }
+.inspector-readiness strong { color: var(--app-text); }
+.inspector-readiness p { grid-column: 1 / -1; margin: .15rem 0 0; color: var(--app-text-faint); overflow-wrap: anywhere; }
 .health-reason, .inspector-description { margin: 0; color: var(--app-text-muted); font-size: .8rem; line-height: 1.55; overflow-wrap: anywhere; }
 .inspector-metrics { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; margin: 1.2rem 0; }
 .inspector-metrics div { display: flex; flex-direction: column; gap: .15rem; padding: .7rem; border: 1px solid var(--app-border-soft); border-radius: .75rem; background: color-mix(in srgb, var(--app-bg) 65%, transparent); }
@@ -660,7 +831,6 @@ onBeforeUnmount(() => {
 .inspector-empty p { max-width: 15rem; margin: 0; font-size: .8rem; line-height: 1.5; }
 .empty-map { margin: .25rem .75rem .75rem; padding: .8rem; border: 1px solid var(--app-border-soft); border-radius: .7rem; color: var(--app-text-muted); font-size: .8rem; }
 @keyframes map-flow { to { stroke-dashoffset: -52; } }
-@keyframes hub-pulse { 0% { opacity: .75; transform: scale(.9); transform-origin: 550px 122px; } 70%, 100% { opacity: 0; transform: scale(1.35); transform-origin: 550px 122px; } }
 @keyframes refresh-spin { to { transform: rotate(360deg); } }
 
 /* ORBITAL CONTROL: map-only visual system. Keep family hues independent from runtime state. */
@@ -723,21 +893,10 @@ onBeforeUnmount(() => {
 .map-ground { fill: var(--app-panel-deep); stroke: color-mix(in srgb, var(--orbital-cyan) 20%, var(--app-border-soft)); }
 .map-grid-line { stroke: var(--orbital-cyan); stroke-opacity: .08; }
 .map-grid-dot { fill: var(--orbital-cyan); opacity: .22; }
-.management-network { stroke: color-mix(in srgb, var(--orbital-cyan) 48%, var(--app-border)); stroke-opacity: .55; }
-.network-online .network-bus, .network-online .network-spine { stroke-dasharray: 2 13; animation: map-flow 4.8s linear infinite; }
-.network-online .network-spine { stroke: color-mix(in srgb, var(--orbital-cyan) 65%, var(--app-border)); stroke-opacity: .58; }
-.network-branch { stroke: color-mix(in srgb, var(--app-text-faint) 35%, var(--app-border-soft)); stroke-opacity: .48; }
-.network-branch.branch-active { stroke: var(--orbital-green); stroke-opacity: .75; animation: map-flow 4.8s linear infinite; }
-.branch-unhealthy, .branch-degraded { stroke: var(--orbital-amber); stroke-opacity: .75; }
 .dependency-edge { stroke: var(--orbital-violet); stroke-opacity: .88; }
 .edge-soft_linkage { stroke: var(--app-text-faint); stroke-opacity: .64; }
 .edge-hard_configured { stroke: var(--orbital-amber); }
 .edge-live { stroke-dasharray: 5 10; animation: map-flow 2.8s linear infinite; }
-.hub-halo { stroke: var(--orbital-cyan); stroke-opacity: .18; }
-.hub-live .hub-halo { animation: hub-pulse 3.2s ease-out infinite; }
-.hub-shell { fill: color-mix(in srgb, var(--app-surface) 75%, var(--app-panel-deep)); stroke: var(--orbital-cyan); filter: drop-shadow(0 0 12px color-mix(in srgb, var(--orbital-cyan) 20%, transparent)); }
-.hub-label { fill: var(--app-text); }
-.hub-caption { fill: var(--orbital-cyan); }
 .service-node { --node-family: var(--orbital-cyan); }
 .family-cyan { --node-family: var(--orbital-cyan); }
 .family-violet { --node-family: var(--orbital-violet); }
@@ -795,6 +954,7 @@ onBeforeUnmount(() => {
   .service-inspector { min-height: 0; }
 }
 @media (max-width: 760px) {
+  .map-view-desktop { display: none; }
   .map-heading { align-items: flex-start; }
   .map-panel-heading { align-items: flex-start; }
   .map-panel-readout { flex-direction: column; align-items: flex-end; }
@@ -813,7 +973,7 @@ onBeforeUnmount(() => {
   .map-toolbar { padding: .55rem; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .network-online .network-bus, .network-online .network-spine, .branch-active, .edge-live, .hub-live .hub-halo, .node-active .service-node-dot, .connection-connected .eyebrow-beacon { animation: none; }
+  .edge-live, .node-active .service-node-dot, .connection-connected .eyebrow-beacon { animation: none; }
   .service-node-shell, .map-node-brand img { transition: none; }
 }
 @media (max-width: 1100px) {
@@ -831,7 +991,7 @@ onBeforeUnmount(() => {
   .summary-cell:nth-child(odd) { border-left: 0; }
   .summary-cell:nth-child(n+3) { border-top: 1px solid var(--app-border-soft); }
   .map-workspace { grid-template-columns: 1fr; }
-  .map-mobile-view-toggle { display: grid; grid-template-columns: 1fr 1fr; gap: .3rem; padding: .45rem; border-bottom: 1px solid var(--app-border-soft); }
+  .map-mobile-view-toggle { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .3rem; padding: .45rem; border-bottom: 1px solid var(--app-border-soft); }
   .map-mobile-view-toggle button { min-height: 2.5rem; border-radius: .6rem; color: var(--app-text-muted); font-size: .78rem; }
   .map-mobile-view-toggle button[aria-pressed='true'] { color: var(--map-cyan); background: color-mix(in srgb, var(--map-cyan) 12%, var(--app-bg)); }
   .map-mobile-view-toggle { display: grid; }
@@ -857,5 +1017,35 @@ onBeforeUnmount(() => {
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
+.family-lane { --node-family: var(--orbital-cyan); }
+.family-lane.family-violet { --node-family: var(--orbital-violet); }
+.family-lane.family-amber { --node-family: var(--orbital-amber); }
+.family-lane.family-green { --node-family: var(--orbital-green); }
+.family-lane-shell { fill: color-mix(in srgb, var(--node-family) 3%, var(--app-surface)); stroke: color-mix(in srgb, var(--node-family) 20%, var(--app-border-soft)); stroke-width: 1; }
+.family-lane-accent { fill: none; stroke: var(--node-family); stroke-width: 2; stroke-linecap: round; opacity: .8; }
+.family-lane-label { fill: var(--node-family); font-size: 11px; font-weight: 750; letter-spacing: .11em; }
+.map-activity { max-width: 1500px; margin: 1rem auto 0; padding: 1rem 1.1rem; border: 1px solid var(--app-border-soft); border-radius: 1rem; background: color-mix(in srgb, var(--app-surface) 94%, transparent); box-shadow: 0 16px 38px rgb(0 0 0 / 11%); }
+.activity-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-bottom: .75rem; border-bottom: 1px solid var(--app-border-soft); }
+.activity-heading .map-eyebrow { margin-bottom: .25rem; }
+.activity-heading h2 { margin: 0; color: var(--app-text); font-size: .95rem; }
+.activity-source { display: inline-flex; align-items: center; gap: .45rem; color: var(--app-text-faint); font-size: .66rem; }
+.activity-source .live-state-dot { background: var(--orbital-green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--orbital-green) 12%, transparent); }
+.activity-timeline { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: .55rem; margin: .75rem 0 0; padding: 0; list-style: none; }
+.activity-event { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .55rem; min-width: 0; padding: .6rem .7rem; border: 1px solid var(--app-border-soft); border-radius: .7rem; background: color-mix(in srgb, var(--app-bg) 58%, transparent); }
+.activity-event-marker { width: .48rem; height: .48rem; border-radius: 50%; background: var(--orbital-amber); box-shadow: 0 0 12px color-mix(in srgb, var(--orbital-amber) 40%, transparent); }
+.activity-event-copy { display: grid; min-width: 0; gap: .1rem; }
+.activity-event-copy strong { overflow: hidden; color: var(--app-text); font-size: .7rem; text-overflow: ellipsis; white-space: nowrap; }
+.activity-event-copy span { color: var(--app-text-faint); font-size: .62rem; }
+.activity-event-copy i { color: var(--orbital-violet); font-style: normal; }
+.activity-event time { color: var(--app-text-faint); font-size: .59rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.activity-empty { margin: .75rem 0 0; color: var(--app-text-faint); font-size: .7rem; }
+@media (max-width: 760px) {
+  .activity-heading { align-items: flex-start; flex-direction: column; }
+  .activity-timeline { grid-template-columns: 1fr; }
+  .activity-event { grid-template-columns: auto minmax(0, 1fr) auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .family-lane *, .activity-event-marker { animation: none !important; transition: none !important; }
 }
 </style>

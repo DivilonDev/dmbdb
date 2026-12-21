@@ -1,4 +1,6 @@
 <script setup>
+import { onUnmounted } from 'vue'
+import { queueInitialStatus } from '~/helper/initialStatus.js'
 import useService from "~/services/useService.js";
 import { useStatusStore } from "~/stores/status.js";
 import {PROCESS_STATUS, SERVICE_ACTIONS} from "~/constants/enums.js";
@@ -30,6 +32,7 @@ const props = defineProps({
   canMoveDown: { type: Boolean, default: false },
   reorderBusy: { type: Boolean, default: false },
   touchReorderUnlocked: { type: Boolean, default: false },
+  expanded: { type: Boolean, default: false },
   updateStatus: { type: Object, default: null },
   updateLoading: { type: Boolean, default: false },
   uiLaunchUrl: { type: String, default: '' },
@@ -149,6 +152,14 @@ const showUpdateAction = computed(() => props.updateStatus?.status === 'update_a
 const updateActionTitle = computed(() => {
   const version = String(props.updateStatus?.available_version || '').trim()
   return version ? `Install update ${version}` : 'Install available update'
+})
+const updateAvailableLabel = computed(() => {
+  const version = String(props.updateStatus?.available_version || '').trim()
+  return version ? `Update available: ${version}` : 'Update available'
+})
+const serviceOpenLabel = computed(() => {
+  const base = `Open ${props.process?.process_name}; status ${displayStatus.value}; health ${displayHealthLabel.value}`
+  return showUpdateAction.value ? `${base}; ${updateAvailableLabel.value}` : base
 })
 
 const pickRestartStat = (stats, keys) => {
@@ -300,7 +311,9 @@ const resolveAutoRestartAllowed = async () => {
 
 const updateStatus = async () => {
   try {
-    const data = await processService.fetchProcessStatusDetails(props.process.process_name, { includeHealth: true })
+    const data = statusStore.refreshService
+      ? await statusStore.refreshService(props.process.process_name)
+      : await processService.fetchProcessStatusDetails(props.process.process_name, { includeHealth: true, timeout: 10000 })
     statusStore.setStatusForService?.({
       ...data,
       process_name: data?.process_name || props.process.process_name,
@@ -326,7 +339,7 @@ const executeAction = async (selectedAction) => {
     })
   } catch (err) {
     console.error(`Failed to execute action: ${err.message}`);
-    toast.error({ title: 'Error!', message: "An error occurred while performing the action." })
+    toast.error({ title: 'Error!', message: err?.message || 'An error occurred while performing the action.' })
   } finally {
     loading.value = false; // Stop loading spinner
   }
@@ -336,9 +349,17 @@ const goToService = () => {
   router.push({name: 'services-serviceId', params: { serviceId: props.process.process_name}})
 }
 
+let mounted = false
 onMounted(() => {
+  mounted = true
+  queueInitialStatus(() => {
+    if (!mounted || statusStore.installationPaused || loading.value) return
+    if (statusStore.status === 'connected' && liveStatusEntry.value?.status) return
+    return updateStatus()
+  })
   resolveAutoRestartAllowed();
 })
+onUnmounted(() => { mounted = false })
 
 watch(() => props.process?.process_name, () => {
   resolveAutoRestartAllowed();
@@ -357,7 +378,7 @@ watch(() => props.process?.process_name, () => {
     <button
       type="button"
       class="service-tile__open"
-      :aria-label="`Open ${process.process_name}; status ${displayStatus}; health ${displayHealthLabel}`"
+      :aria-label="serviceOpenLabel"
       @click="goToService"
     >
       <span class="service-tile__identity">
@@ -367,6 +388,14 @@ watch(() => props.process?.process_name, () => {
           <span v-else class="material-symbols-rounded">{{ serviceIcon }}</span>
         </span>
         <span class="service-tile__name">{{ process.process_name }}</span>
+        <span
+          v-if="showUpdateAction"
+          class="service-tile__update-indicator"
+          :title="updateAvailableLabel"
+          :aria-label="updateAvailableLabel"
+        >
+          <span class="material-symbols-rounded" aria-hidden="true">north</span>
+        </span>
         <span v-if="loading" class="material-symbols-rounded service-tile__loading animate-spin" aria-label="Refreshing status">cached</span>
       </span>
       <span class="service-tile__badges">
@@ -379,6 +408,9 @@ watch(() => props.process?.process_name, () => {
           :data-health-status="displayHealthStatus || 'unknown'"
         >
           Health: {{ displayHealthLabel }}
+        </span>
+        <span v-if="expanded && displayHealthReason" class="service-tile__badge service-tile__badge--detail">
+          {{ displayHealthReason }}
         </span>
         <span
           v-if="showRestartBadge"

@@ -10,6 +10,7 @@ import { useAuthStore } from '~/stores/auth.js'
 import { authRepository } from '~/services/auth.js'
 import MediaProtectionDecisionModal from '~/components/MediaProtectionDecisionModal.vue'
 import { useLocalStorage } from '@vueuse/core'
+import { useDashboardPreferences } from '~/composables/useDashboardPreferences.js'
 import {
   mergeServiceOrder,
   moveServiceInOrder,
@@ -46,6 +47,7 @@ const uiStore = useUiStore()
 const statusStore = useStatusStore()
 const geekMetricsStore = useGeekMetricsStore()
 const minimalMode = useLocalStorage('dumb.minimalMode', false)
+const { showHealth, showMap, expandedCards } = useDashboardPreferences()
 const authStore = useAuthStore()
 const authService = authRepository()
 const { processService, configService } = useService()
@@ -68,7 +70,7 @@ const serviceUiMetadata = ref(null)
 // the existing API request continues in the background.
 const dashboardUpdateRows = useState('dashboardUpdateRows', () => [])
 const selectedUpdateNames = useState('dashboardSelectedUpdateNames', () => [])
-const updatesPanelOpen = ref(false)
+const updatesPanelOpen = useState('dashboardUpdatesPanelOpen', () => false)
 const updateInventoryLoading = ref(false)
 const checkingAllUpdates = useState('dashboardCheckingAllUpdates', () => false)
 const installingUpdates = useState('dashboardInstallingUpdates', () => false)
@@ -384,13 +386,15 @@ const setDashboardUpdateResult = (processName, payload, operation = 'idle', erro
   )
 }
 
-const openUpdatesPanel = async () => {
-  updatesPanelOpen.value = true
-  await Promise.all([
+const openUpdatesPanel = () => { updatesPanelOpen.value = true }
+
+watch(updatesPanelOpen, (isOpen) => {
+  if (!isOpen) return
+  void Promise.all([
     refreshDashboardUpdateInventory(false),
     refreshInstallCacheStatus(),
   ])
-}
+}, { immediate: true })
 
 const closeUpdatesPanel = () => {
   if (
@@ -1039,6 +1043,12 @@ onUnmounted(() => {
       </dl>
     </section>
     <SetupStatusPanel />
+    <StackOverview
+      v-if="showHealth && inventoryViewState === 'ready' && displayedProcesses.length"
+      :services="displayedProcesses"
+      :show-map="showMap"
+      v-model:expanded="expandedCards"
+    />
     <div
       v-if="mediaProtectionDecision"
       ref="mediaProtectionDialog"
@@ -1201,6 +1211,7 @@ onUnmounted(() => {
       >
         <ServiceCard
           :process="service"
+          :expanded="expandedCards"
           :ui-launch-url="serviceLaunchUrls.get(service.process_name) || ''"
           :geek-metrics="geekModeEnabled ? geekMetricsStore.metricsByProcessName[service.process_name] : null"
           :database-health="geekModeEnabled ? geekMetricsStore.databaseHealthByProcessName[service.process_name] : null"

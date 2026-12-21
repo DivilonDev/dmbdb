@@ -4,12 +4,17 @@ import { useStatusStore } from '~/stores/status.js'
 import { useUiStore } from '~/stores/ui.js'
 import { orderServicesByPreference } from '~/helper/serviceOrder.js'
 import { serviceBrandUrl } from '~/helper/serviceBrands.js'
+import { dashboardInstallableNames } from '~/helper/dashboardUpdates.js'
+import { useDashboardPreferences } from '~/composables/useDashboardPreferences.js'
 import useService from '~/services/useService.js'
 
 const processesStore = useProcessesStore()
 const statusStore = useStatusStore()
 const uiStore = useUiStore()
 const router = useRouter()
+const dashboardUpdateRows = useState('dashboardUpdateRows', () => [])
+const dashboardUpdatesPanelOpen = useState('dashboardUpdatesPanelOpen', () => false)
+const { showMap } = useDashboardPreferences()
 const { processService } = useService()
 
 const showAllServices = useLocalStorage('sidebar.showAllServices', false)
@@ -31,14 +36,21 @@ const failedServiceLogos = ref({})
 const paletteOpen = ref(false)
 const paletteQuery = ref('')
 const palette = ref(null)
+const paletteInput = ref(null)
+const paletteCursor = ref(0)
 watch(paletteOpen, open => {
   if (open) {
     paletteQuery.value = ''
     palette.value?.showModal()
+    nextTick(() => paletteInput.value?.focus({ preventScroll: true }))
   } else {
     palette.value?.close()
     pendingShortcutProcess.value = ''
   }
+})
+watch(paletteQuery, () => { paletteCursor.value = 0 })
+watch(paletteItems, items => {
+  if (paletteCursor.value >= items.length) paletteCursor.value = Math.max(0, items.length - 1)
 })
 const pendingShortcutProcess = ref('')
 const sidebarPrefsHydrating = ref(true)
@@ -93,6 +105,13 @@ const scheduleSidebarPreferencesSave = () => {
 }
 
 const allServices = computed(() => processesStore.getProcessesList || [])
+const availableUpdateCount = computed(() => dashboardInstallableNames(dashboardUpdateRows.value).length)
+
+const openUpdatesFromSidebar = () => {
+  dashboardUpdatesPanelOpen.value = true
+  if (router.currentRoute.value.name !== 'index') router.push({ name: 'index' })
+  closeSidebar()
+}
 
 const baseServices = computed(() => {
   return showAllServices.value
@@ -388,6 +407,25 @@ const onGlobalKeydown = (event) => {
   }
 }
 
+const onPaletteKeydown = (event) => {
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    if (!paletteItems.value.length) return
+    event.preventDefault()
+    const direction = event.key === 'ArrowDown' ? 1 : -1
+    paletteCursor.value = (paletteCursor.value + paletteItems.value.length + direction) % paletteItems.value.length
+    document.getElementById(`palette-option-${paletteCursor.value}`)?.scrollIntoView({ block: 'nearest' })
+    return
+  }
+  if (event.key === 'Enter' && paletteItems.value.length) {
+    event.preventDefault()
+    const service = paletteItems.value[paletteCursor.value]
+    if (service) {
+      paletteOpen.value = false
+      openService(service)
+    }
+  }
+}
+
 const projectName = computed(() => processesStore.projectName)
 const toggleServicesDropdown = () => { servicesDropdown.value = !servicesDropdown.value }
 const toggleLogsDropdown = () => { logsDropdown.value = !logsDropdown.value }
@@ -476,10 +514,25 @@ watch([
           <span class="material-symbols-rounded !text-[20px]" aria-hidden="true">space_dashboard</span>
           Dashboard
         </NuxtLink>
-        <NuxtLink :to="{ name: 'process-map' }" active-class="sidebar-service-link--active" class="nav-item" @click="closeSidebar">
+        <NuxtLink v-if="showMap" :to="{ name: 'process-map' }" active-class="sidebar-service-link--active" class="nav-item" @click="closeSidebar">
           <span class="material-symbols-rounded !text-[20px]" aria-hidden="true">device_hub</span>
           Live service map
         </NuxtLink>
+        <button
+          type="button"
+          class="nav-item sidebar-updates-link"
+          :class="{ 'sidebar-service-link--active': dashboardUpdatesPanelOpen && router.currentRoute.value.name === 'index' }"
+          :aria-label="availableUpdateCount ? `Service updates, ${availableUpdateCount} available` : 'Service updates'"
+          @click="openUpdatesFromSidebar"
+        >
+          <span class="material-symbols-rounded !text-[20px]" aria-hidden="true">system_update_alt</span>
+          <span>Updates</span>
+          <span
+            v-if="availableUpdateCount"
+            class="sidebar-updates-count"
+            aria-hidden="true"
+          >{{ availableUpdateCount }}</span>
+        </button>
         <NuxtLink
           v-if="aiAssistantSupported"
           :to="{ name: 'ai' }"
@@ -667,7 +720,7 @@ watch([
       <div>
         <div class="p-3 border-b border-slate-700">
           <div class="flex items-center gap-2">
-            <input v-model="paletteQuery" type="search" class="min-w-0 flex-1 p-2 rounded-lg" aria-label="Find service" placeholder="Jump to service..." autofocus />
+            <input ref="paletteInput" v-model="paletteQuery" type="search" class="min-w-0 flex-1 p-2 rounded-lg" aria-label="Find service" placeholder="Jump to service..." :aria-activedescendant="paletteItems.length ? `palette-option-${paletteCursor}` : undefined" @keydown="onPaletteKeydown" />
             <button type="button" class="p-2 rounded-lg hover:bg-slate-800" aria-label="Close command palette" @click="paletteOpen = false">
               <span class="material-symbols-rounded" aria-hidden="true">close</span>
             </button>
@@ -678,9 +731,12 @@ watch([
         </div>
         <div class="max-h-[60vh] overflow-auto p-2">
           <div
-            v-for="service in paletteItems"
+            v-for="(service, index) in paletteItems"
             :key="`palette-${service.process_name}`"
+            :id="`palette-option-${index}`"
             class="w-full rounded px-2 hover:bg-slate-800 flex items-center gap-2"
+            :class="{ 'bg-slate-800': paletteCursor === index }"
+            @mouseenter="paletteCursor = index"
           >
             <button class="flex-1 justify-start py-3 min-w-0" @click="paletteOpen = false; openService(service)">
               <span class="inline-block h-2 w-2 shrink-0 rounded-full" :class="statusClass(service)" aria-hidden="true"></span>
@@ -771,6 +827,8 @@ watch([
   font-size: .7rem;
 }
 .nav-item:hover, .palette-trigger:hover { background: color-mix(in srgb, var(--dashboard-signal) 7%, var(--app-surface)); color: var(--app-text); border-color: color-mix(in srgb, var(--dashboard-signal) 18%, var(--app-border-soft)); }
+.sidebar-updates-link { width: 100%; text-align: left; }
+.sidebar-updates-count { display: inline-flex; min-width: 1.25rem; height: 1.25rem; align-items: center; justify-content: center; margin-left: auto; padding-inline: .35rem; border: 1px solid color-mix(in srgb, var(--dashboard-ok) 38%, transparent); border-radius: 999px; background: color-mix(in srgb, var(--dashboard-ok) 12%, var(--app-bg)); color: var(--dashboard-ok); font-size: .68rem; font-variant-numeric: tabular-nums; }
 .app-sidebar .sidebar-service-link--active {
   color: var(--dashboard-signal);
   background: color-mix(in srgb, var(--dashboard-signal) 12%, var(--app-surface));
