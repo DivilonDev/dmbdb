@@ -23,6 +23,16 @@ let lastOptions = { interval: 2, health: true }
 let statusFallbackTimer = null
 let statusFallbackPromise = null
 
+const minimalModeEnabled = () => {
+  try { return window.localStorage.getItem('dumb.minimalMode') === 'true' } catch { return false }
+}
+const statusIntervalMs = () => {
+  const seconds = Number(lastOptions.interval)
+  return (Number.isFinite(seconds) && seconds > 0 ? seconds : 2) * 1000
+}
+const statusRefreshWindowMs = () => Math.max(10000, statusIntervalMs() + 5000)
+const statusStaleWindowMs = () => Math.max(20000, statusIntervalMs() + 15000)
+
 const STATUS_FALLBACK_DELAY_MS = 3500
 const STATUS_FALLBACK_RETRY_MS = 1000
 const STATUS_FALLBACK_MAX_EMPTY_RETRIES = 30
@@ -112,13 +122,15 @@ export const useStatusStore = defineStore('status', {
       if (!shouldReconnect || authFailurePause || this.installationPaused || document.hidden) return
       for (const service of useProcessesStore().enabledProcesses || []) {
         const name = service.process_name
-        const due = () => Date.now() - (this.statusByName.get(name)?.observed || 0) >= 10000
+        const due = () => Date.now() - (this.statusByName.get(name)?.observed || 0) >= statusRefreshWindowMs()
         if (!name || !due() || pendingReads.has(name)) continue
         pendingReads.add(name)
         const generation = epoch
         queueInitialStatus(async () => {
           try {
-            if (generation === epoch && due() && !document.hidden) await this.refreshService(name)
+            if (generation === epoch && due() && !document.hidden) {
+              await this.refreshService(name, { includeHealth: lastOptions.health })
+            }
           } catch {
             // Keep the last observation until it expires; never infer a stop.
           } finally {
@@ -144,7 +156,7 @@ export const useStatusStore = defineStore('status', {
     statusForService(service) {
       const name = service?.process_name || service?.name
       const entry = this.statusByName.get(name) || {}
-      const stale = entry.observed && this.now - entry.observed > 20000
+      const stale = entry.observed && this.now - entry.observed > statusStaleWindowMs()
       return installationServiceStatus(this.installationJob, stale
         ? { status: 'unknown', stale: true, healthy: null, health_status: null, health_reason: null, health_details: null, restart: null }
         : entry, service)
@@ -211,7 +223,7 @@ export const useStatusStore = defineStore('status', {
           try {
             const snapshot = await repository.fetchProcessStatusDetails(
               service.process_name,
-              { includeHealth: true, timeout: 10000 },
+              { includeHealth: lastOptions.health, timeout: 10000 },
             )
             if (this.hasSnapshot || this.snapshotGeneration !== generation || this.installationPaused) return
             this.setStatusForService({
@@ -287,9 +299,20 @@ export const useStatusStore = defineStore('status', {
       if (!process.client || this.installationPaused) return
       if (!shouldReconnect) return
       if (authFailurePause) return
+      const nextOptions = { ...lastOptions, ...options }
+      if (minimalModeEnabled()) {
+        nextOptions.interval = 30
+        nextOptions.health = false
+      }
+      const optionsChanged = nextOptions.interval !== lastOptions.interval || nextOptions.health !== lastOptions.health
+      lastOptions = nextOptions
       this.scheduleStatusFallback()
       if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) {
-        return
+        if (!optionsChanged) return
+        const previousSocket = socket
+        socket = null
+        isConnecting = false
+        previousSocket.close()
       }
       if (isConnecting) return
 
@@ -297,7 +320,6 @@ export const useStatusStore = defineStore('status', {
         monitor = setInterval(() => this.checkFreshness(), 5000)
         document.addEventListener('visibilitychange', this.checkFreshness)
       }
-      lastOptions = { ...lastOptions, ...options }
       isConnecting = true
       this.status = 'connecting'
       this.error = null

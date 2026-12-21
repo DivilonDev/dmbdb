@@ -699,7 +699,7 @@ watch([
         <span class="sidebar-preference-row__icon material-symbols-rounded" aria-hidden="true">memory</span>
         <span class="sidebar-preference-row__copy">
           <span>Minimal mode</span>
-          <span class="sidebar-preference-row__hint">Reduce visual detail</span>
+          <span class="sidebar-preference-row__hint">Raspberry Pi / low-resource · fewer effects · refresh every 30 s</span>
         </span>
         <span class="sidebar-switch" :data-on="minimalMode" aria-hidden="true"><span /></span>
       </button>

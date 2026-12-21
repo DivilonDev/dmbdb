@@ -147,7 +147,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="dumb-app-shell min-h-dvh relative antialiased">
+  <div class="dumb-app-shell min-h-dvh relative antialiased" :data-minimal-mode="minimalMode ? 'true' : null">
     <div class="flex flex-col md:flex-row w-full min-h-dvh min-w-0">
       <div v-if="drawerOpen" aria-hidden="true" class="drawer-scrim" @click="toggleSideBar(false)" />
       <div v-if="showSidebar" class="navigation" :class="{ 'navigation--open': sideBar, 'navigation--drawer': drawerOpen }" @keydown="onDrawerKeydown">
@@ -174,7 +174,7 @@ onUnmounted(() => {
       </div>
 
       <!-- Main Content -->
-      <div class="flex-1 min-h-0 flex flex-col min-w-0" :inert="drawerOpen" :data-minimal-mode="minimalMode ? 'true' : null">
+      <div class="flex-1 min-h-0 flex flex-col min-w-0" :inert="drawerOpen">
         <div v-if="globalAlerts.length" class="px-4 md:px-8 pt-2">
           <div class="dumb-alert dumb-alert--warning system-alert-band px-3 py-2 text-xs" role="status">
             <span class="material-symbols-rounded" aria-hidden="true">warning</span>

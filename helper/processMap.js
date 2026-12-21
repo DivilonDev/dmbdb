@@ -106,8 +106,8 @@ export const layoutProcessMapNodes = (nodes = []) => {
   }
 }
 
-// The API reports consumer → dependency. Keep the arrowhead outside the
-// target's 192 × 68 shell, even when both services occupy the same row.
+// DUMB reports dependency/provider → consumer. Keep the arrowhead outside the
+// consumer's 192 × 68 shell, even when both services occupy the same row.
 const dependencyPath = (from, to) => {
   if (from.y === to.y) {
     const y = from.y - 36
@@ -145,10 +145,56 @@ export const buildProcessMapEdges = (edges = [], nodes = []) => {
       source,
       target,
       strength,
+      classification: edge?.classification === 'linkage' ? 'linkage' : 'hard',
+      signals: [...new Set((Array.isArray(edge?.signals) ? edge.signals : []).map(value => String(value || '').trim()).filter(Boolean))],
       path: dependencyPath(from, to),
       active: from.state === 'running' && to.state === 'running',
     })
   }
 
   return result
+}
+
+export const buildProcessMapClusters = (nodes = [], edges = []) => {
+  const nodeById = new Map((Array.isArray(nodes) ? nodes : []).map(node => [node.id, node]))
+  const parent = new Map([...nodeById.keys()].map(id => [id, id]))
+  const find = id => {
+    let root = id
+    while (parent.get(root) !== root) root = parent.get(root)
+    while (parent.get(id) !== id) {
+      const next = parent.get(id)
+      parent.set(id, root)
+      id = next
+    }
+    return root
+  }
+  const groups = new Map()
+
+  for (const edge of Array.isArray(edges) ? edges : []) {
+    const source = String(edge?.source || '').trim()
+    const target = String(edge?.target || '').trim()
+    if (!parent.has(source) || !parent.has(target) || source === target) continue
+    parent.set(find(target), find(source))
+  }
+
+  for (const edge of Array.isArray(edges) ? edges : []) {
+    const source = String(edge?.source || '').trim()
+    const target = String(edge?.target || '').trim()
+    if (!parent.has(source) || !parent.has(target) || source === target) continue
+    const root = find(source)
+    if (!groups.has(root)) groups.set(root, { nodeIds: new Set(), edgeIds: new Set() })
+    const group = groups.get(root)
+    group.nodeIds.add(source)
+    group.nodeIds.add(target)
+    group.edgeIds.add(`${source}\u0000${target}`)
+  }
+
+  return [...groups.values()]
+    .map(group => ({
+      id: [...group.nodeIds].sort().join('\u0000'),
+      nodes: [...group.nodeIds].map(id => nodeById.get(id)).filter(Boolean).sort((a, b) => a.label.localeCompare(b.label)),
+      edgeCount: group.edgeIds.size,
+    }))
+    .filter(group => group.nodes.length > 1)
+    .sort((a, b) => b.nodes.length - a.nodes.length || a.nodes[0].label.localeCompare(b.nodes[0].label))
 }

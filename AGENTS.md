@@ -41,6 +41,16 @@ for reusable behavior.
 - `stores/`, `services/`, and `plugins/axios.js` define API state and auth
   behavior.
 
+## Continuity across resumed work
+
+- Before continuing a user request, read `docs/PROJECT_CONTINUITY.md` and the
+  latest user message. Add new explicit requests there before changing scope.
+- Keep each request marked `open`, `in progress`, `blocked`, or `verified`, with
+  the evidence and commit/deployment state needed to resume it.
+- Never mark a visual request complete because code was written or built alone;
+  record a rendered review or clearly state the verification gap.
+- Keep requests that the user repeated visible until they are verified complete.
+
 ## Safety and compatibility
 
 - Keep DUMB API routes isolated from embedded service root APIs and WebSockets.

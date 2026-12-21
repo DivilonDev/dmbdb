@@ -2024,6 +2024,34 @@ html, body { min-height: 100%; width: 100%; }
     content: '';
 }
 .dumb-app-shell > div { position: relative; z-index: 1; }
+
+/* Minimal mode targets small machines: keep the dashboard and status colors,
+   while removing motion, blur, shadows, and decorative card artwork. */
+[data-minimal-mode='true'],
+[data-minimal-mode='true'] *,
+[data-minimal-mode='true'] *::before,
+[data-minimal-mode='true'] *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+}
+[data-minimal-mode='true'].dumb-app-shell::before { display: none; }
+[data-minimal-mode='true'] .service-tile::before,
+[data-minimal-mode='true'] .service-tile::after,
+[data-minimal-mode='true'] .service-tile__motion { display: none !important; }
+[data-minimal-mode='true'] :is(.service-tile, .dashboard-glance, .map-panel, .service-inspector, .dumb-panel, .dashboard-secondary-actions__menu) {
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+}
+[data-minimal-mode='true'] .service-tile:hover { transform: none !important; }
+[data-minimal-mode='true'] .sidebar-bottom-menu,
+[data-minimal-mode='true'] .drawer-scrim,
+[data-minimal-mode='true'] .media-protection-overlay,
+[data-minimal-mode='true'] .update-notice-overlay,
+[data-minimal-mode='true'] .service-palette::backdrop,
+[data-minimal-mode='true'] .saved-view-dialog::backdrop { backdrop-filter: none !important; }
+[data-minimal-mode='true'] .dumb-auth-logo { filter: none !important; }
+
 .system-alert-band { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .6rem; border-radius: .7rem; }
 .dumb-alert--warning { border-color: color-mix(in srgb, var(--app-warning) 42%, var(--app-border)); background: color-mix(in srgb, var(--app-warning) 10%, var(--app-surface)); color: var(--app-text); }
 .dumb-alert--warning > .material-symbols-rounded { color: var(--app-warning); }
