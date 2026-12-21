@@ -23,12 +23,14 @@ states separate.
   selected-node detail, and a lower event timeline. Adapt its energy to DUMB;
   do not imply a workflow where the API has not reported a relationship.
 
-Current implementation state (2026-12-21; local changes, not yet pushed or
-deployed): the page now uses the animated DUMB bridge in its header, keeps
-provider → consumer direction, retains DUMB's dependency signals per edge,
-highlights links around the selected service, and shows connected service
-groups computed only from reported edges. The visual review is still pending;
-the actual local browser is unavailable in this Work session.
+Implementation pushed to `divicioso/dmbdb:dev` as `d14e5b7` on 2026-12-21:
+the page now uses the animated DUMB bridge in its header, keeps provider →
+consumer direction, retains DUMB's dependency signals per edge, highlights
+links around the selected service, and shows connected service groups computed
+only from reported edges. Visual review is still pending; the actual local
+browser is unavailable in this Work session. WSL deployment has not been
+verified: a read-only `wsl -d Ubuntu` Docker query timed out without returning
+container state, and no WSL container was changed.
 
 ### Minimal mode for low-resource machines — open
 
@@ -43,13 +45,15 @@ the actual local browser is unavailable in this Work session.
 - Verify both directions of the toggle, persistence across navigation/reload,
   and the visible/traffic effect before marking this complete.
 
-Current implementation state (2026-12-21; local changes, not yet pushed or
-deployed): the existing 30-second/no-health status configuration now replaces
-an already-open WebSocket; REST fallback follows the slower cadence; the shell
+Implementation pushed to `divicioso/dmbdb:dev` as `d14e5b7` on 2026-12-21:
+the existing 30-second/no-health status configuration now replaces an
+already-open WebSocket; REST fallback follows the slower cadence; the shell
 reduces motion and card artwork; the map defaults to a compact service list and
 does not request the dependency graph until explicitly asked. Build succeeded
-using the project's Node 24 runtime. Runtime and rendered verification remain
-open; normal DUMB updates may take up to 30 seconds in this mode.
+using the project's Node 24 runtime and Mermaid 13. Runtime and rendered
+verification remain open; service-state updates can take up to 30 seconds in
+this mode. WSL deployment is unverified because the read-only WSL query timed
+out before returning container state.
 
 ### Remaining UI requests — open, verify individually
 
