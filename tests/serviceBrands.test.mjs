@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { SERVICE_KEY } from '../constants/enums.js'
 import { SERVICE_BRAND_ICONS, serviceBrandSlug, serviceBrandUrl } from '../helper/serviceBrands.js'
 
 test('resolves local service marks by service key before process name', () => {
@@ -46,6 +47,12 @@ test('every configured local brand logo exists in the public service-logo direct
     const url = serviceBrandUrl({ config_key: serviceKey })
     assert.equal(url, `/images/service-logos/${logo}`, `${serviceKey} should resolve consistently`)
     assert.equal(existsSync(fileURLToPath(new URL(`../public${url}`, import.meta.url))), true, `${url} should exist`)
+  }
+})
+
+test('every frontend service key resolves to a local brand mark', () => {
+  for (const [serviceName, key] of Object.entries(SERVICE_KEY)) {
+    assert.ok(SERVICE_BRAND_ICONS[key], `${serviceName} (${key}) should have a local mark`)
   }
 })
 
