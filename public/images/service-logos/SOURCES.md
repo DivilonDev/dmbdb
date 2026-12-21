@@ -48,6 +48,7 @@ Simple Icons license: [CC0-1.0](https://github.com/simple-icons/simple-icons/blo
 ## DUMB and local utility marks
 
 - `dumb-logo.png` — copy of the existing `../dumb-logo.png` DUMB project mark, placed here so service-card and map URLs use the same local logo path.
+- `dumb-bridge.svg` — original DUMB bridge-and-network mark created for the API and frontend service cards. It is not an upstream image.
 - `cli-debrid.svg` — original abstract terminal/download symbol created for this interface because no distinct redistributable CLI Debrid mark was available. It is a neutral utility icon, not an upstream brand asset.
 
-No logo is mapped for `MediaStorm`, `Zilean`, or `Zurg`: their identified upstream repositories do not state a redistributable license for a logo asset. `Phalanx DB` is an internal companion process without a separate verified mark. These entries keep the neutral fallback icon.
+No logo is mapped for `MediaStorm`, `Zilean`, or `Zurg`: the MediaStorm upstream exposes icon files but has no repository license; Zilean has no standalone logo asset in its MIT-licensed repository; and Zurg has no logo asset with a redistributable license. `Phalanx DB` is an internal companion process without a separate verified mark. These entries keep the neutral fallback icon.

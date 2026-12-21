@@ -12,8 +12,9 @@ test('resolves official local marks by service key before process name', () => {
   assert.equal(serviceBrandSlug({ process_name: 'Seerr Main' }), 'seerr.svg')
   assert.equal(serviceBrandSlug({ config_key: 'kavita' }), 'kavita.svg')
   assert.equal(serviceBrandSlug({ process_name: 'Riven Backend' }), 'riven.png')
-  assert.equal(serviceBrandSlug({ config_key: 'dumb_api_service', process_name: 'DUMB API' }), 'dumb-logo.png')
-  assert.equal(serviceBrandSlug({ config_key: 'dumb_frontend', process_name: 'DUMB Frontend' }), 'dumb-logo.png')
+  assert.equal(serviceBrandSlug({ config_key: 'dumb', process_name: 'DUMB API' }), 'dumb-bridge.svg')
+  assert.equal(serviceBrandSlug({ config_key: 'dumb_api_service', process_name: 'DUMB API' }), 'dumb-bridge.svg')
+  assert.equal(serviceBrandSlug({ config_key: 'dumb_frontend', process_name: 'DUMB Frontend' }), 'dumb-bridge.svg')
 })
 
 test('every configured local brand logo exists in the public service-logo directory', () => {
@@ -24,8 +25,8 @@ test('every configured local brand logo exists in the public service-logo direct
   }
 })
 
-test('does not guess a logo for brands without a verified local source', () => {
-  for (const name of ['Zilean', 'Unmapped service']) {
+test('does not guess a logo for brands without a verified redistributable source', () => {
+  for (const name of ['MediaStorm', 'Zilean', 'Zurg', 'Phalanx DB', 'Unmapped service']) {
     assert.equal(serviceBrandUrl({ process_name: name }), '')
   }
 })

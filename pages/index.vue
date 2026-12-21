@@ -1013,31 +1013,31 @@ onUnmounted(() => {
             <span class="dashboard-command-hero__hint">See how your services connect</span>
           </div>
         </div>
-        <section class="dashboard-command-telemetry" aria-label="Current stack status">
-          <div class="dashboard-command-telemetry__status">
-            <span class="dashboard-command-telemetry__pulse" :data-state="dashboardLiveStatus.state" aria-hidden="true" />
-            <div>
-              <h2>Live bridge</h2>
-              <p role="status" aria-live="polite">{{ dashboardLiveStatus.label }}</p>
-            </div>
-          </div>
-          <dl class="dashboard-command-telemetry__stats">
-            <div>
-              <dt>Running</dt>
-              <dd>{{ stackSummary.running }}</dd>
-            </div>
-            <div>
-              <dt>Attention</dt>
-              <dd :data-attention="stackSummary.attention > 0">{{ stackSummary.attention }}</dd>
-            </div>
-            <div>
-              <dt>Enabled</dt>
-              <dd>{{ stackSummary.total }}</dd>
-            </div>
-          </dl>
-        </section>
       </div>
     </header>
+    <section class="dashboard-command-telemetry dashboard-command-telemetry--dock" aria-label="Current stack status">
+      <div class="dashboard-command-telemetry__status">
+        <span class="dashboard-command-telemetry__pulse" :data-state="dashboardLiveStatus.state" aria-hidden="true" />
+        <div>
+          <h2>Live bridge</h2>
+          <p role="status" aria-live="polite">{{ dashboardLiveStatus.label }}</p>
+        </div>
+      </div>
+      <dl class="dashboard-command-telemetry__stats">
+        <div>
+          <dt>Running</dt>
+          <dd>{{ stackSummary.running }}</dd>
+        </div>
+        <div>
+          <dt>Attention</dt>
+          <dd :data-attention="stackSummary.attention > 0">{{ stackSummary.attention }}</dd>
+        </div>
+        <div>
+          <dt>Enabled</dt>
+          <dd>{{ stackSummary.total }}</dd>
+        </div>
+      </dl>
+    </section>
     <SetupStatusPanel />
     <div
       v-if="mediaProtectionDecision"
@@ -1622,12 +1622,11 @@ onUnmounted(() => {
 }
 .dashboard-command-hero__identity .material-symbols-rounded { color: #67deea; font-size: 1.15rem; }
 .dashboard-command-hero__body {
-  display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(17rem, .8fr);
+  display: flex;
   align-items: center;
-  gap: clamp(1.25rem, 4cqi, 3rem);
+  min-height: 10rem;
 }
-.dashboard-command-hero__copy { min-width: 0; }
+.dashboard-command-hero__copy { width: min(66%, 48rem); min-width: 0; }
 .dashboard-command-hero .dashboard-title {
   max-width: 16ch;
   font-size: clamp(2.1rem, 4.7cqi, 3.8rem);
@@ -1682,6 +1681,22 @@ onUnmounted(() => {
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 6%), 0 12px 30px rgb(0 0 0 / 12%);
   backdrop-filter: blur(12px);
 }
+.dashboard-command-telemetry--dock {
+  display: grid;
+  grid-template-columns: minmax(12rem, .72fr) minmax(0, 1.28fr);
+  align-items: center;
+  gap: 1.2rem;
+  padding: .95rem clamp(1rem, 2.2cqi, 1.5rem);
+  border-radius: 1rem;
+  background:
+    linear-gradient(110deg, color-mix(in srgb, var(--app-surface) 94%, #17304a), color-mix(in srgb, var(--app-surface) 89%, #201c43));
+}
+.dashboard-command-telemetry--dock .dashboard-command-telemetry__stats {
+  margin: 0;
+  padding: 0 0 0 1.2rem;
+  border-top: 0;
+  border-left: 1px solid var(--app-border-soft);
+}
 .dashboard-command-telemetry__status { display: flex; align-items: center; gap: .75rem; }
 .dashboard-command-telemetry__pulse {
   width: .68rem;
@@ -1710,17 +1725,19 @@ onUnmounted(() => {
 .dashboard-command-telemetry__stats dd[data-attention='true'] { color: var(--app-warning); }
 .dashboard-command-hero :deep(.bridge-signal) {
   z-index: 0;
-  right: .6rem;
+  right: .8rem;
   bottom: .1rem;
-  width: min(52%, 33rem);
-  max-height: 72%;
-  opacity: .31;
+  top: auto;
+  width: min(43%, 33rem);
+  max-height: 68%;
+  opacity: .36;
 }
 @media (max-width: 52rem) {
-  .dashboard-command-hero__body { grid-template-columns: minmax(0, 1fr); align-items: start; }
-  .dashboard-command-hero__copy { max-width: 42rem; }
-  .dashboard-command-telemetry { max-width: 36rem; }
-  .dashboard-command-hero :deep(.bridge-signal) { width: 66%; max-height: 45%; opacity: .23; }
+  .dashboard-command-hero__body { align-items: flex-start; min-height: 9.5rem; }
+  .dashboard-command-hero__copy { width: min(78%, 42rem); }
+  .dashboard-command-telemetry--dock { grid-template-columns: minmax(0, 1fr); gap: .75rem; }
+  .dashboard-command-telemetry--dock .dashboard-command-telemetry__stats { padding: .75rem 0 0; border-top: 1px solid var(--app-border-soft); border-left: 0; }
+  .dashboard-command-hero :deep(.bridge-signal) { width: 55%; max-height: 48%; opacity: .26; }
 }
 @media (max-width: 38rem) {
   .dashboard-command-hero { gap: 1.3rem; }
@@ -1728,7 +1745,9 @@ onUnmounted(() => {
   .dashboard-command-hero__toolbar .dashboard-tools { width: 100%; justify-content: flex-start; }
   .dashboard-command-hero .dashboard-title { font-size: clamp(2rem, 11vw, 2.8rem); }
   .dashboard-command-hero__hint { flex-basis: 100%; }
-  .dashboard-command-hero :deep(.bridge-signal) { width: 76%; max-height: 35%; opacity: .16; }
+  .dashboard-command-hero__body { min-height: 0; padding-bottom: 5.2rem; }
+  .dashboard-command-hero__copy { width: 100%; }
+  .dashboard-command-hero :deep(.bridge-signal) { width: 58%; max-height: 5rem; opacity: .22; }
 }
 @media (prefers-reduced-motion: reduce) {
   .dashboard-map-link { transition: none; }

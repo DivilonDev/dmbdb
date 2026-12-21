@@ -4,9 +4,9 @@ export const SERVICE_BRAND_ICONS = Object.freeze({
   bazarr: 'bazarr.png', overseerr: 'seerr.svg', jellyseerr: 'seerr.svg', seerr: 'seerr.svg',
   qbittorrent: 'qbittorrent.svg', sabnzbd: 'sabnzbd.svg',
   audiobookshelf: 'audiobookshelf.svg', traefik_proxy_admin: 'traefikproxy.svg',
-  // DUMB's own logo belongs on its API and frontend tiles.
-  dumb: 'dumb-logo.png', dumb_api_service: 'dumb-logo.png', dumb_frontend: 'dumb-logo.png',
-  api_service: 'dumb-logo.png', frontend: 'dumb-logo.png',
+  // The API and frontend share DUMB's bridge/network identity mark.
+  dumb: 'dumb-bridge.svg', dumb_api: 'dumb-bridge.svg', dumb_api_service: 'dumb-bridge.svg', dumb_frontend: 'dumb-bridge.svg',
+  api_service: 'dumb-bridge.svg', frontend: 'dumb-bridge.svg',
   traefik: 'traefikproxy.svg', cloudflared: 'cloudflare.svg', authelia: 'authelia.svg',
   cli_debrid: 'cli-debrid.svg',
   decypharr: 'decypharr.png', infinidysk: 'infinidysk.svg',

@@ -3,6 +3,7 @@ import { useLocalStorage } from '@vueuse/core'
 import { useStatusStore } from '~/stores/status.js'
 import { useUiStore } from '~/stores/ui.js'
 import { orderServicesByPreference } from '~/helper/serviceOrder.js'
+import { serviceBrandUrl } from '~/helper/serviceBrands.js'
 import useService from '~/services/useService.js'
 
 const processesStore = useProcessesStore()
@@ -26,6 +27,7 @@ const savedViewNameDialog = ref(null)
 const savedViewName = ref('')
 const savedViewNameError = ref('')
 const serviceShortcuts = useLocalStorage('sidebar.serviceShortcuts', {})
+const failedServiceLogos = ref({})
 const paletteOpen = ref(false)
 const paletteQuery = ref('')
 const palette = ref(null)
@@ -165,6 +167,16 @@ const statusClass = (service) => {
   if (snapshot.status === 'running') return 'bg-emerald-400'
   if (snapshot.status === 'stopped') return 'bg-slate-500'
   return 'bg-slate-600'
+}
+
+const sidebarLogoUrl = (service) => {
+  const key = String(service?.config_key || service?.process_name || service?.name || '').toLowerCase()
+  return failedServiceLogos.value[key] ? '' : serviceBrandUrl(service)
+}
+
+const markSidebarLogoFailed = (service) => {
+  const key = String(service?.config_key || service?.process_name || service?.name || '').toLowerCase()
+  failedServiceLogos.value = { ...failedServiceLogos.value, [key]: true }
 }
 
 const saveCurrentView = () => {
@@ -435,9 +447,9 @@ watch([
 
 <template>
   <nav aria-label="Main"
-    class="app-sidebar h-full w-full border-r overflow-y-auto pb-8"
+    class="app-sidebar h-full w-full border-r overflow-y-auto flex flex-col"
   >
-    <div class="flex flex-col gap-2 px-3">
+    <div class="sidebar-scroll-content flex flex-col gap-2 px-3">
       <NuxtLink
         :to="{ name: 'index' }"
         class="sidebar-brand-link flex items-center gap-3"
@@ -459,29 +471,26 @@ watch([
         Find service
         <kbd aria-hidden="true">Ctrl K</kbd>
       </button>
-      <NuxtLink :to="{ name: 'index' }" exact-active-class="sidebar-service-link--active" class="nav-item" @click="closeSidebar">
-        <span class="material-symbols-rounded !text-[20px]" aria-hidden="true">space_dashboard</span>
-        Dashboard
-      </NuxtLink>
-      <button class="nav-item" type="button" role="switch" :aria-checked="minimalMode" @click="minimalMode = !minimalMode">
-        <span class="material-symbols-rounded !text-[20px]" aria-hidden="true">memory</span>
-        <span class="flex-1 text-left">Minimal mode</span>
-        <span class="text-[.68rem] text-slate-400">{{ minimalMode ? 'On' : 'Off' }}</span>
-      </button>
-      <NuxtLink :to="{ name: 'process-map' }" active-class="sidebar-service-link--active" class="nav-item" @click="closeSidebar">
-        <span class="material-symbols-rounded !text-[20px]" aria-hidden="true">device_hub</span>
-        Live service map
-      </NuxtLink>
-      <NuxtLink
-        v-if="aiAssistantSupported"
-        :to="{ name: 'ai' }"
-        class="nav-item" active-class="sidebar-service-link--active"
-        title="Open stack-wide AI diagnostics."
-        @click="closeSidebar"
-      >
-        <span aria-hidden="true" class="material-symbols-rounded !text-[20px]">psychology</span>
-        <span class="font-semibold">Stack AI Assist</span>
-      </NuxtLink>
+      <div class="sidebar-primary-nav" role="group" aria-label="Workspace">
+        <NuxtLink :to="{ name: 'index' }" exact-active-class="sidebar-service-link--active" class="nav-item" @click="closeSidebar">
+          <span class="material-symbols-rounded !text-[20px]" aria-hidden="true">space_dashboard</span>
+          Dashboard
+        </NuxtLink>
+        <NuxtLink :to="{ name: 'process-map' }" active-class="sidebar-service-link--active" class="nav-item" @click="closeSidebar">
+          <span class="material-symbols-rounded !text-[20px]" aria-hidden="true">device_hub</span>
+          Live service map
+        </NuxtLink>
+        <NuxtLink
+          v-if="aiAssistantSupported"
+          :to="{ name: 'ai' }"
+          class="nav-item" active-class="sidebar-service-link--active"
+          title="Open stack-wide AI diagnostics."
+          @click="closeSidebar"
+        >
+          <span aria-hidden="true" class="material-symbols-rounded !text-[20px]">psychology</span>
+          <span class="font-semibold">Stack AI Assist</span>
+        </NuxtLink>
+      </div>
 
       <div>
         <button class="nav-item group w-full" :aria-expanded="servicesDropdown" @click="toggleServicesDropdown">
@@ -493,8 +502,8 @@ watch([
         </button>
 
         <div v-if="servicesDropdown" class="px-2">
-          <div class="mb-2 rounded border border-slate-700/70">
-            <button class="w-full flex items-center justify-between px-2 py-1.5 text-xs text-slate-300 hover:bg-slate-800" :aria-expanded="toolsOpen" @click="toolsOpen = !toolsOpen">
+          <div class="sidebar-tools-panel">
+            <button class="sidebar-tools-trigger" :aria-expanded="toolsOpen" @click="toolsOpen = !toolsOpen">
               <span class="flex items-center gap-1">
                 <span aria-hidden="true" class="material-symbols-rounded !text-[14px]">tune</span>
                 <span>Sidebar tools</span>
@@ -502,56 +511,58 @@ watch([
               <span aria-hidden="true" class="material-symbols-rounded !text-[16px]">{{ toolsOpen ? 'expand_less' : 'expand_more' }}</span>
             </button>
 
-            <div v-if="toolsOpen" class="p-2 border-t border-slate-700/70">
-              <div class="grid grid-cols-2 gap-1 mb-2">
+            <div v-if="toolsOpen" class="sidebar-tools-content">
+              <div class="sidebar-filter-grid" role="group" aria-label="Filter services by state">
                 <button
                   v-for="item in quickFilterItems"
                   :key="item.key"
-                  class="rounded border px-2 py-1 text-[11px] text-left"
-                  :class="quickFilter === item.key ? 'border-sky-500/70 bg-sky-500/10 text-sky-200' : 'border-slate-700 text-slate-300 hover:bg-slate-800'"
+                  class="sidebar-filter-chip"
+                  :class="{ 'sidebar-filter-chip--active': quickFilter === item.key }"
                   :aria-pressed="quickFilter === item.key" @click="quickFilter = item.key"
                 >
                   {{ item.label }} ({{ item.count }})
                 </button>
               </div>
 
-              <div class="flex items-center justify-between py-1 text-sm text-gray-400">
-                <span>Show Disabled</span>
-                <input type="checkbox" aria-label="Show disabled" v-model="showAllServices" class="form-checkbox h-4 w-4 text-blue-500" />
-              </div>
-              <div class="flex items-center justify-between py-1 text-sm text-gray-400">
-                <span>Compact mode</span>
-                <input type="checkbox" aria-label="Compact mode" v-model="compactMode" class="form-checkbox h-4 w-4 text-blue-500" />
-              </div>
-              <div
-                class="flex items-center justify-between gap-3 py-1 text-sm text-gray-400"
-                title="Hide the sidebar after opening DUMB, Stack AI Assist, RTL, or a service."
-              >
-                <span>Auto-hide on navigation</span>
-                <input
-                  aria-label="Auto-hide on navigation" v-model="autoHideOnNavigation"
-                  type="checkbox"
-                  class="form-checkbox h-4 w-4 shrink-0 text-blue-500"
-                />
+              <div class="sidebar-control-list">
+                <label class="sidebar-control-row">
+                  <span>Show Disabled</span>
+                  <input type="checkbox" aria-label="Show disabled" v-model="showAllServices" class="sidebar-checkbox" />
+                </label>
+                <label class="sidebar-control-row">
+                  <span>Compact mode</span>
+                  <input type="checkbox" aria-label="Compact mode" v-model="compactMode" class="sidebar-checkbox" />
+                </label>
+                <label
+                  class="sidebar-control-row"
+                  title="Hide the sidebar after opening DUMB, Stack AI Assist, RTL, or a service."
+                >
+                  <span>Auto-hide on navigation</span>
+                  <input
+                    aria-label="Auto-hide on navigation" v-model="autoHideOnNavigation"
+                    type="checkbox"
+                    class="sidebar-checkbox"
+                  />
+                </label>
               </div>
 
-              <div class="rounded border border-slate-700/70 p-2 mt-2 space-y-2">
-                <div class="text-[11px] uppercase tracking-wide text-slate-500">Saved views</div>
+              <div class="sidebar-saved-views">
+                <div class="sidebar-saved-views__label">Saved views</div>
                 <select
                   v-model="activeSavedViewId" aria-label="Saved views"
-                  class="w-full rounded bg-slate-900 border border-slate-700 px-2 py-1 text-xs text-slate-200"
+                  class="sidebar-select"
                   @change="applySavedViewById(activeSavedViewId)"
                 >
                   <option value="">Select saved view</option>
                   <option v-for="view in savedViewsList" :key="view.id" :value="view.id">{{ view.name }}</option>
                 </select>
-                <div class="flex items-center gap-1">
-                  <button class="button-small border border-slate-50/20 hover:apply !py-1 !px-2 !gap-1" @click="saveCurrentView">
+                <div class="sidebar-saved-views__actions">
+                  <button class="sidebar-mini-button" @click="saveCurrentView">
                     <span class="material-symbols-rounded !text-[14px]">save</span>
                     <span>Save</span>
                   </button>
                   <button
-                    class="button-small border border-slate-50/20 hover:apply !py-1 !px-2 !gap-1"
+                    class="sidebar-mini-button"
                     :disabled="!activeSavedViewId"
                     @click="deleteActiveSavedView"
                   >
@@ -577,7 +588,7 @@ watch([
             :data-service-name="service.process_name"
             :to="{ name: 'services-serviceId', params: { serviceId: service.process_name } }"
             active-class="sidebar-service-link--active"
-            class="block px-2 rounded-lg hover:bg-slate-800"
+            class="sidebar-service-link"
             :class="[
               compactMode ? 'py-1 text-xs' : 'py-2 text-sm',
               { 'text-gray-500 italic': service?.config?.enabled !== true && service?.config?.enabled !== 'true' },
@@ -585,8 +596,12 @@ watch([
             @click="closeSidebar"
           >
             <span class="flex items-center justify-between gap-2">
-              <span class="flex items-center gap-2 min-w-0">
-                <span class="inline-block h-2 w-2 shrink-0 rounded-full" :class="statusClass(service)" aria-hidden="true"></span>
+              <span class="sidebar-service-link__identity">
+                <span class="sidebar-service-link__logo" aria-hidden="true">
+                  <img v-if="sidebarLogoUrl(service)" :src="sidebarLogoUrl(service)" alt="" loading="lazy" decoding="async" @error="markSidebarLogoFailed(service)" />
+                  <span v-else class="material-symbols-rounded">deployed_code</span>
+                </span>
+                <span class="sidebar-service-link__status" :class="statusClass(service)" aria-hidden="true"></span>
                 <span class="truncate">{{ service.process_name || service.name }}</span>
                 <span class="sr-only">{{ statusLabel(service) }}</span>
               </span>
@@ -611,11 +626,25 @@ watch([
           <span aria-hidden="true" :class="[logsDropdown ? 'rotate-180' : 'rotate-0']" class="material-symbols-rounded group-hover:scale-105 transform transition ease-in-out">expand_more</span>
         </button>
         <div v-if="logsDropdown" class="px-2">
-          <NuxtLink :to="{ name: 'rtl' }" active-class="sidebar-service-link--active" class="block px-2 py-1 hover:bg-slate-800 rounded-lg" @click="closeSidebar">
-            Logs
+          <NuxtLink :to="{ name: 'rtl' }" active-class="sidebar-service-link--active" class="sidebar-log-link" @click="closeSidebar">
+            <span class="material-symbols-rounded" aria-hidden="true">subject</span>
+            <span>Logs</span>
+            <span class="material-symbols-rounded sidebar-log-link__arrow" aria-hidden="true">arrow_forward</span>
           </NuxtLink>
         </div>
       </div>
+    </div>
+
+    <div class="sidebar-bottom-menu" role="group" aria-label="Preferences">
+      <div class="sidebar-bottom-menu__eyebrow">Preferences</div>
+      <button class="sidebar-preference-row" type="button" role="switch" :aria-checked="minimalMode" @click="minimalMode = !minimalMode">
+        <span class="sidebar-preference-row__icon material-symbols-rounded" aria-hidden="true">memory</span>
+        <span class="sidebar-preference-row__copy">
+          <span>Minimal mode</span>
+          <span class="sidebar-preference-row__hint">Reduce visual detail</span>
+        </span>
+        <span class="sidebar-switch" :data-on="minimalMode" aria-hidden="true"><span /></span>
+      </button>
     </div>
 
     <dialog ref="savedViewNameDialog" aria-labelledby="saved-view-name-title" class="saved-view-dialog dumb-menu" @click.self="savedViewNameDialog?.close()">
@@ -683,29 +712,48 @@ watch([
   font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
   scrollbar-width: thin;
   scroll-padding-top: 5.5rem;
+  border-color: color-mix(in srgb, var(--app-border) 72%, transparent);
+  background:
+    radial-gradient(ellipse at 18% 0%, color-mix(in srgb, var(--dashboard-signal) 7%, transparent), transparent 44%),
+    linear-gradient(180deg, var(--app-bg-soft), var(--app-bg) 56%);
 }
+.sidebar-scroll-content { padding-bottom: 1.25rem; }
 .sidebar-brand-link {
   position: sticky;
   top: 0;
   z-index: 1;
   background: var(--app-bg-soft);
-  height: 5rem;
+  height: 5.25rem;
   margin: 0 -.75rem;
-  padding-inline: 1.25rem 4rem;
+  padding-inline: 1.25rem 1rem;
   border-bottom: 1px solid var(--app-border-soft);
 }
+.sidebar-brand-link img { box-shadow: 0 0 0 1px color-mix(in srgb, var(--dashboard-signal) 28%, transparent), 0 0 1.25rem color-mix(in srgb, var(--dashboard-signal) 18%, transparent); }
 .sidebar-brand-caption { font-size: .75rem; color: var(--app-text-muted); }
+.palette-trigger {
+  min-height: 2.85rem;
+  padding-inline: .8rem;
+  border-color: color-mix(in srgb, var(--dashboard-signal) 22%, var(--app-border-soft));
+  border-radius: .82rem;
+  background: color-mix(in srgb, var(--app-surface) 75%, var(--app-bg));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 4%);
+}
+.palette-trigger > .material-symbols-rounded { color: var(--dashboard-signal); }
+.sidebar-primary-nav { display: grid; gap: .28rem; }
 .nav-item, .palette-trigger {
   display: flex;
   align-items: center;
   justify-content: flex-start;
   gap: .65rem;
-  min-height: 2.65rem;
-  padding: .5rem .75rem;
-  border-radius: .65rem;
+  min-height: 2.8rem;
+  padding: .55rem .8rem;
+  border: 1px solid transparent;
+  border-radius: .78rem;
   font-size: .9rem;
   font-weight: 600;
   color: var(--app-text-muted);
+  text-decoration: none;
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease, transform 150ms ease;
 }
 .palette-trigger {
   background: var(--app-bg);
@@ -722,12 +770,119 @@ watch([
   font: inherit;
   font-size: .7rem;
 }
-.nav-item:hover, .palette-trigger:hover { background: var(--app-surface); color: var(--app-text); }
+.nav-item:hover, .palette-trigger:hover { background: color-mix(in srgb, var(--dashboard-signal) 7%, var(--app-surface)); color: var(--app-text); border-color: color-mix(in srgb, var(--dashboard-signal) 18%, var(--app-border-soft)); }
 .app-sidebar .sidebar-service-link--active {
   color: var(--dashboard-signal);
-  background: color-mix(in srgb, var(--dashboard-signal) 10%, var(--app-bg));
-  box-shadow: inset 3px 0 var(--dashboard-signal);
+  background: color-mix(in srgb, var(--dashboard-signal) 12%, var(--app-surface));
+  border-color: color-mix(in srgb, var(--dashboard-signal) 25%, var(--app-border-soft));
+  box-shadow: inset 3px 0 var(--dashboard-signal), 0 5px 16px color-mix(in srgb, var(--dashboard-signal) 5%, transparent);
 }
+.sidebar-tools-panel {
+  margin: .25rem 0 .45rem;
+  overflow: hidden;
+  border: 1px solid var(--app-border-soft);
+  border-radius: .9rem;
+  background: color-mix(in srgb, var(--app-surface) 72%, transparent);
+}
+.sidebar-tools-trigger {
+  display: flex;
+  width: 100%;
+  min-height: 2.7rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: .7rem;
+  padding: .55rem .7rem;
+  color: var(--app-text-muted);
+  text-align: left;
+  font-size: .76rem;
+  font-weight: 650;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+.sidebar-tools-trigger:hover { background: color-mix(in srgb, var(--dashboard-signal) 7%, var(--app-surface)); color: var(--app-text); }
+.sidebar-tools-content { display: grid; gap: .72rem; padding: .7rem; border-top: 1px solid var(--app-border-soft); }
+.sidebar-filter-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .38rem; }
+.sidebar-filter-chip {
+  min-height: 2.05rem;
+  padding: .35rem .5rem;
+  border: 1px solid var(--app-border-soft);
+  border-radius: .62rem;
+  color: var(--app-text-muted);
+  background: color-mix(in srgb, var(--app-bg) 72%, transparent);
+  font-size: .68rem;
+  line-height: 1.25;
+  text-align: left;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+.sidebar-filter-chip:hover { border-color: color-mix(in srgb, var(--dashboard-signal) 42%, var(--app-border)); color: var(--app-text); }
+.sidebar-filter-chip--active { border-color: color-mix(in srgb, var(--dashboard-signal) 55%, var(--app-border)); background: color-mix(in srgb, var(--dashboard-signal) 12%, var(--app-surface)); color: var(--dashboard-signal); }
+.sidebar-control-list { display: grid; gap: .1rem; }
+.sidebar-control-row { display: flex; min-height: 2.3rem; align-items: center; justify-content: space-between; gap: .7rem; color: var(--app-text-muted); font-size: .76rem; cursor: pointer; }
+.sidebar-control-row:hover { color: var(--app-text); }
+.sidebar-checkbox { width: 1rem; height: 1rem; flex: none; accent-color: var(--dashboard-signal); }
+.sidebar-saved-views { display: grid; gap: .48rem; padding: .7rem; border: 1px solid var(--app-border-soft); border-radius: .75rem; background: color-mix(in srgb, var(--app-bg) 68%, transparent); }
+.sidebar-saved-views__label, .sidebar-bottom-menu__eyebrow { color: var(--app-text-faint); font-size: .62rem; font-weight: 750; letter-spacing: .12em; text-transform: uppercase; }
+.sidebar-select { width: 100%; min-width: 0; min-height: 2.35rem; padding: .4rem .55rem; border: 1px solid var(--app-border-soft); border-radius: .6rem; color: var(--app-text); background: var(--app-surface); font-size: .74rem; }
+.sidebar-saved-views__actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+.sidebar-mini-button { display: inline-flex; min-height: 2rem; align-items: center; gap: .35rem; padding: .35rem .55rem; border: 1px solid var(--app-border-soft); border-radius: .55rem; color: var(--app-text-muted); background: color-mix(in srgb, var(--app-surface) 84%, transparent); font-size: .7rem; transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease; }
+.sidebar-mini-button:hover:not(:disabled) { border-color: color-mix(in srgb, var(--dashboard-signal) 35%, var(--app-border)); color: var(--app-text); background: color-mix(in srgb, var(--dashboard-signal) 8%, var(--app-surface)); }
+.sidebar-mini-button:disabled { opacity: .42; cursor: not-allowed; }
+.sidebar-service-search { margin: .4rem 0 .55rem; min-height: 2.75rem; border-radius: .78rem; background: color-mix(in srgb, var(--app-bg) 85%, transparent); }
+.sidebar-service-search input { font-size: .8rem; }
+.sidebar-service-link {
+  display: flex;
+  min-height: 2.65rem;
+  align-items: center;
+  padding-inline: .6rem;
+  border: 1px solid transparent;
+  border-radius: .72rem;
+  color: var(--app-text-muted);
+  text-decoration: none;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.sidebar-service-link:hover { border-color: var(--app-border-soft); background: var(--app-surface); color: var(--app-text); }
+.sidebar-service-link__identity { display: flex; min-width: 0; width: 100%; align-items: center; gap: .48rem; }
+.sidebar-service-link__logo { display: grid; width: 1.7rem; height: 1.7rem; flex: none; place-items: center; overflow: hidden; border: 1px solid var(--app-border-soft); border-radius: .48rem; background: color-mix(in srgb, var(--dashboard-signal) 8%, var(--app-surface)); color: var(--dashboard-signal); }
+.sidebar-service-link__logo img { width: 1.12rem; height: 1.12rem; object-fit: contain; }
+.sidebar-service-link__logo .material-symbols-rounded { font-size: 1rem; }
+.sidebar-service-link__status { width: .43rem; height: .43rem; flex: none; border-radius: 50%; box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 11%, transparent); }
+.sidebar-service-link__identity > .truncate { font-size: .76rem; font-weight: 550; }
+.sidebar-log-link { display: flex; min-height: 2.45rem; align-items: center; gap: .55rem; padding: .5rem .65rem; border: 1px solid transparent; border-radius: .7rem; color: var(--app-text-muted); font-size: .8rem; text-decoration: none; transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease; }
+.sidebar-log-link:hover { border-color: var(--app-border-soft); background: var(--app-surface); color: var(--app-text); }
+.sidebar-log-link > .material-symbols-rounded:first-child { color: var(--dashboard-signal); font-size: 1.1rem; }
+.sidebar-log-link__arrow { margin-left: auto; opacity: .48; font-size: 1rem; }
+.sidebar-bottom-menu {
+  position: sticky;
+  z-index: 3;
+  bottom: 0;
+  margin-top: auto;
+  padding: .75rem .85rem calc(.75rem + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--app-border-soft);
+  background: color-mix(in srgb, var(--app-bg-soft) 95%, transparent);
+  backdrop-filter: blur(18px);
+}
+.sidebar-bottom-menu__eyebrow { margin: 0 .25rem .4rem; }
+.sidebar-preference-row {
+  display: flex;
+  width: 100%;
+  min-height: 3.35rem;
+  align-items: center;
+  gap: .65rem;
+  padding: .48rem .6rem;
+  border: 1px solid var(--app-border-soft);
+  border-radius: .82rem;
+  color: var(--app-text);
+  background: color-mix(in srgb, var(--app-surface) 88%, transparent);
+  text-align: left;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+.sidebar-preference-row:hover { border-color: color-mix(in srgb, var(--dashboard-signal) 36%, var(--app-border)); background: color-mix(in srgb, var(--dashboard-signal) 6%, var(--app-surface)); }
+.sidebar-preference-row__icon { display: grid; width: 2rem; height: 2rem; flex: none; place-items: center; border: 1px solid color-mix(in srgb, var(--dashboard-signal) 24%, var(--app-border)); border-radius: .62rem; color: var(--dashboard-signal); background: color-mix(in srgb, var(--dashboard-signal) 9%, var(--app-bg)); font-size: 1.08rem; }
+.sidebar-preference-row__copy { display: grid; min-width: 0; flex: 1; gap: .1rem; font-size: .76rem; font-weight: 650; }
+.sidebar-preference-row__hint { color: var(--app-text-faint); font-size: .64rem; font-weight: 400; }
+.sidebar-switch { display: flex; width: 2.1rem; height: 1.2rem; flex: none; align-items: center; padding: .14rem; border: 1px solid var(--app-border); border-radius: 999px; background: var(--app-bg); transition: background-color 150ms ease, border-color 150ms ease; }
+.sidebar-switch > span { width: .82rem; height: .82rem; border-radius: 50%; background: var(--app-text-faint); transition: transform 150ms ease, background-color 150ms ease; }
+.sidebar-switch[data-on='true'] { border-color: var(--dashboard-signal); background: color-mix(in srgb, var(--dashboard-signal) 28%, var(--app-bg)); }
+.sidebar-switch[data-on='true'] > span { transform: translateX(.85rem); background: var(--dashboard-signal); }
 .service-palette {
   margin: 10vh auto auto;
   width: min(36rem, 94vw);
@@ -754,5 +909,14 @@ watch([
   .service-palette[open] { animation: reveal .16s ease-out; }
   .nav-item, [data-service-name] { transition: background-color .15s, color .15s; }
   @keyframes reveal { from { opacity: 0; transform: translateY(-.5rem); } }
+}
+@media (max-width: 24rem) {
+  .sidebar-filter-grid { grid-template-columns: 1fr; }
+  .sidebar-brand-link { padding-inline: 1rem .7rem; }
+  .sidebar-bottom-menu { padding-inline: .65rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-sidebar *, .sidebar-switch > span { transition: none !important; }
+  .service-palette[open] { animation: none !important; }
 }
 </style>

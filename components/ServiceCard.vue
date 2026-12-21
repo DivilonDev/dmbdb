@@ -79,9 +79,29 @@ const serviceIcon = computed(() => {
 const serviceLogoFailed = ref(false)
 const serviceLogoUrl = computed(() => serviceLogoFailed.value ? '' : serviceBrandUrl(props.process))
 const serviceMotionKey = computed(() => normalizeName(props.process?.config_key || props.process?.process_name))
+const serviceMotionAccents = Object.freeze({
+  jellyfin: '#00a4dc', plex: '#e5a00d', emby: '#52b54b', silo: '#48d597',
+  audiobookshelf: '#f19b38', kavita: '#6650e8', navidrome: '#c945f3', kometa: '#e04a70',
+  pulsarr: '#ff4d8d', tautulli: '#ff6c5c', mediastorm: '#66d5f3',
+  sonarr: '#35c759', radarr: '#f18a32', lidarr: '#00b4f0', readarr: '#5eae53',
+  whisparr: '#f45e9a', prowlarr: '#e2b50e', bazarr: '#44a5f5', chaptarr: '#d975e8',
+  cleanuparr: '#84cc16', neutarr: '#38bdf8', seerr: '#9b7bf7', overseerr: '#9b7bf7',
+  zilean: '#e34d59', jackett: '#efb348', flaresolverr: '#f26836',
+  sabnzbd: '#198f50', qbittorrent: '#2f67ba', transmission: '#d84c3f', deluge: '#d5853c',
+  slskd: '#8f6df2', rclone: '#3f8cff',
+  riven: '#4f80ff', decypharr: '#19b9d1', infinidysk: '#38bdf8', altmount: '#35c5d6',
+  clidebrid: '#52bfff', aiostreams: '#9b7bf7', zurg: '#4f80ff', dumb: '#38bdf8',
+  dumbapi: '#38bdf8', dumbapiservice: '#38bdf8', dumbfrontend: '#22d3ee',
+  postgresql: '#336791', postgres: '#336791', redis: '#dc514a', mariadb: '#365d96',
+  mysql: '#00758f', pgadmin: '#e3523b', traefik: '#24a1c1', traefikproxyadmin: '#24a1c1',
+  cloudflare: '#f38020', cloudflared: '#f38020', authelia: '#ec6c2c', profilarr: '#a78bfa',
+  maintainerr: '#a78bfa',
+})
 const serviceMotionFamily = computed(() => {
   const key = serviceMotionKey.value
-  if (/^(jellyfin|plex|emby|silo|audiobookshelf|kavita|navidrome|kometa|pulsarr|tautulli)/.test(key)) return 'library'
+  if (/^(dumb|dmb)(api)?(service)?$/.test(key)) return 'bridge'
+  if (/^(dumbfrontend|dmbfrontend)$/.test(key)) return 'platform'
+  if (/^(jellyfin|plex|emby|silo|audiobookshelf|kavita|navidrome|kometa|pulsarr|tautulli|mediastorm)/.test(key)) return 'library'
   if (/^(sonarr|radarr|lidarr|readarr|whisparr|bazarr|chaptarr|cleanuparr|neutarr|seerr|overseerr|jellyseerr|maintainerr|profilarr)/.test(key)) return 'catalog'
   if (/^(prowlarr|zilean|flaresolverr|jackett)/.test(key)) return 'discovery'
   if (/^(sabnzbd|qbittorrent|transmission|deluge|aria2|slskd|rclone)/.test(key)) return 'transfer'
@@ -94,7 +114,17 @@ const serviceMotionStyle = computed(() => {
   const key = serviceMotionKey.value
   let hash = 0
   for (const char of key) hash = ((hash << 5) - hash + char.charCodeAt(0)) | 0
-  return { '--service-motion-delay': `${-(Math.abs(hash) % 18) / 10}s` }
+  const accent = Object.entries(serviceMotionAccents)
+    .sort(([a], [b]) => b.length - a.length)
+    .find(([name]) => key.startsWith(name))?.[1]
+  const familyAccents = {
+    library: '#38d7d0', catalog: '#8b8bff', discovery: '#38d7d0',
+    transfer: '#48d597', bridge: '#52bfff', data: '#f0b968', platform: '#a78bfa',
+  }
+  return {
+    '--service-motion-delay': `${-(Math.abs(hash) % 18) / 10}s`,
+    '--service-motion-accent': accent || familyAccents[serviceMotionFamily.value] || familyAccents.platform,
+  }
 })
 const showServiceControls = computed(() => !isApiService.value)
 const statusDotClass = computed(() => {
@@ -323,6 +353,7 @@ watch(() => props.process?.process_name, () => {
     :data-health-status="displayHealthStatus || 'unknown'"
     :data-service-motion="serviceMotionFamily"
     :data-service-motion-key="serviceMotionKey"
+    :style="serviceMotionStyle"
   >
     <button
       type="button"
@@ -332,7 +363,7 @@ watch(() => props.process?.process_name, () => {
     >
       <span class="service-tile__identity">
         <span class="service-tile__symbol" aria-hidden="true">
-          <span class="service-tile__motion" :style="serviceMotionStyle" />
+          <span class="service-tile__motion" />
           <img v-if="serviceLogoUrl" :src="serviceLogoUrl" alt="" loading="lazy" decoding="async" @error="serviceLogoFailed = true" />
           <span v-else class="material-symbols-rounded">{{ serviceIcon }}</span>
         </span>
