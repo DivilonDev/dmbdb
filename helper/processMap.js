@@ -76,15 +76,20 @@ export const buildProcessMapNodes = (processes = [], statusByName = new Map(), g
   return [...nodes.values()].sort((left, right) => left.label.localeCompare(right.label))
 }
 
-export const layoutProcessMapNodes = (nodes = []) => {
-  const rows = Math.ceil(nodes.length / PROCESS_MAP_COLUMNS)
+export const layoutProcessMapNodes = (nodes = [], options = {}) => {
+  const columns = Math.max(1, Number(options.columns) || PROCESS_MAP_COLUMNS)
+  const columnGap = Number(options.columnGap) || 266
+  const rowGap = Number(options.rowGap) || 116
+  const originX = Number(options.originX) || 150
+  const originY = Number(options.originY) || 337
+  const rows = Math.ceil(nodes.length / columns)
   const laidOutNodes = nodes.map((node, index) => {
-    const row = Math.floor(index / PROCESS_MAP_COLUMNS)
-    const column = index % PROCESS_MAP_COLUMNS
+    const row = Math.floor(index / columns)
+    const column = index % columns
     return {
       ...node,
-      x: 150 + column * 266,
-      y: 337 + row * 116,
+      x: originX + column * columnGap,
+      y: originY + row * rowGap,
       row,
     }
   })
@@ -99,8 +104,8 @@ export const layoutProcessMapNodes = (nodes = []) => {
   })
 
   return {
-    width: PROCESS_MAP_WIDTH,
-    height: Math.max(520, 272 + rows * 116),
+    width: Number(options.width) || PROCESS_MAP_WIDTH,
+    height: Number(options.height) || Math.max(520, 272 + rows * rowGap),
     nodes: laidOutNodes,
     busRows,
   }
@@ -109,17 +114,21 @@ export const layoutProcessMapNodes = (nodes = []) => {
 // DUMB reports dependency/provider → consumer. Keep the arrowhead outside the
 // consumer's 192 × 68 shell, even when both services occupy the same row.
 const dependencyPath = (from, to) => {
-  if (from.y === to.y) {
-    const y = from.y - 36
-    const bend = y - 16 - Math.abs(to.x - from.x) / 30
-    return `M ${from.x} ${y} C ${from.x} ${bend}, ${to.x} ${bend}, ${to.x} ${y}`
-  }
-  // Follow the gutter next to the target instead of cutting through other rows.
-  const dy = Math.sign(to.y - from.y)
-  const side = from.x > to.x ? 1 : -1
-  const gutter = to.x + side * 124
-  const lane = from.y + dy * 54
-  return `M ${from.x} ${from.y + dy * 34} V ${lane} H ${gutter} V ${to.y} H ${to.x + side * 98}`
+  const dx = to.x - from.x
+  const dy = to.y - from.y
+  const distance = Math.hypot(dx, dy) || 1
+  const ux = dx / distance
+  const uy = dy / distance
+  const cardHalfWidth = 101
+  const cardHalfHeight = 34
+  const startDistance = Math.min(cardHalfWidth / Math.max(Math.abs(ux), .001), cardHalfHeight / Math.max(Math.abs(uy), .001))
+  const endDistance = startDistance
+  const startX = from.x + ux * startDistance
+  const startY = from.y + uy * startDistance
+  const endX = to.x - ux * endDistance
+  const endY = to.y - uy * endDistance
+  const bend = Math.min(115, distance * .16) * (dx >= 0 ? 1 : -1)
+  return `M ${startX} ${startY} C ${startX + dx * .28} ${startY + bend}, ${endX - dx * .28} ${endY + bend}, ${endX} ${endY}`
 }
 
 export const buildProcessMapEdges = (edges = [], nodes = []) => {

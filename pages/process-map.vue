@@ -82,22 +82,55 @@ const layout = computed(() => {
     nodes: allMapNodes.value.filter(node => familyForNode(node).id === family.id),
   })).filter(group => group.nodes.length)
   const placedNodes = []
-  const lanes = []
-  let laneTop = 238
-  let rowOffset = 0
+  const width = 1760
+  const columns = 3
+  const columnGap = 230
+  const rowGap = 84
+  const panelWidth = 720
+  const maxRows = Math.max(1, ...grouped.map(group => Math.ceil(group.nodes.length / columns)))
+  const panelHeight = 100 + maxRows * rowGap
+  const height = Math.max(1120, panelHeight * 2 + 330)
+  const centerX = width / 2
+  const centerY = height / 2
+  const groups = grouped.map(({ family, nodes }) => {
+    const upper = family.id === 'violet' || family.id === 'amber'
+    const left = family.id === 'violet' || family.id === 'green'
+    const x = left ? 18 : width - 18 - panelWidth
+    const y = upper ? 24 : height - 24 - panelHeight
+    const anchorX = left ? x + panelWidth + 14 : x - 14
+    const anchorY = upper ? y + panelHeight + 14 : y - 14
+    const familyLayout = layoutProcessMapNodes(nodes, {
+      columns,
+      columnGap,
+      rowGap,
+      originX: x + 110,
+      originY: y + 120,
+      width,
+      height,
+    })
+    placedNodes.push(...familyLayout.nodes.map(node => ({ ...node, workflowId: family.id })))
+    const dx = anchorX - centerX
+    const dy = anchorY - centerY
+    const distance = Math.hypot(dx, dy) || 1
+    const startX = centerX + dx / distance * 78
+    const startY = centerY + dy / distance * 78
+    const controlX = (startX + anchorX) / 2 + dy / distance * 54
+    const controlY = (startY + anchorY) / 2 - dx / distance * 54
+    return {
+      id: family.id,
+      label: family.label,
+      x,
+      y,
+      width: panelWidth,
+      height: panelHeight,
+      count: nodes.length,
+      anchorX,
+      anchorY,
+      path: `M ${startX} ${startY} Q ${controlX} ${controlY} ${anchorX} ${anchorY}`,
+    }
+  })
 
-  for (const { family, nodes } of grouped) {
-    const familyLayout = layoutProcessMapNodes(nodes)
-    const rows = Math.ceil(nodes.length / 4)
-    const laneHeight = 160 + Math.max(0, rows - 1) * 116
-    const yOffset = laneTop + 100 - 337
-    lanes.push({ id: family.id, label: family.label, top: laneTop, height: laneHeight })
-    placedNodes.push(...familyLayout.nodes.map(node => ({ ...node, y: node.y + yOffset, row: node.row + rowOffset })))
-    laneTop += laneHeight + 16
-    rowOffset += rows
-  }
-
-  return { width: 1100, height: Math.max(520, laneTop + 8), nodes: placedNodes, lanes }
+  return { width, height, centerX, centerY, groups, nodes: placedNodes }
 })
 const visibleNodes = computed(() => {
   const query = searchQuery.value.trim().toLowerCase()
@@ -202,10 +235,10 @@ const signalLabels = {
 const edgeSignals = edge => (Array.isArray(edge?.signals) ? edge.signals : []).map(signal => signalLabels[signal] || signal)
 const edgeKindLabel = edge => edge?.strength === 'soft_linkage' ? 'Optional or documented link'
   : edge?.strength === 'hard_configured' ? 'Configured dependency' : 'Runtime dependency'
-const visibleLanes = computed(() => layout.value.lanes.map(lane => ({
-  ...lane,
-  visible: visibleNodes.value.some(node => familyForNode(node).id === lane.id),
-})).filter(lane => lane.visible))
+const visibleWorkflows = computed(() => layout.value.groups.map(group => ({
+  ...group,
+  nodes: visibleNodes.value.filter(node => node.workflowId === group.id),
+})).filter(group => group.nodes.length))
 const nodeIsActive = (node) => statusStore.status === 'connected'
   && ['running', 'starting'].includes(node?.state)
 const selectionAnnouncement = computed(() => selectedNode.value
@@ -477,7 +510,7 @@ onBeforeUnmount(() => {
         <header class="map-panel-heading">
           <div>
             <p class="map-eyebrow">NETWORK TOPOLOGY</p>
-            <h2>{{ minimalMode ? 'Light service list' : 'Service field' }}</h2>
+            <h2>{{ minimalMode ? 'Light service list' : 'Service workflows & dependencies' }}</h2>
           </div>
           <div class="map-panel-readout" aria-label="Visible map data">
             <span><strong>{{ visibleNodes.length }}</strong> visible nodes</span>
@@ -492,7 +525,7 @@ onBeforeUnmount(() => {
         </header>
         <div v-if="!minimalMode" class="map-mobile-view-toggle" role="group" aria-label="Map display">
           <button type="button" :aria-pressed="mapView === 'list'" @click="mapView = 'list'">Service list</button>
-          <button type="button" :aria-pressed="mapView === 'map'" @click="mapView = 'map'">Relationship map</button>
+          <button type="button" :aria-pressed="mapView === 'map'" @click="mapView = 'map'">Workflow map</button>
           <button type="button" :aria-pressed="mapView === 'dependencies'" @click="mapView = 'dependencies'">Dependency paths</button>
         </div>
         <div class="map-toolbar">
@@ -513,7 +546,7 @@ onBeforeUnmount(() => {
             </select>
           </label>
           <div v-if="!minimalMode" class="map-view-desktop" role="group" aria-label="Map view">
-            <button type="button" :aria-pressed="mapView === 'map'" @click="mapView = 'map'">Orbital map</button>
+            <button type="button" :aria-pressed="mapView === 'map'" @click="mapView = 'map'">Live topology</button>
             <button type="button" :aria-pressed="mapView === 'dependencies'" @click="mapView = 'dependencies'">Dependency paths</button>
             <button type="button" :aria-pressed="mapView === 'list'" @click="mapView = 'list'">List</button>
           </div>
@@ -576,10 +609,21 @@ onBeforeUnmount(() => {
             <rect x="0" y="0" :width="layout.width" :height="layout.height" rx="24" class="map-ground" />
             <rect x="0" y="0" :width="layout.width" :height="layout.height" rx="24" fill="url(#map-grid)" />
 
-            <g v-for="lane in visibleLanes" :key="`lane-${lane.id}`" class="family-lane" :class="`family-${lane.id}`" aria-hidden="true">
-              <rect x="26" :y="lane.top" width="1048" :height="lane.height" rx="18" class="family-lane-shell" />
-              <path d="M 48 0 H 148" :transform="`translate(0 ${lane.top + 31})`" class="family-lane-accent" />
-              <text x="48" :y="lane.top + 24" class="family-lane-label">{{ lane.label }}</text>
+            <g class="workflow-routes" :class="{ 'workflow-routes--live': statusStore.status === 'connected' }" aria-hidden="true">
+              <g v-for="group in visibleWorkflows" :key="`route-${group.id}`" :class="`family-${group.id}`">
+                <path :d="group.path" class="workflow-route-glow" />
+                <path :d="group.path" class="workflow-route" />
+                <circle :cx="group.anchorX" :cy="group.anchorY" r="9" class="workflow-gate-ring" />
+                <circle :cx="group.anchorX" :cy="group.anchorY" r="3" class="workflow-gate-core" />
+              </g>
+            </g>
+
+            <g v-for="group in visibleWorkflows" :key="`zone-${group.id}`" class="workflow-zone" :class="`family-${group.id}`" aria-hidden="true">
+              <rect :x="group.x" :y="group.y" :width="group.width" :height="group.height" rx="24" class="workflow-zone-shell" />
+              <path :d="`M ${group.x + 24} ${group.y + 55} H ${group.x + 140}`" class="workflow-zone-accent" />
+              <circle :cx="group.x + 26" :cy="group.y + 31" r="4" class="workflow-zone-beacon" />
+              <text :x="group.x + 40" :y="group.y + 36" class="workflow-zone-label">{{ group.label }}</text>
+              <text :x="group.x + group.width - 26" :y="group.y + 36" text-anchor="end" class="workflow-zone-count">{{ group.nodes.length }} SERVICES</text>
             </g>
 
             <g aria-hidden="true">
@@ -591,6 +635,16 @@ onBeforeUnmount(() => {
                 :class="[`edge-${edge.strength}`, { 'edge-live': edge.active && statusStore.status === 'connected', 'edge-selected': selectedProcessName && (edge.source === selectedProcessName || edge.target === selectedProcessName), 'edge-dimmed': selectedProcessName && edge.source !== selectedProcessName && edge.target !== selectedProcessName }]"
                 :marker-end="edge.strength === 'soft_linkage' ? 'url(#optional-arrow)' : edge.strength === 'hard_configured' ? 'url(#configured-arrow)' : 'url(#dependency-arrow)'"
               ><title>{{ edge.source }} → {{ edge.target }} · {{ edgeKindLabel(edge) }} · {{ edgeSignals(edge).join(' · ') || 'DUMB-reported link' }}</title></path>
+            </g>
+
+            <g class="bridge-core" :class="{ 'bridge-core--live': statusStore.status === 'connected' }" role="img" aria-label="DUMB control plane connected to the service workflows">
+              <circle :cx="layout.centerX" :cy="layout.centerY" r="100" class="bridge-core-aura" />
+              <circle :cx="layout.centerX" :cy="layout.centerY" r="86" class="bridge-core-ring bridge-core-ring--outer" />
+              <circle :cx="layout.centerX" :cy="layout.centerY" r="72" class="bridge-core-ring bridge-core-ring--inner" />
+              <circle :cx="layout.centerX" :cy="layout.centerY" r="58" class="bridge-core-shell" />
+              <image :x="layout.centerX - 37" :y="layout.centerY - 43" width="74" height="74" href="/images/service-logos/dumb-bridge.svg" preserveAspectRatio="xMidYMid meet" />
+              <text :x="layout.centerX" :y="layout.centerY + 43" text-anchor="middle" class="bridge-core-label">DUMB</text>
+              <text :x="layout.centerX" :y="layout.centerY + 59" text-anchor="middle" class="bridge-core-caption">LIVE CONTROL PLANE</text>
             </g>
 
             <g
@@ -669,6 +723,7 @@ onBeforeUnmount(() => {
               <span><i class="legend-dot state-running"></i>Running</span>
               <span><i class="legend-dot state-attention"></i>Needs attention</span>
               <span><i class="legend-dot state-stopped"></i>Stopped</span>
+              <span><i class="legend-line managed-line"></i>Managed by DUMB</span>
               <span><i class="legend-line hard-line"></i>Required dependency</span>
               <span><i class="legend-line soft-line"></i>Linked integration</span>
             </div>
@@ -1066,13 +1121,41 @@ onBeforeUnmount(() => {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
-.family-lane { --node-family: var(--orbital-cyan); }
-.family-lane.family-violet { --node-family: var(--orbital-violet); }
-.family-lane.family-amber { --node-family: var(--orbital-amber); }
-.family-lane.family-green { --node-family: var(--orbital-green); }
-.family-lane-shell { fill: color-mix(in srgb, var(--node-family) 3%, var(--app-surface)); stroke: color-mix(in srgb, var(--node-family) 20%, var(--app-border-soft)); stroke-width: 1; }
-.family-lane-accent { fill: none; stroke: var(--node-family); stroke-width: 2; stroke-linecap: round; opacity: .8; }
-.family-lane-label { fill: var(--node-family); font-size: 11px; font-weight: 750; letter-spacing: .11em; }
+.workflow-zone, .workflow-routes > g { --node-family: var(--orbital-cyan); }
+.workflow-zone.family-violet, .workflow-routes > g.family-violet { --node-family: var(--orbital-violet); }
+.workflow-zone.family-amber, .workflow-routes > g.family-amber { --node-family: var(--orbital-amber); }
+.workflow-zone.family-green, .workflow-routes > g.family-green { --node-family: var(--orbital-green); }
+.workflow-zone-shell { fill: color-mix(in srgb, var(--node-family) 4%, var(--app-panel-deep)); fill-opacity: .92; stroke: color-mix(in srgb, var(--node-family) 27%, var(--app-border-soft)); stroke-width: 1.2; }
+.workflow-zone-accent { fill: none; stroke: var(--node-family); stroke-width: 2; stroke-linecap: round; opacity: .86; }
+.workflow-zone-beacon { fill: var(--node-family); filter: drop-shadow(0 0 7px var(--node-family)); }
+.workflow-zone-label { fill: var(--node-family); font-size: 14px; font-weight: 750; letter-spacing: .045em; }
+.workflow-zone-count { fill: var(--app-text-faint); font-size: 9px; font-weight: 750; letter-spacing: .15em; }
+.workflow-route { fill: none; stroke: color-mix(in srgb, var(--node-family) 72%, white); stroke-width: 2.5; stroke-linecap: round; stroke-dasharray: 2 13; opacity: .68; }
+.workflow-route-glow { fill: none; stroke: var(--node-family); stroke-width: 8; stroke-linecap: round; opacity: .12; filter: drop-shadow(0 0 8px var(--node-family)); }
+.workflow-routes--live .workflow-route { animation: workflow-stream 2.8s linear infinite; }
+.workflow-routes--live .workflow-route-glow { animation: workflow-glow 3.2s ease-in-out infinite; }
+.workflow-gate-ring { fill: var(--app-panel-deep); stroke: var(--node-family); stroke-width: 2; filter: drop-shadow(0 0 6px var(--node-family)); }
+.workflow-gate-core { fill: var(--node-family); }
+.bridge-core { pointer-events: none; }
+.bridge-core-aura { fill: color-mix(in srgb, var(--orbital-cyan) 9%, transparent); stroke: color-mix(in srgb, var(--orbital-cyan) 36%, transparent); stroke-width: 1; }
+.bridge-core-ring { fill: none; stroke: var(--orbital-cyan); stroke-linecap: round; }
+.bridge-core-ring--outer { stroke-width: 1.4; stroke-dasharray: 34 15 7 15; opacity: .72; }
+.bridge-core-ring--inner { stroke: var(--orbital-violet); stroke-width: 1.2; stroke-dasharray: 8 8; opacity: .7; }
+.bridge-core-shell { fill: color-mix(in srgb, var(--app-surface) 86%, #07101f); stroke: color-mix(in srgb, var(--orbital-cyan) 74%, var(--app-border)); stroke-width: 1.5; filter: drop-shadow(0 0 22px color-mix(in srgb, var(--orbital-cyan) 25%, transparent)); }
+.bridge-core-label { fill: var(--app-text); font-size: 14px; font-weight: 850; letter-spacing: .17em; }
+.bridge-core-caption { fill: var(--orbital-cyan); font-size: 6.5px; font-weight: 750; letter-spacing: .17em; }
+.bridge-core--live .bridge-core-aura { animation: core-aura 3.6s ease-out infinite; }
+.bridge-core--live .bridge-core-ring--outer { animation: core-spin 25s linear infinite; transform-box: fill-box; transform-origin: center; }
+.bridge-core--live .bridge-core-ring--inner { animation: core-spin-reverse 17s linear infinite; transform-box: fill-box; transform-origin: center; }
+.managed-line { border-top-style: dashed; border-color: var(--orbital-cyan); }
+.process-map-svg { min-width: 1400px; }
+.map-canvas-scroll { background: radial-gradient(ellipse at 50% 50%, color-mix(in srgb, var(--orbital-cyan) 7%, transparent), transparent 42%); }
+.map-summary { grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); }
+@keyframes workflow-stream { to { stroke-dashoffset: -60; } }
+@keyframes workflow-glow { 0%, 100% { opacity: .08; } 50% { opacity: .22; } }
+@keyframes core-spin { to { transform: rotate(360deg); } }
+@keyframes core-spin-reverse { to { transform: rotate(-360deg); } }
+@keyframes core-aura { 0%, 100% { opacity: .45; transform: scale(.94); transform-box: fill-box; transform-origin: center; } 50% { opacity: .9; transform: scale(1.05); } }
 .map-activity { max-width: 1500px; margin: 1rem auto 0; padding: 1rem 1.1rem; border: 1px solid var(--app-border-soft); border-radius: 1rem; background: color-mix(in srgb, var(--app-surface) 94%, transparent); box-shadow: 0 16px 38px rgb(0 0 0 / 11%); }
 .activity-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-bottom: .75rem; border-bottom: 1px solid var(--app-border-soft); }
 .activity-heading .map-eyebrow { margin-bottom: .25rem; }
@@ -1124,13 +1207,29 @@ onBeforeUnmount(() => {
 :global([data-minimal-mode='true']) .process-map-page .mobile-node-copy strong { overflow: hidden; color: var(--app-text); font-size: .79rem; text-overflow: ellipsis; white-space: nowrap; }
 :global([data-minimal-mode='true']) .process-map-page .mobile-node-copy small, :global([data-minimal-mode='true']) .process-map-page .mobile-node-state { color: var(--app-text-faint); font-size: .67rem; }
 :global([data-minimal-mode='true']) .process-map-page .mobile-node-state { flex: none; }
+.map-summary { grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); }
+.activity-timeline { position: relative; display: flex; gap: .75rem; overflow-x: auto; margin: 1rem 0 0; padding: 0 0 .45rem; list-style: none; scrollbar-color: var(--app-border) transparent; }
+.activity-timeline::before { position: absolute; top: .36rem; right: .5rem; left: .5rem; height: 1px; background: linear-gradient(90deg, var(--orbital-cyan), color-mix(in srgb, var(--orbital-violet) 54%, transparent), transparent); content: ''; }
+.activity-event { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: .48rem .7rem; flex: 0 0 13rem; min-width: 0; padding: 1.2rem .75rem .65rem; border: 1px solid var(--app-border-soft); border-radius: .75rem; background: color-mix(in srgb, var(--app-bg) 58%, transparent); }
+.activity-event-marker { position: absolute; top: .1rem; left: .8rem; width: .56rem; height: .56rem; border: 2px solid var(--app-surface); border-radius: 50%; background: var(--orbital-cyan); box-shadow: 0 0 0 3px color-mix(in srgb, var(--orbital-cyan) 25%, transparent), 0 0 13px var(--orbital-cyan); }
+.activity-event-copy { grid-column: 1 / -1; }
+.activity-event-copy strong { font-size: .73rem; }
+.activity-event-copy span { font-size: .65rem; }
+.activity-event time { font-size: .61rem; }
+.activity-empty { padding: .8rem; border-left: 2px solid var(--orbital-cyan); background: color-mix(in srgb, var(--orbital-cyan) 5%, var(--app-bg)); }
+:global([data-appearance-theme='light']) .workflow-zone-shell { fill: color-mix(in srgb, var(--node-family) 5%, white); fill-opacity: .92; }
 @media (prefers-reduced-motion: reduce) { :global(.map-heading-bridge .bridge-pulse) { animation: none !important; } }
 @media (max-width: 760px) {
   .activity-heading { align-items: flex-start; flex-direction: column; }
-  .activity-timeline { grid-template-columns: 1fr; }
+  .activity-timeline { display: grid; grid-template-columns: 1fr; overflow: visible; }
+  .activity-timeline::before { bottom: .7rem; left: .28rem; width: 1px; height: auto; background: linear-gradient(var(--orbital-cyan), color-mix(in srgb, var(--orbital-violet) 54%, transparent)); }
   .activity-event { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .activity-event { flex-basis: auto; padding: .65rem .7rem .65rem 1.4rem; }
+  .activity-event-marker { top: .85rem; left: .05rem; }
+  .activity-event-copy { grid-column: auto; }
+  .process-map-svg { min-width: 1400px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .family-lane *, .activity-event-marker { animation: none !important; transition: none !important; }
+  .workflow-routes *, .bridge-core *, .activity-event-marker { animation: none !important; transition: none !important; }
 }
 </style>

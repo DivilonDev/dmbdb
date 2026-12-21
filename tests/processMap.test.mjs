@@ -65,12 +65,12 @@ test('maps unique dependency edges only when both services are visible', () => {
 
   assert.equal(edges.length, 1)
   assert.equal(edges[0].active, true)
-  assert.match(edges[0].path, /^M 150 301 C .*416 301$/)
+  assert.match(edges[0].path, /^M 251 337 C .*315 337$/)
 })
 
 test('the arrow runs from Seerr to Plex and stops outside the Plex shell', () => {
   const edge = { source: 'Seerr Main', target: 'Plex Media Server', strength: 'soft_linkage' }
   const nodes = [{ id: edge.source, x: 416, y: 453 }, { id: edge.target, x: 150, y: 337 }]
   const [link] = buildProcessMapEdges([edge], nodes)
-  assert.match(link.path, /^M 416 419 .*V 337 H 248$/)
+  assert.match(link.path, /^M [\d.]+ 419 C .*, [\d.]+ 371$/)
 })
