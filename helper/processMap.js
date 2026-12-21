@@ -127,8 +127,10 @@ const dependencyPath = (from, to) => {
   const startY = from.y + uy * startDistance
   const endX = to.x - ux * endDistance
   const endY = to.y - uy * endDistance
-  const bend = Math.min(115, distance * .16) * (dx >= 0 ? 1 : -1)
-  return `M ${startX} ${startY} C ${startX + dx * .28} ${startY + bend}, ${endX - dx * .28} ${endY + bend}, ${endX} ${endY}`
+  const bend = Math.min(115, distance * .16) * (String(from.id || '') < String(to.id || '') ? 1 : -1)
+  const curveX = -uy * bend
+  const curveY = ux * bend
+  return `M ${startX} ${startY} C ${startX + dx * .28 + curveX} ${startY + dy * .28 + curveY}, ${endX - dx * .28 + curveX} ${endY - dy * .28 + curveY}, ${endX} ${endY}`
 }
 
 export const buildProcessMapEdges = (edges = [], nodes = []) => {

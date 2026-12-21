@@ -27,6 +27,7 @@ const searchQuery = ref('')
 const showDisabled = ref(true)
 const scope = ref('all')
 const mapView = ref(defaultView.value === 'list' ? 'list' : 'map')
+const mapCanvasRef = ref(null)
 const graphCache = new Map()
 const GRAPH_CACHE_TTL_MS = 5 * 60 * 1000
 const GRAPH_CONCURRENCY = 4
@@ -235,7 +236,7 @@ const signalLabels = {
 const edgeSignals = edge => (Array.isArray(edge?.signals) ? edge.signals : []).map(signal => signalLabels[signal] || signal)
 const edgeKindLabel = edge => edge?.strength === 'soft_linkage' ? 'Optional or documented link'
   : edge?.strength === 'hard_configured' ? 'Configured dependency' : 'Runtime dependency'
-const visibleWorkflows = computed(() => layout.value.groups.map(group => ({
+const visibleFamilies = computed(() => layout.value.groups.map(group => ({
   ...group,
   nodes: visibleNodes.value.filter(node => node.workflowId === group.id),
 })).filter(group => group.nodes.length))
@@ -430,6 +431,13 @@ watch(minimalMode, (enabled) => {
   }
 })
 watch(defaultView, value => { mapView.value = value === 'list' ? 'list' : 'map' })
+watch([mapView, minimalMode], ([view, minimal]) => {
+  if (view !== 'map' || minimal) return
+  nextTick(() => {
+    const canvas = mapCanvasRef.value
+    if (canvas) canvas.scrollLeft = Math.max(0, (canvas.scrollWidth - canvas.clientWidth) / 2)
+  })
+}, { flush: 'post', immediate: true })
 watch(() => [...statusStore.statusByName.entries()].map(([name, snapshot]) => ({
   name,
   status: String(snapshot?.status || 'unknown'),
@@ -509,8 +517,8 @@ onBeforeUnmount(() => {
       <div class="map-panel">
         <header class="map-panel-heading">
           <div>
-            <p class="map-eyebrow">NETWORK TOPOLOGY</p>
-            <h2>{{ minimalMode ? 'Light service list' : 'Service workflows & dependencies' }}</h2>
+            <p class="map-eyebrow">SERVICE FAMILY TOPOLOGY</p>
+            <h2>{{ minimalMode ? 'Light service list' : 'Service families & dependencies' }}</h2>
           </div>
           <div class="map-panel-readout" aria-label="Visible map data">
             <span><strong>{{ visibleNodes.length }}</strong> visible nodes</span>
@@ -525,7 +533,7 @@ onBeforeUnmount(() => {
         </header>
         <div v-if="!minimalMode" class="map-mobile-view-toggle" role="group" aria-label="Map display">
           <button type="button" :aria-pressed="mapView === 'list'" @click="mapView = 'list'">Service list</button>
-          <button type="button" :aria-pressed="mapView === 'map'" @click="mapView = 'map'">Workflow map</button>
+          <button type="button" :aria-pressed="mapView === 'map'" @click="mapView = 'map'">Family map</button>
           <button type="button" :aria-pressed="mapView === 'dependencies'" @click="mapView = 'dependencies'">Dependency paths</button>
         </div>
         <div class="map-toolbar">
@@ -582,7 +590,7 @@ onBeforeUnmount(() => {
           @select="selectService"
         />
 
-        <div v-if="!minimalMode" class="map-canvas-scroll" :class="{ 'map-canvas-scroll--active': mapView === 'map' }" role="region" aria-label="Interactive map of all DUMB services">
+        <div v-if="!minimalMode" ref="mapCanvasRef" class="map-canvas-scroll" :class="{ 'map-canvas-scroll--active': mapView === 'map' }" role="region" aria-label="Interactive map of all DUMB services">
           <svg
             class="process-map-svg"
             :viewBox="`0 0 ${layout.width} ${layout.height}`"
@@ -590,7 +598,7 @@ onBeforeUnmount(() => {
             aria-labelledby="map-svg-title map-svg-description"
           >
             <title id="map-svg-title">DUMB live service network</title>
-            <desc id="map-svg-description">All configured services are grouped by role. Arrows show dependencies and integrations reported by DUMB. Select a service to inspect its real links.</desc>
+            <desc id="map-svg-description">Configured services are grouped by role. Dashed rays show DUMB-managed families; arrowed links are dependencies and integrations reported by DUMB. Select a service to inspect its real links.</desc>
             <defs>
               <pattern id="map-grid" width="36" height="36" patternUnits="userSpaceOnUse">
                 <path d="M 36 0 L 0 0 0 36" class="map-grid-line" fill="none" />
@@ -609,8 +617,8 @@ onBeforeUnmount(() => {
             <rect x="0" y="0" :width="layout.width" :height="layout.height" rx="24" class="map-ground" />
             <rect x="0" y="0" :width="layout.width" :height="layout.height" rx="24" fill="url(#map-grid)" />
 
-            <g class="workflow-routes" :class="{ 'workflow-routes--live': statusStore.status === 'connected' }" aria-hidden="true">
-              <g v-for="group in visibleWorkflows" :key="`route-${group.id}`" :class="`family-${group.id}`">
+            <g class="family-routes" aria-hidden="true">
+              <g v-for="group in visibleFamilies" :key="`route-${group.id}`" :class="`family-${group.id}`">
                 <path :d="group.path" class="workflow-route-glow" />
                 <path :d="group.path" class="workflow-route" />
                 <circle :cx="group.anchorX" :cy="group.anchorY" r="9" class="workflow-gate-ring" />
@@ -618,7 +626,7 @@ onBeforeUnmount(() => {
               </g>
             </g>
 
-            <g v-for="group in visibleWorkflows" :key="`zone-${group.id}`" class="workflow-zone" :class="`family-${group.id}`" aria-hidden="true">
+            <g v-for="group in visibleFamilies" :key="`zone-${group.id}`" class="family-zone" :class="`family-${group.id}`" aria-hidden="true">
               <rect :x="group.x" :y="group.y" :width="group.width" :height="group.height" rx="24" class="workflow-zone-shell" />
               <path :d="`M ${group.x + 24} ${group.y + 55} H ${group.x + 140}`" class="workflow-zone-accent" />
               <circle :cx="group.x + 26" :cy="group.y + 31" r="4" class="workflow-zone-beacon" />
@@ -637,7 +645,7 @@ onBeforeUnmount(() => {
               ><title>{{ edge.source }} → {{ edge.target }} · {{ edgeKindLabel(edge) }} · {{ edgeSignals(edge).join(' · ') || 'DUMB-reported link' }}</title></path>
             </g>
 
-            <g class="bridge-core" :class="{ 'bridge-core--live': statusStore.status === 'connected' }" role="img" aria-label="DUMB control plane connected to the service workflows">
+            <g class="bridge-core" :class="{ 'bridge-core--live': statusStore.status === 'connected' }" role="img" aria-label="DUMB control plane supervising the service families">
               <circle :cx="layout.centerX" :cy="layout.centerY" r="100" class="bridge-core-aura" />
               <circle :cx="layout.centerX" :cy="layout.centerY" r="86" class="bridge-core-ring bridge-core-ring--outer" />
               <circle :cx="layout.centerX" :cy="layout.centerY" r="72" class="bridge-core-ring bridge-core-ring--inner" />
@@ -1121,10 +1129,10 @@ onBeforeUnmount(() => {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
-.workflow-zone, .workflow-routes > g { --node-family: var(--orbital-cyan); }
-.workflow-zone.family-violet, .workflow-routes > g.family-violet { --node-family: var(--orbital-violet); }
-.workflow-zone.family-amber, .workflow-routes > g.family-amber { --node-family: var(--orbital-amber); }
-.workflow-zone.family-green, .workflow-routes > g.family-green { --node-family: var(--orbital-green); }
+.family-zone, .family-routes > g { --node-family: var(--orbital-cyan); }
+.family-zone.family-violet, .family-routes > g.family-violet { --node-family: var(--orbital-violet); }
+.family-zone.family-amber, .family-routes > g.family-amber { --node-family: var(--orbital-amber); }
+.family-zone.family-green, .family-routes > g.family-green { --node-family: var(--orbital-green); }
 .workflow-zone-shell { fill: color-mix(in srgb, var(--node-family) 4%, var(--app-panel-deep)); fill-opacity: .92; stroke: color-mix(in srgb, var(--node-family) 27%, var(--app-border-soft)); stroke-width: 1.2; }
 .workflow-zone-accent { fill: none; stroke: var(--node-family); stroke-width: 2; stroke-linecap: round; opacity: .86; }
 .workflow-zone-beacon { fill: var(--node-family); filter: drop-shadow(0 0 7px var(--node-family)); }
@@ -1132,8 +1140,6 @@ onBeforeUnmount(() => {
 .workflow-zone-count { fill: var(--app-text-faint); font-size: 9px; font-weight: 750; letter-spacing: .15em; }
 .workflow-route { fill: none; stroke: color-mix(in srgb, var(--node-family) 72%, white); stroke-width: 2.5; stroke-linecap: round; stroke-dasharray: 2 13; opacity: .68; }
 .workflow-route-glow { fill: none; stroke: var(--node-family); stroke-width: 8; stroke-linecap: round; opacity: .12; filter: drop-shadow(0 0 8px var(--node-family)); }
-.workflow-routes--live .workflow-route { animation: workflow-stream 2.8s linear infinite; }
-.workflow-routes--live .workflow-route-glow { animation: workflow-glow 3.2s ease-in-out infinite; }
 .workflow-gate-ring { fill: var(--app-panel-deep); stroke: var(--node-family); stroke-width: 2; filter: drop-shadow(0 0 6px var(--node-family)); }
 .workflow-gate-core { fill: var(--node-family); }
 .bridge-core { pointer-events: none; }
@@ -1151,8 +1157,6 @@ onBeforeUnmount(() => {
 .process-map-svg { min-width: 1400px; }
 .map-canvas-scroll { background: radial-gradient(ellipse at 50% 50%, color-mix(in srgb, var(--orbital-cyan) 7%, transparent), transparent 42%); }
 .map-summary { grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); }
-@keyframes workflow-stream { to { stroke-dashoffset: -60; } }
-@keyframes workflow-glow { 0%, 100% { opacity: .08; } 50% { opacity: .22; } }
 @keyframes core-spin { to { transform: rotate(360deg); } }
 @keyframes core-spin-reverse { to { transform: rotate(-360deg); } }
 @keyframes core-aura { 0%, 100% { opacity: .45; transform: scale(.94); transform-box: fill-box; transform-origin: center; } 50% { opacity: .9; transform: scale(1.05); } }
@@ -1230,6 +1234,6 @@ onBeforeUnmount(() => {
   .process-map-svg { min-width: 1400px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .workflow-routes *, .bridge-core *, .activity-event-marker { animation: none !important; transition: none !important; }
+  .family-routes *, .bridge-core *, .activity-event-marker { animation: none !important; transition: none !important; }
 }
 </style>
