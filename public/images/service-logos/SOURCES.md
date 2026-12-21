@@ -1,6 +1,6 @@
 # Service logo sources
 
-Brand images are served locally so the dashboard and live map do not depend on third-party image hosts. The logos remain the property of their respective projects; source repositories and reported project licenses are listed below. The Simple Icons assets are recolored to `#8b97ab` for contrast on DUMB's dark service tiles.
+Brand images are served locally so the dashboard and live map do not depend on third-party image hosts. The marks remain the property of their respective owners; sources and license status are recorded below where known. The Simple Icons assets are recolored to `#8b97ab` for contrast on DUMB's dark service tiles.
 
 ## Simple Icons (CC0-1.0)
 
@@ -55,4 +55,16 @@ Simple Icons license: [CC0-1.0](https://github.com/simple-icons/simple-icons/blo
 - `cli-debrid.svg` — original abstract terminal/download symbol created for this interface because no distinct redistributable CLI Debrid mark was available. It is a neutral utility icon, not an upstream brand asset.
 - `cli-battery.svg` — original battery-and-terminal symbol created for this interface; it is not an upstream brand asset.
 
-No logo is mapped for `MediaStorm`, `Zilean`, or `Zurg`: the MediaStorm upstream exposes icon files but has no repository license; Zilean has no standalone logo asset in its MIT-licensed repository; and Zurg has no logo asset with a redistributable license. `Phalanx DB` is an internal companion process without a separate verified mark. MariaDB, MySQL, Redis, and Transmission marks lack a verified per-icon redistribution license in the source checked for this change; slskd's upstream license includes additional branding terms. These entries keep the neutral fallback icon. NzbDAV is the former name of InfiniDysk and resolves to its already verified local mark.
+## Additional service marks with unverified permission
+
+These marks are included and mapped because the DUMB maintainer explicitly requested them despite the permission gaps. Their inclusion does not claim that DUMB has permission to redistribute them or that their trademarks are cleared.
+
+- `mediastorm.png` — upstream icon from [godver3/mediastorm](https://raw.githubusercontent.com/godver3/mediastorm/master/backend/handlers/static/icon-192.png); the repository API did not report a license.
+- `zilean.png` — upstream logo from [iPromKnight/zilean](https://raw.githubusercontent.com/iPromKnight/zilean/main/src/Zilean.ApiService/wwwroot/images/zilean-logo.png); the repository API did not report a license.
+- `zurg.png` — upstream icon from [debridmediamanager/zurg-site](https://raw.githubusercontent.com/debridmediamanager/zurg-site/main/public/icon-192.png); the repository API did not report a license.
+- `slskd.svg` — upstream icon from [slskd/slskd](https://raw.githubusercontent.com/slskd/slskd/master/etc/icon.svg). The repository declares AGPL-3.0 and adds separate brand and redistribution terms; those terms were not independently assessed here.
+- `transmission.svg` — upstream icon from [transmission/transmission](https://raw.githubusercontent.com/transmission/transmission/main/icons/hicolor_apps_scalable_transmission.svg); the repository API did not report a license.
+- `mariadb.svg`, `mysql.svg`, and `redis.svg` — marks from [Simple Icons](https://github.com/simple-icons/simple-icons), whose repository declares CC0-1.0; this does not independently clear the underlying brand and trademark rights.
+- `phalanx-db.svg` — local themed database mark without source or license metadata embedded in the file. It is not claimed to be an official Phalanx DB logo.
+
+NzbDAV is the former name of InfiniDysk and resolves to its already verified local mark. FlareSolverr uses the upstream PNG listed above; an additional local SVG is not mapped. The local gradient files `mediastorm.svg`, `zilean.svg`, and `zurg.svg` are not mapped; their upstream originals above are used instead.
