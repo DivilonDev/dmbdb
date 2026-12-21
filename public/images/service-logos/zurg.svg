@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="portal" x1="12" y1="10" x2="53" y2="54" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#57E6D1"/>
+      <stop offset="1" stop-color="#668FFF"/>
+    </linearGradient>
+  </defs>
+  <path d="M10 52V34C10 22 20 12 32 12s22 10 22 22v18" stroke="url(#portal)" stroke-width="3" stroke-linecap="round"/>
+  <path d="M17 52V35c0-8 7-15 15-15s15 7 15 15v17" stroke="url(#portal)" stroke-opacity=".42" stroke-width="2"/>
+  <path d="M21 27h22L22 39h21" stroke="#D4F8FF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M7 53h50" stroke="#57E6D1" stroke-opacity=".5" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="32" cy="8" r="2" fill="#668FFF"/>
+</svg>
