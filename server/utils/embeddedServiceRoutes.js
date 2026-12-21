@@ -124,6 +124,45 @@ const DUMB_CLEANUPARR_API_PREFIXES = [
   '/api/preferences/cleanuparr-migration',
   '/api/preferences/cleanuparr-native-signin',
 ]
+
+const DUMB_PROCESS_API_PATHS = new Set([
+  '/api/process/',
+  '/api/process/service-status',
+  '/api/process/processes',
+  '/api/process/start-service',
+  '/api/process/stop-service',
+  '/api/process/restart-service',
+  '/api/process/start-core-service',
+  '/api/process/core-services',
+  '/api/process/dependency-graph',
+  '/api/process/dependency-graph/all',
+  '/api/process/optional-services',
+  '/api/process/capabilities',
+  '/api/process/startup-status',
+  '/api/process/startup-status/recheck',
+  '/api/process/runtime-log-level',
+  '/api/process/update-status',
+  '/api/process/update-notices',
+  '/api/process/update-check',
+  '/api/process/update-install',
+  '/api/process/auto-update/reschedule',
+  '/api/process/symlink-backup-status',
+  '/api/process/symlink-backup-manifests',
+  '/api/process/symlink-manifest-files',
+  '/api/process/symlink-backup/reschedule',
+  '/api/process/symlink-repair',
+  '/api/process/symlink-repair-async',
+  '/api/process/symlink-manifest/backup',
+  '/api/process/symlink-manifest/backup-async',
+  '/api/process/symlink-job-status',
+  '/api/process/symlink-job-latest',
+  '/api/process/symlink-manifest/restore',
+  '/api/process/symlink-manifest/restore-async',
+  '/api/process/symlink-manifest/compare',
+])
+
+export const isDumbProcessApiPath = (pathname) => DUMB_PROCESS_API_PATHS.has(pathname)
+
 export const isDumbCleanuparrApiPath = (url) => {
   if (typeof url !== 'string') return false
   const pathname = url.split(/[?#]/, 1)[0]

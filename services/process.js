@@ -132,6 +132,12 @@ export const processRepository = () => ({
     })
     return data
   },
+  async getDependencyGraphAll(scope = 'runtime') {
+    const { data } = await axios.get('/api/process/dependency-graph/all', {
+      params: { scope }
+    })
+    return data
+  },
   async fetchMetricsSnapshot() {
     const { data } = await axios.get('/api/metrics')
     return data

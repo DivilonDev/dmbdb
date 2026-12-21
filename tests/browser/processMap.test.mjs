@@ -8,27 +8,70 @@ import { buildVueComponentHarness } from '../support/vueComponentHarness.mjs'
 const source = await readFile(new URL('../../pages/process-map.vue', import.meta.url), 'utf8')
 const styles = parse(source).descriptor.styles.map(style => style.content).join('\n')
 const bundle = await buildVueComponentHarness(`
-  import { createApp, ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
+  import { createApp, ref, computed, reactive, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
   import ProcessMap from '~/pages/process-map.vue'
   Object.assign(globalThis, { ref, computed, watch, onMounted, onBeforeUnmount, nextTick })
   globalThis.requests = []
+  globalThis.pendingInventoryLoads = []
+  globalThis.fixtureProcessList = [
+    { process_name: 'Seerr Main', config_key: 'seerr', enabled: true },
+    { process_name: 'Plex Media Server', config_key: 'plex', enabled: true },
+    { process_name: 'Archive', config_key: 'storage', enabled: false },
+  ]
+  const initiallyLoaded = window.processMapTestOptions?.processesLoaded ?? true
+  globalThis.processMapProcesses = reactive({
+    processesLoaded: initiallyLoaded,
+    processesLoading: false,
+    processesLoadError: false,
+    processLoadCount: 0,
+    processesList: initiallyLoaded ? globalThis.fixtureProcessList : [],
+    get getProcessesList() { return this.processesList },
+    async getProcesses() {
+      this.processLoadCount += 1
+      this.processesLoading = true
+      this.processesLoadError = false
+      if (window.deferNextInventory) {
+        return new Promise(resolve => globalThis.pendingInventoryLoads.push(() => {
+          this.processesList = globalThis.fixtureProcessList
+          this.processesLoading = false
+          this.processesLoaded = true
+          resolve(this.processesList)
+        }))
+      }
+      await Promise.resolve()
+      this.processesList = globalThis.fixtureProcessList
+      this.processesLoading = false
+      this.processesLoaded = true
+      return this.processesList
+    },
+  })
+  globalThis.completeInventoryRefresh = () => globalThis.pendingInventoryLoads.shift()?.()
+  globalThis.processMapStatus = reactive({
+    status: 'connected',
+    hasSnapshot: true,
+    fallbackStatus: 'live',
+    installationPaused: false,
+    statusByName: new Map([
+      ['Seerr Main', { status: 'running' }],
+      ['Plex Media Server', { status: 'running' }],
+      ['Archive', { status: 'stopped' }],
+    ]),
+    statusForService(service) { return this.statusByName.get(service?.process_name) || {} },
+  })
   createApp(ProcessMap).mount('#app')
 `, { modules: {
-  '~/stores/processes.js': `export const useProcessesStore = () => ({
-    processesLoaded: true,
-    getProcesses: async () => {},
-    getProcessesList: [
-      { process_name: 'Seerr Main', config_key: 'seerr', enabled: true },
-      { process_name: 'Plex Media Server', config_key: 'plex', enabled: true },
-      { process_name: 'Archive', config_key: 'storage', enabled: false },
-    ],
-  })`,
-  '~/stores/status.js': `export const useStatusStore = () => ({
-    status: 'connected', statusForService: service => ({ status: service.enabled ? 'running' : 'stopped' }),
-  })`,
+  '~/stores/processes.js': `export const useProcessesStore = () => globalThis.processMapProcesses`,
+  '~/stores/status.js': `export const useStatusStore = () => globalThis.processMapStatus`,
   '~/services/useService.js': `export default () => ({ processService: {
     getDependencyGraph: name => new Promise((resolve, reject) => {
-      globalThis.requests.push({ name, resolve, reject })
+      globalThis.requests.push({ name, scope: 'all', resolve, reject })
+    }),
+    getDependencyGraphAll: scope => new Promise((resolve, reject) => {
+      const request = { name: '__system__', scope, resolve, reject }
+      globalThis.requests.push(request)
+      if (window.processMapTestOptions?.globalGraph404) {
+        queueMicrotask(() => reject({ response: { status: 404 }, message: 'Not Found' }))
+      }
     }),
   } })`,
 } })
@@ -36,6 +79,22 @@ const bundle = await buildVueComponentHarness(`
 const seerrGraph = {
   nodes: [{ id: 'Seerr Main' }, { id: 'Plex Media Server' }, { id: 'Remote provider' }],
   edges: [{ source: 'Seerr Main', target: 'Plex Media Server', strength: 'soft_linkage' }],
+  updated_at: '2026-12-20T07:00:00Z',
+}
+
+const systemGraph = {
+  nodes: [
+    { id: 'Seerr Main', key: 'seerr', state: 'running' },
+    { id: 'Plex Media Server', key: 'plex', state: 'running' },
+    { id: 'Archive', key: 'storage', state: 'stopped' },
+    { id: 'Remote provider', key: 'remote', state: 'idle' },
+  ],
+  edges: [
+    { source: 'Seerr Main', target: 'Plex Media Server', strength: 'soft_linkage' },
+    { source: 'Seerr Main', target: 'Archive', strength: 'hard_runtime' },
+    { source: 'Plex Media Server', target: 'Remote provider', strength: 'hard_configured' },
+  ],
+  statuses: { 'Seerr Main': 'running', 'Plex Media Server': 'running' },
   updated_at: '2026-12-20T07:00:00Z',
 }
 
@@ -50,22 +109,43 @@ async function respond(page, index, expectedName, graph) {
   }, { index, graph })
 }
 
-async function openMap(t, mobile = false) {
+async function openMap(t, mobile = false, options = {}) {
   const browser = await chromium.launch({ headless: true })
   t.after(() => browser.close())
   const page = await browser.newPage({
     viewport: { width: mobile ? 375 : 1440, height: 900 }, hasTouch: mobile, reducedMotion: 'reduce',
   })
   page.setDefaultTimeout(5000)
+  await page.addInitScript(({ deferInventory, processesLoaded, globalGraph404 }) => {
+    window.deferNextInventory = deferInventory
+    window.processMapTestOptions = { processesLoaded, globalGraph404 }
+  }, {
+    deferInventory: options.deferInventory === true,
+    processesLoaded: options.processesLoaded ?? true,
+    globalGraph404: options.globalGraph404 === true,
+  })
   await page.route('**/*', route => route.fulfill({
     contentType: 'text/html', body: '<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div id="app"></div>',
   }))
   await page.goto('http://fixture.invalid/process-map')
   await page.addStyleTag({ content: styles })
   await page.addScriptTag({ content: bundle, type: 'module' })
-  await page.waitForFunction(() => window.requests?.length === 1)
-  await respond(page, 0, 'Seerr Main', seerrGraph)
-  await page.locator('.dependency-edge').waitFor({ state: 'attached' })
+  if (options.deferInventory) return page
+  await page.waitForFunction(() => window.requests?.length >= 1)
+  if (options.globalGraph404) {
+    await page.getByText(/does not support the full system map yet/).waitFor()
+    await page.waitForFunction(() => window.requests?.length === 2)
+    await respond(page, 1, 'Seerr Main', seerrGraph)
+    return page
+  }
+  await respond(page, 0, '__system__', systemGraph)
+  if (options.mode !== 'system') {
+    await page.getByRole('button', { name: 'Focused service' }).click()
+    await page.waitForFunction(() => window.requests?.length === 2)
+    await respond(page, 1, 'Seerr Main', seerrGraph)
+    await page.evaluate(() => { window.requests = [window.requests.at(-1)] })
+  }
+  await page.locator('.dependency-edge').first().waitFor({ state: 'attached' })
   return page
 }
 
@@ -181,6 +261,94 @@ test('retries a failed stale relationship refresh when the page regains focus ag
     updated_at: '2026-12-20T08:00:00Z',
   })
   await page.getByText(/Seerr Main\s*→\s*uses\s*Archive/).waitFor()
+})
+
+test('shows initial inventory loading and enables a manual inventory refresh when ready', async t => {
+  const page = await openMap(t, false, { deferInventory: true, processesLoaded: false })
+  await page.getByText('Loading the service inventory.').waitFor()
+  const loadingButton = page.getByRole('button', { name: 'Loading services…' })
+  assert.equal(await loadingButton.isDisabled(), true)
+  assert.equal(await page.locator('.summary-cell:first-child .summary-number').innerText(), '0')
+  assert.equal(await page.getByText('No services are configured yet.').count(), 0)
+
+  await page.evaluate(() => window.completeInventoryRefresh())
+  await page.waitForFunction(() => window.requests?.length === 1)
+  await respond(page, 0, '__system__', systemGraph)
+  assert.equal(await page.getByRole('button', { name: 'Refresh inventory' }).isEnabled(), true)
+  assert.equal(await page.getByRole('button', { name: /^Seerr Main/ }).count(), 1)
+})
+
+test('System is the primary view and renders all dependency edges from the aggregate graph', async t => {
+  const page = await openMap(t, false, { mode: 'system' })
+  assert.equal(await page.getByRole('button', { name: 'System', exact: true }).getAttribute('aria-pressed'), 'true')
+  assert.equal(await page.getByRole('button', { name: 'Focused service' }).getAttribute('aria-pressed'), 'false')
+  assert.equal(await page.evaluate(() => window.requests[0].scope), 'all')
+  assert.equal(await page.locator('.dependency-edge').count(), 3)
+
+  await page.getByRole('button', { name: /^Plex Media Server/ }).click()
+  assert.equal(await page.locator('.dependency-edge').count(), 3)
+  assert.match(await page.getByRole('list', { name: 'Visible relationships' }).textContent(), /Plex Media Server\s*→\s*uses\s*Remote provider/)
+  assert.equal(await page.evaluate(() => window.requests.length), 1)
+})
+
+test('falls back to focused service relationships when the aggregate endpoint returns 404', async t => {
+  const page = await openMap(t, false, { globalGraph404: true, mode: 'system' })
+  await page.getByText(/does not support the full system map yet/).waitFor()
+  assert.equal(await page.getByRole('button', { name: 'Focused service' }).getAttribute('aria-pressed'), 'true')
+  assert.equal(await page.getByRole('button', { name: 'System', exact: true }).getAttribute('aria-pressed'), 'false')
+  assert.equal(await page.locator('.dependency-edge').count(), 1)
+  assert.match(await page.getByRole('list', { name: 'Visible relationships' }).textContent(), /Seerr Main\s*→\s*uses\s*Plex Media Server/)
+  assert.equal(await page.getByRole('button', { name: 'Retry System view' }).isVisible(), true)
+})
+
+test('manual inventory refresh keeps the last loaded services visible while loading', async t => {
+  const page = await openMap(t)
+  await page.evaluate(() => { window.deferNextInventory = true })
+
+  await page.getByRole('button', { name: 'Refresh inventory' }).click()
+  await page.getByText('Refreshing the service inventory; the last loaded list remains visible.').waitFor()
+  const loadingButton = page.getByRole('button', { name: 'Refreshing services…' })
+  assert.equal(await loadingButton.isDisabled(), true)
+  assert.equal(await page.locator('.service-node').count(), 4)
+  assert.equal(await page.evaluate(() => window.processMapProcesses.processLoadCount), 2)
+
+  await page.evaluate(() => window.completeInventoryRefresh())
+  assert.equal(await page.getByRole('button', { name: 'Refresh inventory' }).isEnabled(), true)
+  assert.equal(await page.locator('.service-node').count(), 4)
+})
+
+test('marks retained service status as stale when live updates disconnect', async t => {
+  const page = await openMap(t)
+  await page.evaluate(() => Object.assign(window.processMapStatus, {
+    status: 'connecting',
+    hasSnapshot: false,
+    fallbackStatus: 'waiting',
+  }))
+
+  await page.getByText('Reconnecting to live status; showing last-known statuses that may be stale.').waitFor()
+  await page.evaluate(() => Object.assign(window.processMapStatus, {
+    status: 'disconnected',
+    hasSnapshot: false,
+    fallbackStatus: 'error',
+  }))
+
+  await page.getByText('Live status unavailable; showing last-known statuses, which may be stale.').waitFor()
+  assert.match(await page.getByRole('button', { name: /^Seerr Main/ }).getAttribute('aria-label'), /Running/)
+  assert.equal(await page.locator('.summary-running .summary-number').innerText(), '2')
+})
+
+test('explains when a filter hides the selected service and can clear filters', async t => {
+  const page = await openMap(t)
+  const filter = page.getByRole('searchbox', { name: 'Filter services' })
+  await filter.fill('plex')
+
+  await page.getByText('Seerr Main is hidden by the current filters.').waitFor()
+  assert.equal(await page.locator('.service-node').count(), 1)
+  assert.equal(await page.locator('.inspector-title h2').innerText(), 'Seerr Main')
+  await page.getByRole('button', { name: 'Clear filters' }).click()
+  assert.equal(await filter.inputValue(), '')
+  assert.equal(await page.getByText('Seerr Main is hidden by the current filters.').count(), 0)
+  assert.equal(await page.locator('.service-node').count(), 4)
 })
 
 test('mobile list supports filtering, empty results and touch selection', async t => {
