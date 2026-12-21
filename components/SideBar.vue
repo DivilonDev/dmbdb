@@ -49,9 +49,6 @@ watch(paletteOpen, open => {
   }
 })
 watch(paletteQuery, () => { paletteCursor.value = 0 })
-watch(paletteItems, items => {
-  if (paletteCursor.value >= items.length) paletteCursor.value = Math.max(0, items.length - 1)
-})
 const pendingShortcutProcess = ref('')
 const sidebarPrefsHydrating = ref(true)
 const aiAssistantSupported = ref(false)
@@ -107,10 +104,15 @@ const scheduleSidebarPreferencesSave = () => {
 const allServices = computed(() => processesStore.getProcessesList || [])
 const availableUpdateCount = computed(() => dashboardInstallableNames(dashboardUpdateRows.value).length)
 
-const openUpdatesFromSidebar = () => {
+const openUpdatesFromSidebar = async () => {
+  if (router.currentRoute.value.name !== 'index') await router.push({ name: 'index' })
   dashboardUpdatesPanelOpen.value = true
-  if (router.currentRoute.value.name !== 'index') router.push({ name: 'index' })
   closeSidebar()
+  await nextTick()
+  document.getElementById('dashboard-updates')?.scrollIntoView({
+    behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+    block: 'start',
+  })
 }
 
 const baseServices = computed(() => {
@@ -176,6 +178,9 @@ const paletteItems = computed(() => {
   return (allServices.value || [])
     .filter((service) => matchesSearch(service, needle))
     .slice(0, 30)
+})
+watch(paletteItems, items => {
+  if (paletteCursor.value >= items.length) paletteCursor.value = Math.max(0, items.length - 1)
 })
 
 const statusClass = (service) => {

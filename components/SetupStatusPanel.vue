@@ -150,7 +150,7 @@ async function operate({ action, operation, values: suppliedValues }) {
       <button v-if="canDismiss" type="button" class="dumb-button text-sm" :disabled="visibility.saving" :title="visibility.mode === 'server' ? `Hide this saved checklist for ${visibility.scopeLabel}. Reopen it in Settings → Onboarding.` : 'Hide this saved checklist in this browser. Reopen it in Settings → Onboarding.'" data-setup-dismiss @click="visibility.dismiss(setup.run)">{{ visibility.mode === 'server' ? "Don't show this checklist again" : "Don't show again on this browser" }}</button>
     </div>
     <p v-if="visibility.error" role="alert" class="text-sm text-amber-200">{{ visibility.error }}</p>
-    <p v-else-if="visibility.syncError" role="alert" class="text-sm text-amber-200">Checklist preferences could not be synchronized. {{ visibility.syncError }} The checklist remains available.</p>
+    <p v-else-if="visibility.syncError" role="alert" class="text-sm text-amber-200">Saved checklist visibility settings could not sync. {{ visibility.syncError }} The checklist and task progress remain available; retry only affects saved hide or reminder choices.</p>
     <p v-if="visibility.positionError" role="alert" class="text-sm text-amber-200">{{ visibility.positionError }}</p>
       <button v-if="visibility.syncError" type="button" class="dumb-button" :disabled="visibility.saving" @click="visibility.load(setup.run, { force: true })">Retry checklist preferences</button>
     <p v-if="setup.run" class="flex flex-wrap gap-x-3 gap-y-1 text-sm text-gray-200" data-setup-summary>
