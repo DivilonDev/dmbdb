@@ -1,6 +1,6 @@
 # Service logo sources
 
-Brand images are served locally so the dashboard and live map do not depend on third-party image hosts. The logos remain the property of their respective projects; source repositories and reported project licenses are listed below. The Simple Icons assets are recolored to `#8b97ab` for contrast on DUMB's dark service tiles.
+Brand images are served locally so the dashboard and live map do not depend on third-party image hosts. The marks remain the property of their respective owners; sources and license status are recorded below where known. The Simple Icons assets are recolored to `#8b97ab` for contrast on DUMB's dark service tiles.
 
 ## Simple Icons (CC0-1.0)
 
@@ -44,11 +44,27 @@ Simple Icons license: [CC0-1.0](https://github.com/simple-icons/simple-icons/blo
 - `chaptarr.png` — [Chaptarr 128px icon](https://raw.githubusercontent.com/Chaptarr/chaptarr/develop/Logo/128.png) (GPL-3.0)
 - `silo.png` — [Silo app icon](https://raw.githubusercontent.com/Silo-Server/silo-server/main/assets/icon.png) (AGPL-3.0)
 - `pgadmin.png` — [pgAdmin 4 128px logo](https://raw.githubusercontent.com/pgadmin-org/pgadmin4/master/docs/en_US/images/logo-128.png) (PostgreSQL License; see the upstream [LICENSE](https://github.com/pgadmin-org/pgadmin4/blob/master/LICENSE))
+- `deluge.svg` — simplified Simple Icons mark derived from the [Deluge project logo](https://github.com/deluge-torrent/deluge/blob/0b5f45b486e8e974ba8a0b1d6e8edcd124fca62a/deluge/ui/data/pixmaps/deluge.svg) (GPL-3.0-only in Simple Icons metadata).
+- `flaresolverr.png` — [official FlareSolverr logo](https://raw.githubusercontent.com/FlareSolverr/FlareSolverr/master/resources/flaresolverr_logo.png) (MIT).
+- `whisparr.svg` — [official Whisparr logo](https://raw.githubusercontent.com/Whisparr/Whisparr/v2-develop/Logo/Whisparr.svg) (GPL-3.0).
 
 ## DUMB and local utility marks
 
 - `dumb-logo.png` — copy of the existing `../dumb-logo.png` DUMB project mark, placed here so service-card and map URLs use the same local logo path.
 - `dumb-bridge.svg` — original DUMB bridge-and-network mark created for the API and frontend service cards. It is not an upstream image.
 - `cli-debrid.svg` — original abstract terminal/download symbol created for this interface because no distinct redistributable CLI Debrid mark was available. It is a neutral utility icon, not an upstream brand asset.
+- `cli-battery.svg` — original battery-and-terminal symbol created for this interface; it is not an upstream brand asset.
 
-No logo is mapped for `MediaStorm`, `Zilean`, or `Zurg`: the MediaStorm upstream exposes icon files but has no repository license; Zilean has no standalone logo asset in its MIT-licensed repository; and Zurg has no logo asset with a redistributable license. `Phalanx DB` is an internal companion process without a separate verified mark. These entries keep the neutral fallback icon.
+## Additional service marks with unverified permission
+
+These marks are included and mapped because the DUMB maintainer explicitly requested them despite the permission gaps. Their inclusion does not claim that DUMB has permission to redistribute them or that their trademarks are cleared.
+
+- `mediastorm.png` — upstream icon from [godver3/mediastorm](https://raw.githubusercontent.com/godver3/mediastorm/master/backend/handlers/static/icon-192.png); the repository API did not report a license.
+- `zilean.png` — upstream logo from [iPromKnight/zilean](https://raw.githubusercontent.com/iPromKnight/zilean/main/src/Zilean.ApiService/wwwroot/images/zilean-logo.png); the repository API did not report a license.
+- `zurg.png` — upstream icon from [debridmediamanager/zurg-site](https://raw.githubusercontent.com/debridmediamanager/zurg-site/main/public/icon-192.png); the repository API did not report a license.
+- `slskd.svg` — upstream icon from [slskd/slskd](https://raw.githubusercontent.com/slskd/slskd/master/etc/icon.svg). The repository declares AGPL-3.0 and adds separate brand and redistribution terms; those terms were not independently assessed here.
+- `transmission.svg` — upstream icon from [transmission/transmission](https://raw.githubusercontent.com/transmission/transmission/main/icons/hicolor_apps_scalable_transmission.svg); the repository API did not report a license.
+- `mariadb.svg`, `mysql.svg`, and `redis.svg` — marks from [Simple Icons](https://github.com/simple-icons/simple-icons), whose repository declares CC0-1.0; this does not independently clear the underlying brand and trademark rights.
+- `phalanx-db.svg` — local themed database mark without source or license metadata embedded in the file. It is not claimed to be an official Phalanx DB logo.
+
+NzbDAV is the former name of InfiniDysk and resolves to its already verified local mark. FlareSolverr uses the upstream PNG listed above; an additional local SVG is not mapped. The local gradient files `mediastorm.svg`, `zilean.svg`, and `zurg.svg` are not mapped; their upstream originals above are used instead.
