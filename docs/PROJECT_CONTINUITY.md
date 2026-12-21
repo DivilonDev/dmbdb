@@ -27,12 +27,12 @@ Implementation pushed to `divicioso/dmbdb:dev` as `d14e5b7` on 2026-12-21:
 the page now uses the animated DUMB bridge in its header, keeps provider →
 consumer direction, retains DUMB's dependency signals per edge, highlights
 links around the selected service, and shows connected service groups computed
-only from reported edges. Visual review is still pending; the actual local
-browser is unavailable in this Work session. WSL deployment has not been
-verified: a read-only `wsl -d Ubuntu` Docker query timed out without returning
-container state, and no WSL container was changed.
+only from reported edges. The updated frontend is deployed in WSL at commit
+`a6a5b60`; direct HTTP checks for the dashboard and map return 200. Visual
+review is still pending because local browser interaction is unavailable in
+this Work session.
 
-### Minimal mode for low-resource machines — open
+### Minimal mode for low-resource machines — in progress
 
 - The sidebar toggle must visibly activate a genuinely lighter UI for Raspberry
   Pi and modest computers, not merely change its switch. The user repeated this
@@ -51,18 +51,15 @@ container state, and no WSL container was changed.
 - Verify both directions of the toggle, persistence across navigation/reload,
   and the visible/traffic effect before marking this complete.
 
-Implementation pushed to `divicioso/dmbdb:dev` as `d14e5b7` on 2026-12-21:
-the existing 30-second/no-health status configuration now replaces an
-already-open WebSocket; REST fallback follows the slower cadence; the shell
-reduces motion and card artwork; the map defaults to a compact service list and
-does not request the dependency graph until explicitly asked. Build succeeded
-using the project's Node 24 runtime and Mermaid 13.
-
-Additional structural dashboard/sidebar changes are now in the working tree:
-heavy cards and widgets are lazy-loaded, the dashboard switches to small status
-rows, and low-resource mode suppresses update polling and Split View. Build,
-commit, WSL redeployment, and toggle interaction review are pending for this
-change. Service-state updates can take up to 30 seconds in this mode.
+Code is pushed to `divicioso/dmbdb:dev` as `a6a5b60` on 2026-12-21 and deployed
+to the DUMB WSL image. It lazy-loads heavy dashboard widgets, switches to
+compact service rows with logo/state/control links, hides dashboard/sidebar
+extras, stops dashboard update polling, closes Split View, and retains the
+30-second status cadence and reduced-effects CSS. The Node 24 production build
+passed. The new image is healthy and direct requests to `/` and `/process-map`
+return HTTP 200. Service updates can take up to 30 seconds. Rendered toggle,
+reload persistence, and browser traffic review remain open; the browser is not
+available for interaction in this Work session.
 
 ### Remaining UI requests — open, verify individually
 
@@ -87,19 +84,17 @@ change. Service-state updates can take up to 30 seconds in this mode.
 - Update popup removed; the sidebar Updates action opens an in-page dashboard
   panel instead of a fixed overlay.
 - Frontend fork `divicioso/dmbdb:dev` and the current DUMB WSL image use frontend
-  commit `d14e5b7d60fb986f61fdc0a203f43f904e2aeacb` (before the new uncommitted
-  minimal-mode layout change).
+  commit `a6a5b60a01ecd188f1766ed3321e87b8c437731b`.
 - Current WSL Ubuntu container `DUMB` is running with health `healthy`, restart
   count 0, and a Node frontend listening on `0.0.0.0:3005`. Windows
   `Invoke-WebRequest` returned HTTP 200 for `http://127.0.0.1:3005/` and
-  `/process-map`; the saved frontend selector matches `d14e5b7`.
+  `/process-map`; the saved frontend selector matches `a6a5b60`.
 - With `network_mode: host`, an empty `docker inspect .NetworkSettings.Ports`
   is expected. The container health check can become healthy before frontend
   startup completes, so readiness should also check the frontend listener and
   API's running-process state after startup.
-- The structural minimal-mode changes above are not yet in this image. The
-  actual local browser still has no visual/interaction review evidence; HTTP
-  status and build output are not a rendered review.
+- The actual local browser still has no visual/interaction review evidence;
+  HTTP status and build output are not a rendered review.
 
 ## Resume protocol
 
