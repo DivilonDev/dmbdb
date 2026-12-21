@@ -142,6 +142,9 @@ async function operate({ action, operation, values: suppliedValues }) {
           <span class="text-sm font-normal text-cyan-200">{{ panelOpen ? 'Hide' : 'Show' }}</span>
         </button>
       </h2>
+      <button v-if="setup.run && summary.remaining && !panelOpen" type="button" class="dumb-button text-sm" data-setup-recheck-collapsed :disabled="setup.loading || setup.running || !!setup.actionBusy || installationPaused" title="Read-only check of saved setup against current services" @click="refreshWalkthrough()">
+        {{ setup.actionBusy === 'recheck' ? 'Checking setup…' : 'Recheck setup' }}
+      </button>
       <span v-if="setup.run" class="dumb-badge dumb-badge--signal" role="status">{{ setupRunVerificationLabel(setup.run) }}</span>
       <button v-if="canDismiss && visibility.mode === 'server'" type="button" class="dumb-button text-sm" :disabled="visibility.saving" data-setup-snooze @click="visibility.snooze(setup.run)">Remind me tomorrow</button>
       <button v-if="canDismiss" type="button" class="dumb-button text-sm" :disabled="visibility.saving" :title="visibility.mode === 'server' ? `Hide this saved checklist for ${visibility.scopeLabel}. Reopen it in Settings → Onboarding.` : 'Hide this saved checklist in this browser. Reopen it in Settings → Onboarding.'" data-setup-dismiss @click="visibility.dismiss(setup.run)">{{ visibility.mode === 'server' ? "Don't show this checklist again" : "Don't show again on this browser" }}</button>
