@@ -590,7 +590,7 @@ watch([
             active-class="sidebar-service-link--active"
             class="sidebar-service-link"
             :class="[
-              compactMode ? 'py-1 text-xs' : 'py-2 text-sm',
+              { 'sidebar-service-link--compact': compactMode },
               { 'text-gray-500 italic': service?.config?.enabled !== true && service?.config?.enabled !== 'true' },
             ]"
             @click="closeSidebar"
@@ -832,6 +832,7 @@ watch([
   display: flex;
   min-height: 2.65rem;
   align-items: center;
+  padding-block: .4rem;
   padding-inline: .6rem;
   border: 1px solid transparent;
   border-radius: .72rem;
@@ -846,6 +847,12 @@ watch([
 .sidebar-service-link__logo .material-symbols-rounded { font-size: 1rem; }
 .sidebar-service-link__status { width: .43rem; height: .43rem; flex: none; border-radius: 50%; box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 11%, transparent); }
 .sidebar-service-link__identity > .truncate { font-size: .76rem; font-weight: 550; }
+.sidebar-service-link--compact { min-height: 1.95rem; padding-block: .2rem; }
+.sidebar-service-link--compact .sidebar-service-link__identity { gap: .38rem; }
+.sidebar-service-link--compact .sidebar-service-link__logo { width: 1.32rem; height: 1.32rem; border-radius: .38rem; }
+.sidebar-service-link--compact .sidebar-service-link__logo img { width: .9rem; height: .9rem; }
+.sidebar-service-link--compact .sidebar-service-link__logo .material-symbols-rounded { font-size: .85rem; }
+.sidebar-service-link--compact .sidebar-service-link__identity > .truncate { font-size: .68rem; }
 .sidebar-log-link { display: flex; min-height: 2.45rem; align-items: center; gap: .55rem; padding: .5rem .65rem; border: 1px solid transparent; border-radius: .7rem; color: var(--app-text-muted); font-size: .8rem; text-decoration: none; transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease; }
 .sidebar-log-link:hover { border-color: var(--app-border-soft); background: var(--app-surface); color: var(--app-text); }
 .sidebar-log-link > .material-symbols-rounded:first-child { color: var(--dashboard-signal); font-size: 1.1rem; }

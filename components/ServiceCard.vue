@@ -99,8 +99,7 @@ const serviceMotionAccents = Object.freeze({
 })
 const serviceMotionFamily = computed(() => {
   const key = serviceMotionKey.value
-  if (/^(dumb|dmb)(api)?(service)?$/.test(key)) return 'bridge'
-  if (/^(dumbfrontend|dmbfrontend)$/.test(key)) return 'platform'
+  if (/^(dumb|dmb)(api|frontend)?(service)?$/.test(key)) return 'bridge'
   if (/^(jellyfin|plex|emby|silo|audiobookshelf|kavita|navidrome|kometa|pulsarr|tautulli|mediastorm)/.test(key)) return 'library'
   if (/^(sonarr|radarr|lidarr|readarr|whisparr|bazarr|chaptarr|cleanuparr|neutarr|seerr|overseerr|jellyseerr|maintainerr|profilarr)/.test(key)) return 'catalog'
   if (/^(prowlarr|zilean|flaresolverr|jackett)/.test(key)) return 'discovery'

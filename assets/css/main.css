@@ -1180,6 +1180,94 @@ html, body { min-height: 100%; width: 100%; }
     transform-origin: left center;
     opacity: .38;
 }
+.service-tile[data-service-motion='catalog'][data-service-motion-key='radarr']::after {
+    top: -9%;
+    right: 7%;
+    width: min(12%, 4.25rem);
+    height: 118%;
+    aspect-ratio: auto;
+    border: 1px solid color-mix(in srgb, var(--service-motion-accent) 34%, transparent);
+    border-radius: .35rem;
+    background:
+        linear-gradient(90deg, transparent 16%, color-mix(in srgb, var(--service-motion-accent) 32%, transparent) 17% 21%, transparent 22% 78%, color-mix(in srgb, var(--service-motion-accent) 32%, transparent) 79% 83%, transparent 84%),
+        repeating-linear-gradient(to bottom, transparent 0 13%, color-mix(in srgb, var(--service-motion-accent) 24%, transparent) 14% 17%, transparent 18% 28%);
+    opacity: .34;
+}
+.service-tile[data-service-motion='catalog'][data-service-motion-key='sonarr']::after {
+    top: 12%;
+    right: 5%;
+    width: min(19%, 6.5rem);
+    height: 74%;
+    aspect-ratio: auto;
+    border: 1px solid color-mix(in srgb, var(--service-motion-accent) 32%, transparent);
+    border-radius: .42rem;
+    background:
+        linear-gradient(90deg, transparent 0 8%, color-mix(in srgb, var(--service-motion-accent) 42%, transparent) 9% 12%, transparent 13%),
+        repeating-linear-gradient(to bottom, color-mix(in srgb, var(--service-motion-accent) 11%, transparent) 0 22%, transparent 23% 29%);
+    opacity: .32;
+}
+.service-tile[data-service-motion='catalog'][data-service-motion-key='lidarr']::after {
+    top: 18%;
+    right: 5%;
+    width: min(22%, 7rem);
+    height: 64%;
+    aspect-ratio: auto;
+    border: 0;
+    border-radius: .25rem;
+    background:
+        linear-gradient(to top, transparent 0 38%, color-mix(in srgb, var(--service-motion-accent) 35%, transparent) 39% 61%, transparent 62%) 0 0 / 12% 100%,
+        linear-gradient(to top, transparent 0 20%, color-mix(in srgb, var(--service-motion-accent) 35%, transparent) 21% 79%, transparent 80%) 17% 0 / 12% 100%,
+        linear-gradient(to top, transparent 0 8%, color-mix(in srgb, var(--service-motion-accent) 35%, transparent) 9% 91%, transparent 92%) 34% 0 / 12% 100%,
+        linear-gradient(to top, transparent 0 29%, color-mix(in srgb, var(--service-motion-accent) 35%, transparent) 30% 70%, transparent 71%) 51% 0 / 12% 100%,
+        linear-gradient(to top, transparent 0 42%, color-mix(in srgb, var(--service-motion-accent) 35%, transparent) 43% 57%, transparent 58%) 68% 0 / 12% 100%,
+        linear-gradient(to top, transparent 0 15%, color-mix(in srgb, var(--service-motion-accent) 35%, transparent) 16% 84%, transparent 85%) 85% 0 / 12% 100%;
+    background-repeat: no-repeat;
+    opacity: .42;
+}
+.service-tile[data-service-motion='transfer'][data-service-motion-key='qbittorrent']::after {
+    top: 13%;
+    right: 6%;
+    width: min(20%, 6.5rem);
+    height: 74%;
+    aspect-ratio: auto;
+    border: 0;
+    border-radius: 0;
+    background:
+        radial-gradient(circle at 12% 20%, var(--service-motion-accent) 0 2px, transparent 3px),
+        radial-gradient(circle at 78% 16%, var(--service-motion-accent) 0 2px, transparent 3px),
+        radial-gradient(circle at 53% 52%, var(--service-motion-accent) 0 2.5px, transparent 3.5px),
+        radial-gradient(circle at 18% 80%, var(--service-motion-accent) 0 2px, transparent 3px),
+        radial-gradient(circle at 88% 78%, var(--service-motion-accent) 0 2px, transparent 3px),
+        linear-gradient(26deg, transparent 49%, color-mix(in srgb, var(--service-motion-accent) 38%, transparent) 50% 51%, transparent 52%),
+        linear-gradient(145deg, transparent 49%, color-mix(in srgb, var(--service-motion-accent) 30%, transparent) 50% 51%, transparent 52%);
+    opacity: .42;
+}
+.service-tile[data-service-motion='transfer'][data-service-motion-key='sabnzbd']::after {
+    top: 20%;
+    right: 8%;
+    width: min(12%, 4rem);
+    aspect-ratio: 1;
+    border: 0;
+    border-radius: 0;
+    background:
+        linear-gradient(90deg, transparent 48%, color-mix(in srgb, var(--service-motion-accent) 42%, transparent) 49% 51%, transparent 52%),
+        linear-gradient(30deg, transparent 48%, color-mix(in srgb, var(--service-motion-accent) 38%, transparent) 49% 51%, transparent 52%),
+        linear-gradient(150deg, transparent 48%, color-mix(in srgb, var(--service-motion-accent) 38%, transparent) 49% 51%, transparent 52%);
+    clip-path: polygon(50% 0, 100% 26%, 100% 74%, 50% 100%, 0 74%, 0 26%);
+    opacity: .4;
+}
+.service-tile[data-service-motion='discovery'][data-service-motion-key='prowlarr']::after {
+    top: 10%;
+    right: 6%;
+    width: min(17%, 5.5rem);
+    aspect-ratio: 1;
+    border: 1px solid color-mix(in srgb, var(--service-motion-accent) 32%, transparent);
+    border-radius: 50%;
+    background:
+        radial-gradient(circle, transparent 0 25%, color-mix(in srgb, var(--service-motion-accent) 18%, transparent) 26% 27%, transparent 28% 50%, color-mix(in srgb, var(--service-motion-accent) 24%, transparent) 51% 52%, transparent 53%),
+        conic-gradient(from 25deg, transparent 0 75%, color-mix(in srgb, var(--service-motion-accent) 38%, transparent) 82%, transparent 92%);
+    opacity: .38;
+}
 
 @media (prefers-reduced-motion: no-preference) {
     .service-tile[data-service-motion='library'] { --service-motion-accent: #38d7d0; }
@@ -1480,7 +1568,7 @@ html, body { min-height: 100%; width: 100%; }
         opacity: .38;
     }
 
-    /* DUMB, its frontend, and gateway tools: a softly rotating control halo. */
+    /* Generic platform services: a softly rotating control halo. */
     .service-tile[data-service-motion='platform'] .service-tile__motion::before {
         border-radius: 50%;
         border-style: dashed;
@@ -1494,7 +1582,41 @@ html, body { min-height: 100%; width: 100%; }
         opacity: .46;
     }
 
+    /* A few high-traffic services use a more literal role signature. These
+       remain static geometry unless motion is allowed; only transform/opacity
+       animate so card count does not add repaint-heavy effects. */
+    .service-tile[data-service-motion-key='radarr']::after {
+        animation: service-tile-film-advance 5.2s ease-in-out infinite;
+        animation-delay: var(--service-motion-delay, 0s);
+    }
+    .service-tile[data-service-motion-key='sonarr']::after {
+        animation: service-tile-episode-stack 5.8s ease-in-out infinite;
+        animation-delay: var(--service-motion-delay, 0s);
+    }
+    .service-tile[data-service-motion-key='lidarr']::after {
+        animation: service-tile-waveform-rise 3.6s ease-in-out infinite;
+        animation-delay: var(--service-motion-delay, 0s);
+    }
+    .service-tile[data-service-motion-key='qbittorrent']::after {
+        animation: service-tile-peer-pulse 3.8s ease-in-out infinite;
+        animation-delay: var(--service-motion-delay, 0s);
+    }
+    .service-tile[data-service-motion-key='sabnzbd']::after {
+        animation: service-tile-package-drop 3.4s ease-in-out infinite;
+        animation-delay: var(--service-motion-delay, 0s);
+    }
+    .service-tile[data-service-motion-key='prowlarr']::after {
+        animation: service-tile-indexer-sweep 7s linear infinite;
+        animation-delay: var(--service-motion-delay, 0s);
+    }
+
     @keyframes service-tile-media-ring { 0%, 100% { opacity: .26; transform: scale(.78); } 55% { opacity: .92; transform: scale(1.12); } }
+    @keyframes service-tile-film-advance { 0%, 100% { opacity: .24; transform: translateY(-7px); } 50% { opacity: .52; transform: translateY(7px); } }
+    @keyframes service-tile-episode-stack { 0%, 100% { opacity: .22; transform: translateX(4px) scale(.96); } 50% { opacity: .5; transform: translateX(-3px) scale(1.01); } }
+    @keyframes service-tile-waveform-rise { 0%, 100% { opacity: .28; transform: scaleY(.83); } 50% { opacity: .58; transform: scaleY(1.08); } }
+    @keyframes service-tile-peer-pulse { 0%, 100% { opacity: .24; transform: scale(.94); } 50% { opacity: .6; transform: scale(1.04); } }
+    @keyframes service-tile-package-drop { 0%, 100% { opacity: .24; transform: translateY(-5px); } 55% { opacity: .56; transform: translateY(5px); } }
+    @keyframes service-tile-indexer-sweep { to { opacity: .55; transform: rotate(360deg); } }
     @keyframes service-tile-book-breathe { 0%, 100% { opacity: .48; transform: scaleY(.95); } 50% { opacity: .92; transform: scaleY(1.03); } }
     @keyframes service-tile-book-page-turn { 0%, 22%, 100% { opacity: .72; transform: perspective(5rem) rotateY(0); } 48% { opacity: .92; transform: perspective(5rem) rotateY(-150deg); } 66% { opacity: .3; transform: perspective(5rem) rotateY(-178deg); } 82% { opacity: .56; transform: perspective(5rem) rotateY(-14deg); } }
     @keyframes service-tile-card-aura { 0%, 100% { opacity: .08; transform: scale(.985); } 50% { opacity: .22; transform: scale(1.015); } }
