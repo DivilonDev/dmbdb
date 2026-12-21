@@ -167,9 +167,7 @@ const minimalServiceStatus = (service) => {
   const state = unhealthy ? 'unhealthy'
     : ['degraded', 'starting'].includes(health) ? health
       : ['running', 'stopped', 'starting', 'idle', 'disabled'].includes(status) ? status : 'unknown'
-  const healthLabel = health === 'healthy' && state === 'running' ? ' · Healthy'
-    : state === 'degraded' ? ' · Degraded'
-      : ''
+  const healthLabel = health === 'healthy' && state === 'running' ? ' · Healthy' : ''
   return { state, label: `${labels[state]}${healthLabel}` }
 }
 const dashboardServiceHref = (service) => ({
