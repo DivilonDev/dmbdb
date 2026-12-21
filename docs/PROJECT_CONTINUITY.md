@@ -35,10 +35,16 @@ container state, and no WSL container was changed.
 ### Minimal mode for low-resource machines — open
 
 - The sidebar toggle must visibly activate a genuinely lighter UI for Raspberry
-  Pi and modest computers, not merely change its switch.
+  Pi and modest computers, not merely change its switch. The user repeated this
+  request on 2026-12-21 after the toggle appeared to do nothing.
 - Make the status stream use the lower polling rate and omit expensive health
   probes immediately when toggled; apply options even when a WebSocket already
   exists. Reduce decorative animation, blur, shadows, and unnecessary refreshes.
+- On the dashboard, replace full service cards with compact rows showing each
+  enabled service's logo, state, and a link to its controls. Hide the bridge
+  artwork, telemetry, setup panel, expanded health overview, update toolbar,
+  sidebar tools, filters, and command palette while preserving service access.
+  Unmount Split View so a second frontend runtime cannot keep running.
 - Keep service states, controls, errors, focus visibility, and readable labels.
   The map should use a low-cost presentation and avoid bulk relationship calls
   unless requested or manually refreshed.
@@ -50,10 +56,13 @@ the existing 30-second/no-health status configuration now replaces an
 already-open WebSocket; REST fallback follows the slower cadence; the shell
 reduces motion and card artwork; the map defaults to a compact service list and
 does not request the dependency graph until explicitly asked. Build succeeded
-using the project's Node 24 runtime and Mermaid 13. Runtime and rendered
-verification remain open; service-state updates can take up to 30 seconds in
-this mode. WSL deployment is unverified because the read-only WSL query timed
-out before returning container state.
+using the project's Node 24 runtime and Mermaid 13.
+
+Additional structural dashboard/sidebar changes are now in the working tree:
+heavy cards and widgets are lazy-loaded, the dashboard switches to small status
+rows, and low-resource mode suppresses update polling and Split View. Build,
+commit, WSL redeployment, and toggle interaction review are pending for this
+change. Service-state updates can take up to 30 seconds in this mode.
 
 ### Remaining UI requests — open, verify individually
 
@@ -77,12 +86,20 @@ out before returning container state.
 
 - Update popup removed; the sidebar Updates action opens an in-page dashboard
   panel instead of a fixed overlay.
-- Frontend fork `divicioso/dmbdb:dev` and the DUMB WSL image were aligned to
-  frontend commit `606353a98ffe6fb4779af10208743ed526019b8b`.
-- After deployment, DUMB container health was `healthy`, the dashboard and
-  checklist route returned HTTP 200 on port 3005, and port 3305 had no listener.
-- The saved frontend selector in `/config/dumb_config.json` matched the image
-  commit. These checks do not replace a visual review of the open browser tab.
+- Frontend fork `divicioso/dmbdb:dev` and the current DUMB WSL image use frontend
+  commit `d14e5b7d60fb986f61fdc0a203f43f904e2aeacb` (before the new uncommitted
+  minimal-mode layout change).
+- Current WSL Ubuntu container `DUMB` is running with health `healthy`, restart
+  count 0, and a Node frontend listening on `0.0.0.0:3005`. Windows
+  `Invoke-WebRequest` returned HTTP 200 for `http://127.0.0.1:3005/` and
+  `/process-map`; the saved frontend selector matches `d14e5b7`.
+- With `network_mode: host`, an empty `docker inspect .NetworkSettings.Ports`
+  is expected. The container health check can become healthy before frontend
+  startup completes, so readiness should also check the frontend listener and
+  API's running-process state after startup.
+- The structural minimal-mode changes above are not yet in this image. The
+  actual local browser still has no visual/interaction review evidence; HTTP
+  status and build output are not a rendered review.
 
 ## Resume protocol
 

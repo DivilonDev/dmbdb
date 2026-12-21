@@ -56,6 +56,9 @@ const splitPanePath = useState('appSplitPanePath', () => '/')
 const splitPaneWidth = useState('appSplitPaneWidth', () => 40)
 const splitContainer = ref(null)
 const isSplitResizing = ref(false)
+watch(minimalMode, enabled => {
+  if (enabled) splitViewEnabled.value = false
+})
 
 const splitPaneSrc = computed(() => {
   const path = splitPanePath.value || '/'
@@ -150,7 +153,7 @@ onUnmounted(() => {
   <div class="dumb-app-shell min-h-dvh relative antialiased" :data-minimal-mode="minimalMode ? 'true' : null">
     <div class="flex flex-col md:flex-row w-full min-h-dvh min-w-0">
       <div v-if="drawerOpen" aria-hidden="true" class="drawer-scrim" @click="toggleSideBar(false)" />
-      <div v-if="showSidebar" class="navigation" :class="{ 'navigation--open': sideBar, 'navigation--drawer': drawerOpen }" @keydown="onDrawerKeydown">
+      <div v-if="showSidebar" class="navigation" :class="{ 'navigation--open': sideBar, 'navigation--drawer': drawerOpen, 'navigation--minimal': minimalMode }" @keydown="onDrawerKeydown">
         <button
           ref="sidebarToggle"
           type="button"
@@ -246,6 +249,7 @@ onUnmounted(() => {
   width: min(16rem, 90vw);
   border: none;
 }
+.navigation--minimal.navigation--open:not(.navigation--drawer) { width: min(12.5rem, 38vw); }
 .navigation--drawer { position: fixed; inset: 0 auto 0 0; z-index: 30; height: 100dvh; box-shadow: 20px 0 60px rgb(0 0 0 / 30%); }
 .navigation-toggle {
   position: absolute;

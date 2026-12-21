@@ -154,7 +154,9 @@ const matchesQuickFilter = (service) => {
 
 const services = computed(() => {
   const needle = normalizeValue(serviceSearch.value)
-  const ordered = orderServicesByPreference(baseServices.value, uiStore.sidebarPreferences?.service_order || [])
+  const source = minimalMode.value ? processesStore.enabledProcesses : baseServices.value
+  const ordered = orderServicesByPreference(source, uiStore.sidebarPreferences?.service_order || [])
+  if (minimalMode.value) return ordered
   return ordered.filter((service) =>
     matchesSearch(service, needle) && matchesQuickFilter(service)
   )
@@ -181,6 +183,22 @@ const paletteItems = computed(() => {
 })
 watch(paletteItems, items => {
   if (paletteCursor.value >= items.length) paletteCursor.value = Math.max(0, items.length - 1)
+})
+const loadSidebarCapabilities = async () => {
+  try {
+    const caps = await processService.getCapabilities()
+    aiAssistantSupported.value = caps?.ai_diagnostics === true
+  } catch {
+    aiAssistantSupported.value = false
+  }
+}
+watch(minimalMode, enabled => {
+  if (enabled) {
+    toolsOpen.value = false
+    paletteOpen.value = false
+  } else {
+    void loadSidebarCapabilities()
+  }
 })
 
 const statusClass = (service) => {
@@ -400,7 +418,7 @@ const onGlobalKeydown = (event) => {
     return
   }
 
-  if (isPaletteShortcut && !inEditable) {
+  if (isPaletteShortcut && !inEditable && !minimalMode.value) {
     event.preventDefault()
     paletteOpen.value = !paletteOpen.value
   } else if (mappedService && !inEditable) {
@@ -441,14 +459,7 @@ const closeSidebar = () => {
 
 onMounted(() => {
   window.addEventListener('keydown', onGlobalKeydown)
-  ;(async () => {
-    try {
-      const caps = await processService.getCapabilities()
-      aiAssistantSupported.value = caps?.ai_diagnostics === true
-    } catch (error) {
-      aiAssistantSupported.value = false
-    }
-  })()
+  if (!minimalMode.value) void loadSidebarCapabilities()
   ;(async () => {
     try {
       const prefs = await uiStore.getSidebarPreferences()
@@ -509,7 +520,7 @@ watch([
         </span>
       </NuxtLink>
 
-      <button class="palette-trigger" aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k" title="Command palette (Ctrl/Cmd + K)" @click="paletteOpen = true">
+      <button v-if="!minimalMode" class="palette-trigger" aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k" title="Command palette (Ctrl/Cmd + K)" @click="paletteOpen = true">
         <span class="material-symbols-rounded !text-[19px]" aria-hidden="true">search</span>
         Find service
         <kbd aria-hidden="true">Ctrl K</kbd>
@@ -560,7 +571,7 @@ watch([
         </button>
 
         <div v-if="servicesDropdown" class="px-2">
-          <div class="sidebar-tools-panel">
+          <div v-if="!minimalMode" class="sidebar-tools-panel">
             <button class="sidebar-tools-trigger" :aria-expanded="toolsOpen" @click="toolsOpen = !toolsOpen">
               <span class="flex items-center gap-1">
                 <span aria-hidden="true" class="material-symbols-rounded !text-[14px]">tune</span>
@@ -633,7 +644,7 @@ watch([
             </div>
           </div>
 
-          <label class="sidebar-service-search">
+          <label v-if="!minimalMode" class="sidebar-service-search">
             <span class="material-symbols-rounded" aria-hidden="true">search</span>
             <span class="sr-only">Filter services</span>
             <input v-model="serviceSearch" type="search" placeholder="Find a service" />
@@ -648,7 +659,7 @@ watch([
             active-class="sidebar-service-link--active"
             class="sidebar-service-link"
             :class="[
-              { 'sidebar-service-link--compact': compactMode },
+              { 'sidebar-service-link--compact': compactMode || minimalMode, 'sidebar-service-link--low-resource': minimalMode },
               { 'text-gray-500 italic': service?.config?.enabled !== true && service?.config?.enabled !== 'true' },
             ]"
             @click="closeSidebar"
@@ -699,7 +710,7 @@ watch([
         <span class="sidebar-preference-row__icon material-symbols-rounded" aria-hidden="true">memory</span>
         <span class="sidebar-preference-row__copy">
           <span>Minimal mode</span>
-          <span class="sidebar-preference-row__hint">Raspberry Pi / low-resource · fewer effects · refresh every 30 s</span>
+          <span class="sidebar-preference-row__hint">Compact UI · fewer checks every 30 s · Raspberry Pi</span>
         </span>
         <span class="sidebar-switch" :data-on="minimalMode" aria-hidden="true"><span /></span>
       </button>
