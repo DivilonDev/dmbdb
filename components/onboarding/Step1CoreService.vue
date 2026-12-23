@@ -858,7 +858,7 @@ watch(instanceNameBlocked, (v) => { store._instanceNameBlocked = v }, { immediat
                   v-if="selectedNames.includes(service.key) && service.supports_instances"
                   class="dumb-panel dumb-panel--quiet mt-4 p-3 rounded-md bg-[var(--app-surface)] border border-[var(--app-border)]"
                 >
-                  <InstanceEditor :label="service.name" :rows="instancesFor(service.key)" @add="addInstance(service.key)" @remove="removeInstance(service.key, $event)" />
+                  <InstanceEditor :existing="[...existingInstanceNamesLC(service.key)]" :label="service.name" :rows="instancesFor(service.key)" @add="addInstance(service.key)" @remove="removeInstance(service.key, $event)" />
                   <p v-if="hasEmptyInstanceName(service.key)" class="text-xs text-[var(--app-warning)] mt-2">
                     Please enter an instance name for all {{ service.name }} instances.
                   </p>

@@ -16,7 +16,7 @@ const existing = computed(() => Object.keys(store._Config?.[key]?.instances || {
     <p v-if="existing.length" class="break-words text-sm">Existing instances: {{ existing.join(', ') }}</p>
     <p v-if="store.preflightRunning" role="status">Checking service support…</p>
     <KometaSelection v-else-if="key === 'kometa' && store._capabilities?.kometa_onboarding_instances" />
-    <InstanceEditor v-else-if="key !== 'kometa'" :label="label" :rows="store.coreServices"
+    <InstanceEditor :existing="existing" v-else-if="key !== 'kometa'" :label="label" :rows="store.coreServices"
       @add="store.coreServices.push({ name: key, instance_name: '' })" @remove="store.coreServices.splice($event, 1)" />
     <p v-if="store.targetError" role="alert" class="text-sm text-[var(--app-warning)]">{{ store.targetError }}</p>
   </section>

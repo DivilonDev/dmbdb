@@ -169,6 +169,7 @@ const autheliaSelected = computed(() => selectedKeys.value.includes('authelia'))
             <div v-else-if="error" role="alert" class="text-[var(--app-danger)] text-center space-y-3">
                 <p>Failed to load optional services. {{ error.message || '' }}</p>
                 <button
+                  v-if="store.coreServices.length || store.optionalServices.length"
                   type="button"
                   class="dumb-button px-3 py-1 rounded bg-[var(--app-bg-soft)] hover:bg-[var(--app-surface-muted)] text-[var(--app-text)] text-sm"
                   @click="$emit('next')"
@@ -184,7 +185,8 @@ const autheliaSelected = computed(() => selectedKeys.value.includes('authelia'))
                 <br />
                 Your enabled services are listed below.
                 <br />
-                Click Next when you are ready.
+                <template v-if="store.coreServices.length || store.optionalServices.length">Click Next when you are ready.</template>
+                <template v-else>Return to the first step to choose a core service.</template>
                 </p>
             </div>
             <div v-if="serviceCategories.length" class="grid grid-cols-1 gap-4">

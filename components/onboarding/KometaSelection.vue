@@ -10,7 +10,7 @@ const store = useOnboardingStore()
     <label v-if="!store.instanceTarget && !store._Config?.kometa?.instances?.Default?.enabled" class="flex items-center gap-2">
       <input type="checkbox" v-model="store.includeKometaDefault"> Start Default with its existing schedule
     </label>
-    <InstanceEditor label="Kometa" :rows="store.kometaRows" scheduled :allow-empty="store.includeKometaDefault"
+    <InstanceEditor :existing="Object.keys(store._Config?.kometa?.instances || {})" label="Kometa" :rows="store.kometaRows" scheduled :allow-empty="store.includeKometaDefault"
       @add="store.addKometaRow()" @remove="store.kometaRows.splice($event, 1)" />
     <p v-if="store.kometaError" role="alert" class="text-sm text-[var(--app-warning)]">{{ store.kometaError }}</p>
   </div>
