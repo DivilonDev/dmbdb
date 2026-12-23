@@ -9,13 +9,14 @@ let isConnecting = false
 let shouldReconnect = true
 let authFailurePause = false
 
-const buildUrl = () => {
+const buildUrl = ({ bootstrap = true } = {}) => {
   const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws'
   const params = new URLSearchParams()
   params.set('interval', '2')
   params.set('history', 'false')
-  // History is requested once over REST with the page's selected range.
-  params.set('bootstrap', 'false')
+  // History is requested once over REST. Bootstrap the latest snapshot until
+  // the socket has received one, then reconnect without repeating it.
+  params.set('bootstrap', bootstrap ? 'true' : 'false')
 
   // Include access token when auth is enabled.
   const token = localStorage.getItem('dumb_access_token') || sessionStorage.getItem('dumb_access_token')
@@ -65,7 +66,7 @@ export const useMetricsStore = defineStore('metrics', {
       this.error = null
       authFailurePause = false
 
-      const ws = openFeed(buildUrl())
+      const ws = openFeed(buildUrl({ bootstrap: !this.latestSnapshot }))
       socket = ws
 
       ws.addEventListener('open', () => {
