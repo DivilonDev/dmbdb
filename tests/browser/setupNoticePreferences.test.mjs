@@ -156,11 +156,20 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
       await active(failed.page, 'library')
       await failed.page.getByRole('button', { name: 'Recheck this step', exact: true }).click()
       await waitFor(() => fixture.state.calls.some(call => call.method === 'POST' && call.body?.operation === 'recheck'))
+      // Reopen the guide while the dashboard is still reading the same preferences.
+      fixture.state.holdReads = true
       await failed.page.getByRole('button', { name: 'Pause walkthrough', exact: true }).click()
       await failed.page.locator('[data-setup-walkthrough]').waitFor({ state: 'hidden' })
       await failed.page.locator('[data-setup-status]').waitFor()
+      await waitFor(() => fixture.state.pendingReads.length === 1)
       await failed.page.evaluate(() => setupNoticeFixture.navigate('guide'))
+      await failed.page.locator('[data-setup-walkthrough-pause]:disabled').waitFor()
+      fixture.releaseReads()
+      fixture.state.holdReads = true
       await active(failed.page, 'account')
+      assert.equal(await failed.page.evaluate(() => setupNoticeFixture.snapshot().loading), false,
+        'The unmounted dashboard must not start a second read after the shared failure')
+      fixture.releaseReads()
       fixture.state.failRead = false
       fixture.state.failWrite = false
       await failed.page.evaluate(() => setupNoticeFixture.refresh())

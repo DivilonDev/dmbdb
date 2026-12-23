@@ -53,15 +53,14 @@ watch([() => setup.run?.run_id, () => visibility.contextVersion], () => {
   fullChecklistOpen.value = props.checklistInitially
   walkthroughStarted.value = false
   walkthroughPositionReady.value = false
-  if (mounted) void loadWalkthroughState()
+  if (mounted && setup.run?.run_id) void loadWalkthroughState()
 }, { immediate: true })
 async function loadWalkthroughState() {
   const run = setup.run
   const id = run?.run_id
   const context = visibility.contextVersion
-  if (!id) return
   await visibility.load(run)
-  if (disposed || setup.run?.run_id !== id || context !== visibility.contextVersion) return
+  if (!id || disposed || setup.run?.run_id !== id || context !== visibility.contextVersion) return
   walkthroughStarted.value = Boolean(visibility.walkthroughPosition(run).activeActionId)
   walkthroughPositionReady.value = true
 }
@@ -111,7 +110,12 @@ async function refresh(latest = false) {
   await setup.refresh({ latest: latest === true })
   scheduleRefresh()
 }
-onMounted(() => { mounted = true; void visibility.load(setup.run).then(loadWalkthroughState); stopVisibilityListener = visibility.listen(); refresh() })
+onMounted(() => {
+  mounted = true
+  void loadWalkthroughState()
+  stopVisibilityListener = visibility.listen()
+  refresh()
+})
 watch(knownInstallationHold, (current, previous) => {
   if (!mounted || disposed) return
   clearTimeout(timer)
