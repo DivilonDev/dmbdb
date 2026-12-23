@@ -129,6 +129,7 @@ const DUMB_PROCESS_API_PATHS = new Set([
   '/api/process/',
   '/api/process/service-status',
   '/api/process/processes',
+  '/api/process/external-arr-services',
   '/api/process/start-service',
   '/api/process/stop-service',
   '/api/process/restart-service',
@@ -161,7 +162,10 @@ const DUMB_PROCESS_API_PATHS = new Set([
   '/api/process/symlink-manifest/compare',
 ])
 
-export const isDumbProcessApiPath = (pathname) => DUMB_PROCESS_API_PATHS.has(pathname)
+const EXTERNAL_ARR_DISCONNECT_PATH = /^\/api\/process\/external-arr-services\/[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
+
+export const isDumbProcessApiPath = (pathname) =>
+  DUMB_PROCESS_API_PATHS.has(pathname) || EXTERNAL_ARR_DISCONNECT_PATH.test(pathname)
 
 export const isDumbCleanuparrApiPath = (url) => {
   if (typeof url !== 'string') return false
