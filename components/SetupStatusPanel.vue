@@ -5,6 +5,7 @@ import { useSetupChecklistVisibilityStore } from '~/stores/setupChecklistVisibil
 import { setupChecklistRunId } from '~/helper/setupChecklistVisibility.js'
 import { initialInstallationBackupActivity } from '~/helper/installationBackupActivity.js'
 import SetupChecklist from '~/components/SetupChecklist.vue'
+import SetupSharedDirectory from '~/components/SetupSharedDirectory.vue'
 import SetupBatch from '~/components/SetupBatch.vue'
 import SetupActionForm from '~/components/SetupActionForm.vue'
 import { setupActionDraftValues } from '~/helper/setupActionConsent.js'
@@ -189,6 +190,12 @@ async function operate({ action, operation, values: suppliedValues }) {
     <div v-show="panelOpen" :id="panelBodyId" class="space-y-4" data-setup-panel-content>
     <template v-if="setup.run">
       <p v-if="setup.run.status !== 'complete' && !installationPaused && !runErrors.length" class="text-sm text-gray-300">Finish connecting your apps when you are ready. Your progress is saved.</p>
+      <SetupSharedDirectory
+        v-if="panelOpen && !walkthroughOpen && !runErrors.length && (!processName || resource)"
+        :key="JSON.stringify(['path-checks', setup.run.run_id, visibility.contextVersion, resolvedServiceKey, resolvedInstanceKey])"
+        v-model="draft" :actions="scopedActions" :fields="fields"
+        :busy="!!setup.actionBusy || setup.running || installationPaused || setup.loading || !!setup.error || setup.lookupState !== 'ready'"
+      />
       <SetupBatch
         v-if="panelOpen && !walkthroughOpen && !runErrors.length && (!processName || resource)"
         :key="JSON.stringify([setup.run.run_id, visibility.contextVersion, resolvedServiceKey, resolvedInstanceKey])"

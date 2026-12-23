@@ -124,3 +124,9 @@ available for interaction in this Work session.
 4. For visual work, inspect the actual rendered result when browser policy and
    tools allow it; if blocked, report the exact limitation and do not claim a
    visual pass.
+
+### Guided setup follow-up · 2026-12-23
+
+- Offer per-service recommendations for manual actions and additional checks, using catalog keys only. Keep failures, restarts, prerequisite issues and permission gates ahead of general advice.
+- Let operators prepare repeated path checks from one local directory. Keep an individual empty draft per selected app and require separate preview and approval. Never transfer an authorization, sample file or private value.
+- Keep runtime verification and deployment separate from unit and browser fixture results.

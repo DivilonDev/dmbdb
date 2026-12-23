@@ -58,3 +58,44 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
     assert.equal((await requests(cancelled.page)).length, 1)
   })
 }
+
+for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
+  test(name + ': one directory fills selected drafts without sending any checks or remote permissions', { timeout: 60000 }, async t => {
+    const browser = await type.launch()
+    t.after(() => browser.close())
+    const page = await browser.newPage({ viewport: { width: 390, height: 840 } })
+    const apps = ['seerr', 'zilean', 'pgadmin']
+    const key = app => app + '::consumer_paths'
+    await page.addInitScript(input => { window.__setupWizardInput = input }, {
+      capabilities: { setup_arrangements: true }, coreServices: [], coreCatalog: [],
+      run: {
+        run_id: 'dirs', status: 'waiting_input', services: [], values: {},
+        arrangement_schema: { fields: apps.map(app => ({
+          key: key(app), type: 'list', label: 'Path list', resource_id: app, service_key: app,
+          item_fields: [{ key: 'path', type: 'string', label: 'Absolute media directory' },
+            { key: 'allow_remote', type: 'boolean', label: 'Allow remote access' }],
+        })) },
+        actions: apps.map(app => step(app, {
+          action: 'consumer_paths', service_key: app, explicit_only: true, previewable: true,
+          required: false, automation: 'after_input', input_fields: [key(app)], missing_inputs: [key(app)],
+          execution: 'waiting_input', verification: 'not_checked',
+        })),
+      },
+    })
+    await page.goto(fixture.origin + '/#status')
+    await page.locator('[data-setup-toggle]').click()
+    const panel = page.locator('[data-setup-shared-directory]')
+    await panel.locator('summary').click()
+    await panel.getByLabel('seerr', { exact: true }).check()
+    await panel.getByLabel('zilean', { exact: true }).check()
+    const input = panel.getByRole('textbox')
+    await input.fill('/config')
+    assert.ok(await panel.getByRole('button').isDisabled())
+    await input.fill('/media/films')
+    await panel.getByRole('button', { name: 'Fill selected drafts (2)' }).click()
+    await panel.getByRole('status').filter({ hasText: 'Filled 2 drafts' }).waitFor()
+    assert.equal(await panel.locator('input[type=checkbox]').count(), 1)
+    assert.equal(await panel.getByLabel('pgadmin', { exact: true }).isChecked(), false)
+    assert.deepEqual(await requests(page), [])
+  })
+}
