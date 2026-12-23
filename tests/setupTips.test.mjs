@@ -60,3 +60,26 @@ test('account, installation and setup run identities isolate tip preferences', a
   assert.deepEqual(readSetupTipPreference('broken'), { disabled: false, hidden: [] })
   assert.deepEqual(readSetupTipPreference('{"disabled":"true","hidden":[]}'), { disabled: false, hidden: [] })
 })
+
+test('task advice follows the technical service and action even across renamed instances', () => {
+  const cases = [
+    ['sonarr', 'policy', /episode language/],
+    ['prowlarr', 'arr_connection', /indexers/],
+    ['jellyfin', 'devices', /transcode/],
+    ['postgres', 'backups', /isolated database/],
+    ['rclone', 'consumer_paths', /remote read/],
+    ['cli_debrid', 'native_setup', /Clyde/],
+  ]
+  for (const [service_key, action, pattern] of cases) {
+    const item = task('tip', { service_key, action, instance_key: 'custom-label', missing_inputs: ['private-input'] })
+    const [tip] = setupTips([{ label: 'Instance', actions: [item] }])
+    assert.match(tip.advice, pattern)
+    assert.doesNotMatch(tip.advice, /private-input/)
+    item.verification = 'failed'
+    assert.match(setupTips([{ actions: [item] }])[0].advice, /failed check/)
+  }
+  for (const [service_key, action] of [['__proto__', 'toString'], ['sonarr', 'constructor'], ['unknown', 'devices']]) {
+    const [tip] = setupTips([{ actions: [task('other', { service_key, action })] }])
+    assert.match(tip.advice, /Follow the instructions/)
+  }
+})

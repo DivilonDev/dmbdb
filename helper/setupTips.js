@@ -1,3 +1,4 @@
+import { setupTaskAdvice } from './setupTaskAdvice.js'
 import { setupWalkthroughOutcome } from './setupWalkthrough.js'
 
 // Only use public checklist metadata. Never copy input values, URLs, backend
@@ -10,6 +11,11 @@ function advice(action, state) {
   if (state === 'failed') return 'Read the failed check, correct the reported problem and recheck this task before applying more changes.'
   if (state === 'unconfirmed' || state === 'unchecked') return 'Recheck the current settings and review the result before requesting another change.'
   if (state === 'deferred') return 'You left this task for later. Review the instructions when you are ready to continue.'
+  const suggestion = setupTaskAdvice(action.service_key, action.action)
+  if (suggestion) {
+    const review = action.previewable || action.explicit_only || action.explicit_consent
+    return review ? suggestion + ' Review the preview and permissions before continuing.' : suggestion
+  }
   if (action.missing_inputs?.length) return 'Complete the fields marked as needed, then review the proposed settings before applying them.'
   if (action.previewable || action.explicit_only || action.explicit_consent) return 'Review the proposed changes and any permissions. Run this step only if you want to proceed.'
   if (action.automation === 'manual') return 'Follow the instructions in the app, then return to recheck the connection or record your manual confirmation.'
