@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, useId, watch } from 'vue'
 import SetupCheckEvidence from '~/components/SetupCheckEvidence.vue'
 import SetupNativeTransition from '~/components/SetupNativeTransition.vue'
+import SetupTips from '~/components/SetupTips.vue'
 import { safeSetupLink, setupActionMatchesService, setupAutomationLabel, setupCoverageText, setupActionStateLabel, setupActionTiming } from '~/helper/setupArrangements.js'
 import { setupWalkthroughOutcome } from '~/helper/setupWalkthrough.js'
 import { setupChecklistActions, setupChecklistFilteredActions, setupChecklistGroups, setupChecklistSummary } from '~/helper/setupChecklistPresentation.js'
@@ -13,6 +14,7 @@ const openGroup = ref('')
 const openAction = ref('')
 const disclosureId = useId()
 const statusControl = ref(null)
+const checklist = ref(null)
 const actions = computed(() => props.preview
   ? (props.data.actions || []).filter(action => setupActionMatchesService(action, props.serviceKey, props.instanceKey))
   : setupChecklistActions(props.data, { serviceKey: props.serviceKey, instanceKey: props.instanceKey }))
@@ -39,8 +41,16 @@ watch(status, () => { openAction.value = '' })
 watch(groups, value => {
   if (app.value !== 'all' && !value.some(group => group.key === app.value)) app.value = 'all'
 })
+async function reviewTip({ groupKey, id }) {
+  openGroup.value = groupKey
+  openAction.value = id
+  await nextTick()
+  checklist.value?.querySelector('[data-setup-action][open] > summary')?.focus()
+}
 function toggleGroup(event, key) {
-  if (event.target.open) { openGroup.value = key; openAction.value = '' }
+  if (event.target.open) {
+    if (openGroup.value !== key) { openGroup.value = key; openAction.value = '' }
+  }
   else if (openGroup.value === key) {
     const resolved = ['attention', 'configured'].includes(status.value) && setupWalkthroughOutcome(actions.value.find(action => action.id === openAction.value)).resolved
     openGroup.value = ''
@@ -74,7 +84,7 @@ const instructions = action => {
 </script>
 
 <template>
-  <div class="dumb-page space-y-4" data-setup-checklist>
+  <div ref="checklist" class="dumb-page space-y-4" data-setup-checklist>
     <div v-if="preview && coverage.length" class="flex flex-wrap gap-3 text-sm" aria-label="Setup coverage">
       <span v-for="item in coverage" :key="item" class="dumb-badge">{{ item }}</span>
     </div>
@@ -97,6 +107,7 @@ const instructions = action => {
         </label>
       </div>
       <p class="text-sm text-gray-300">Choose an app, then open a task for instructions and controls. Saved settings without an automatic check are listed separately from unfinished tasks.</p>
+      <SetupTips :groups="sections" :run-id="data.run_id" @review="reviewTip" />
       <p v-if="actions.length && !sections.length" class="dumb-panel dumb-panel--quiet p-4 text-sm text-gray-200" role="status" data-setup-filter-empty>
         {{ status === 'attention' ? 'No unfinished tasks match this selection. Choose All tasks to review saved results.' : 'No tasks match this selection. Try another app or task status.' }}
       </p>
