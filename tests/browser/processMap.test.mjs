@@ -116,13 +116,17 @@ async function openMap(t, mobile = false, options = {}) {
     viewport: { width: mobile ? 375 : 1440, height: 900 }, hasTouch: mobile, reducedMotion: 'reduce',
   })
   page.setDefaultTimeout(5000)
-  await page.addInitScript(({ deferInventory, processesLoaded, globalGraph404 }) => {
+  await page.addInitScript(({ deferInventory, processesLoaded, globalGraph404, initialMapView }) => {
     window.deferNextInventory = deferInventory
     window.processMapTestOptions = { processesLoaded, globalGraph404 }
+    if (initialMapView === 'map' || initialMapView === 'list') {
+      window.localStorage.setItem('processMap.view', initialMapView)
+    }
   }, {
     deferInventory: options.deferInventory === true,
     processesLoaded: options.processesLoaded ?? true,
     globalGraph404: options.globalGraph404 === true,
+    initialMapView: options.initialMapView,
   })
   await page.route('**/*', route => route.fulfill({
     contentType: 'text/html', body: '<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div id="app"></div>',
@@ -130,6 +134,7 @@ async function openMap(t, mobile = false, options = {}) {
   await page.goto('http://fixture.invalid/process-map')
   await page.addStyleTag({ content: styles })
   await page.addScriptTag({ content: bundle, type: 'module' })
+  await page.waitForFunction(() => document.querySelector('.map-view-toggle')?.getAttribute('aria-busy') === 'false')
   if (options.deferInventory) return page
   await page.waitForFunction(() => window.requests?.length >= 1)
   if (options.globalGraph404) {
@@ -280,15 +285,69 @@ test('shows initial inventory loading and enables a manual inventory refresh whe
 
 test('System is the primary view and renders all dependency edges from the aggregate graph', async t => {
   const page = await openMap(t, false, { mode: 'system' })
+  assert.equal(await page.locator('.process-map-svg').isVisible(), true)
+  assert.equal(await page.locator('.mobile-service-list').isVisible(), false)
   assert.equal(await page.getByRole('button', { name: 'System', exact: true }).getAttribute('aria-pressed'), 'true')
   assert.equal(await page.getByRole('button', { name: 'Focused service' }).getAttribute('aria-pressed'), 'false')
   assert.equal(await page.evaluate(() => window.requests[0].scope), 'all')
   assert.equal(await page.locator('.dependency-edge').count(), 3)
+  assert.match((await page.locator('.map-freshness').innerText()).trim(), /^Snapshot is fresh; received by this browser at /)
 
   await page.getByRole('button', { name: /^Plex Media Server/ }).click()
   assert.equal(await page.locator('.dependency-edge').count(), 3)
   assert.match(await page.getByRole('list', { name: 'Visible relationships' }).textContent(), /Plex Media Server\s*→\s*uses\s*Remote provider/)
   assert.equal(await page.evaluate(() => window.requests.length), 1)
+})
+
+test('desktop Map/List view is keyboard accessible and preserves selection and filters', async t => {
+  const page = await openMap(t)
+  const filter = page.getByRole('searchbox', { name: 'Filter services' })
+  const list = page.locator('.mobile-service-list')
+  const mapToggle = page.getByRole('button', { name: 'Relationship map' })
+  const listToggle = page.getByRole('button', { name: 'Service list' })
+
+  assert.equal(await page.locator('.process-map-svg').isVisible(), true)
+  assert.equal(await list.isVisible(), false)
+  assert.equal(await page.evaluate(() => window.localStorage.getItem('processMap.view')), null)
+  await listToggle.press('Enter')
+  assert.equal(await listToggle.getAttribute('aria-pressed'), 'true')
+  assert.equal(await page.evaluate(() => window.localStorage.getItem('processMap.view')), 'list')
+  assert.equal(await page.locator('.process-map-svg').isVisible(), false)
+  assert.equal(await list.isVisible(), true)
+  assert.deepEqual(await list.locator('strong').allTextContents(), ['Archive', 'Plex Media Server', 'Remote provider', 'Seerr Main'])
+
+  await filter.fill('plex')
+  await list.getByRole('button', { name: /^Plex Media Server/ }).click()
+  assert.equal(await page.locator('.inspector-title h2').innerText(), 'Plex Media Server')
+  assert.equal(await list.locator('button').count(), 1)
+  await mapToggle.press('Space')
+  assert.equal(await mapToggle.getAttribute('aria-pressed'), 'true')
+  assert.equal(await page.evaluate(() => window.localStorage.getItem('processMap.view')), 'map')
+  assert.equal(await page.locator('.process-map-svg').isVisible(), true)
+  assert.equal(await list.isVisible(), false)
+  assert.equal(await filter.inputValue(), 'plex')
+  assert.equal(await page.locator('.service-node').count(), 1)
+  assert.match(await page.getByRole('button', { name: /^Plex Media Server/ }).getAttribute('aria-pressed'), /true/)
+})
+
+test('restores a saved Map/List preference on desktop', async t => {
+  const page = await openMap(t, false, { initialMapView: 'list' })
+
+  assert.equal(await page.locator('.process-map-svg').isVisible(), false)
+  assert.equal(await page.locator('.mobile-service-list').isVisible(), true)
+  await page.getByRole('button', { name: 'Relationship map' }).press('Enter')
+  assert.equal(await page.locator('.process-map-svg').isVisible(), true)
+  assert.equal(await page.evaluate(() => window.localStorage.getItem('processMap.view')), 'map')
+})
+
+test('system-map header explains refresh progress and retained data after a failed refresh', async t => {
+  const page = await openMap(t, false, { mode: 'system' })
+
+  await page.getByRole('button', { name: 'Refresh system map' }).click()
+  assert.match((await page.locator('.map-freshness').innerText()).trim(), /^Refreshing the system map; showing the snapshot received by this browser at /)
+  await respond(page, 1, '__system__', null)
+  assert.match((await page.locator('.map-freshness').innerText()).trim(), /^Refresh failed; showing the snapshot received by this browser at /)
+  assert.match(await page.locator('.map-message.map-error').innerText(), /last loaded network/)
 })
 
 test('falls back to focused service relationships when the aggregate endpoint returns 404', async t => {

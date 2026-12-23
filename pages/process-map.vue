@@ -1,5 +1,11 @@
 <script setup>
-import { buildProcessMapEdges, buildProcessMapNodes, layoutProcessMapNodes } from '~/helper/processMap.js'
+import {
+  buildProcessMapEdges,
+  buildProcessMapNodes,
+  layoutProcessMapNodes,
+  PROCESS_MAP_GRAPH_CACHE_TTL_MS,
+  processMapFreshnessState,
+} from '~/helper/processMap.js'
 import { useProcessesStore } from '~/stores/processes.js'
 import { useStatusStore } from '~/stores/status.js'
 import useService from '~/services/useService.js'
@@ -22,11 +28,14 @@ const compatibilityMessage = ref('')
 const selectedProcessName = ref('')
 const searchQuery = ref('')
 const showDisabled = ref(true)
-const mapView = ref('list')
+const hasMapViewPreference = value => value === 'map' || value === 'list'
+const mapView = ref('map')
+const mapViewPreferenceReady = ref(false)
+const systemMapFreshnessNow = ref(Date.now())
 const graphCache = new Map()
-const GRAPH_CACHE_TTL_MS = 5 * 60 * 1000
 let focusedGraphRequestId = 0
 let systemGraphRequestId = 0
+let systemMapFreshnessTimer = null
 
 const services = computed(() => processesStore.getProcessesList || [])
 const activeGraph = computed(() => graphMode.value === 'system' ? systemGraph.value : focusedGraph.value)
@@ -90,6 +99,13 @@ const selectedNodeHiddenByFilters = computed(() => Boolean(
 const selectedLinks = computed(() => dependencyEdges.value.filter(
   (edge) => edge.source === selectedProcessName.value || edge.target === selectedProcessName.value
 ))
+const setMapView = view => {
+  if (!hasMapViewPreference(view)) return
+  mapView.value = view
+  try {
+    window.localStorage.setItem('processMap.view', view)
+  } catch { /* The in-memory view still works when browser storage is unavailable. */ }
+}
 const hasKnownStatuses = computed(() => (statusStore.statusByName?.size || 0) > 0)
 const statusPresentation = computed(() => {
   const fallback = statusStore.fallbackStatus
@@ -165,6 +181,38 @@ const graphCheckedAt = computed(() => {
   if (Number.isNaN(date.getTime())) return ''
   return new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(date)
 })
+const systemMapFreshness = computed(() => {
+  const fetchedAt = Number(systemGraph.value?.fetched_at)
+  const state = processMapFreshnessState({
+    fetchedAt,
+    now: systemMapFreshnessNow.value,
+    loading: systemGraphLoading.value,
+    error: Boolean(systemGraphError.value),
+  })
+
+  if (state === 'unavailable' || state === 'loading') {
+    return {
+      state: 'waiting',
+      label: state === 'loading' ? 'Loading the system map; no previous snapshot.' : 'The system map has not loaded yet.',
+    }
+  }
+
+  const formatted = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+    .format(new Date(fetchedAt))
+  if (state === 'refreshing') {
+    return { state, label: `Refreshing the system map; showing the snapshot received by this browser at ${formatted}.` }
+  }
+  if (state === 'error') {
+    return { state: 'stale', label: `Refresh failed; showing the snapshot received by this browser at ${formatted}.` }
+  }
+  if (state === 'stale') {
+    return { state, label: `Snapshot may be stale; last received by this browser at ${formatted}.` }
+  }
+  if (state === 'unknown') {
+    return { state: 'waiting', label: `Snapshot age is unknown; last received at ${formatted}.` }
+  }
+  return { state, label: `Snapshot is fresh; received by this browser at ${formatted}.` }
+})
 const graphLoadingMessage = computed(() => {
   if (graphMode.value === 'system') {
     return systemGraph.value
@@ -231,7 +279,7 @@ const isServiceEnabled = (service) => service?.enabled === true
   || String(service?.enabled ?? service?.config?.enabled ?? '').toLowerCase() === 'true'
 const graphCacheIsFresh = (snapshot) => {
   const age = Date.now() - Number(snapshot?.fetched_at)
-  return Number.isFinite(age) && age >= 0 && age < GRAPH_CACHE_TTL_MS
+  return Number.isFinite(age) && age >= 0 && age < PROCESS_MAP_GRAPH_CACHE_TTL_MS
 }
 
 const loadGraph = async (processName, { force = false, preserveCache = false } = {}) => {
@@ -288,13 +336,15 @@ const loadSystemGraph = async ({ force = false } = {}) => {
   try {
     const response = await processService.getDependencyGraphAll('all')
     if (requestId !== systemGraphRequestId) return
+    const fetchedAt = Date.now()
+    systemMapFreshnessNow.value = fetchedAt
     systemGraph.value = {
       nodes: Array.isArray(response?.nodes) ? response.nodes : [],
       edges: Array.isArray(response?.edges) ? response.edges : [],
       statuses: response?.statuses && typeof response.statuses === 'object' ? response.statuses : {},
       processes: Array.isArray(response?.processes) ? response.processes : [],
       updated_at: response?.updated_at || null,
-      fetched_at: Date.now(),
+      fetched_at: fetchedAt,
     }
     systemGraphUnsupported.value = false
     compatibilityMessage.value = ''
@@ -397,6 +447,19 @@ watch(selectedProcessName, (processName) => {
 })
 
 onMounted(async () => {
+  let savedView = ''
+  try {
+    savedView = window.localStorage.getItem('processMap.view') || ''
+  } catch { /* Use the responsive default when browser storage is unavailable. */ }
+  if (hasMapViewPreference(savedView)) {
+    mapView.value = savedView
+  } else if (window.matchMedia?.('(max-width: 760px)').matches) {
+    mapView.value = 'list'
+  }
+  mapViewPreferenceReady.value = true
+  systemMapFreshnessTimer = window.setInterval(() => {
+    systemMapFreshnessNow.value = Date.now()
+  }, 30_000)
   window.addEventListener('focus', refreshSelectedGraphIfStale)
   document.addEventListener('visibilitychange', refreshSelectedGraphWhenVisible)
   if (statusStore.status !== 'connected' && !statusStore.installationPaused) {
@@ -407,6 +470,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  if (systemMapFreshnessTimer !== null) window.clearInterval(systemMapFreshnessTimer)
   focusedGraphRequestId += 1
   systemGraphRequestId += 1
   window.removeEventListener('focus', refreshSelectedGraphIfStale)
@@ -420,6 +484,10 @@ onBeforeUnmount(() => {
       <div>
         <h1>Live service map</h1>
         <p class="map-intro">{{ graphMode === 'system' ? 'See the full dependency network for every configured service. Select a service to inspect its connections.' : 'See the dependencies and integrations connected to the selected service.' }}</p>
+        <p v-if="graphMode === 'system'" class="map-freshness" :class="`freshness-${systemMapFreshness.state}`" aria-label="System map freshness">
+          <span class="freshness-dot" aria-hidden="true"></span>
+          {{ systemMapFreshness.label }}
+        </p>
       </div>
       <div class="map-live-state" :class="`connection-${statusPresentation.tone}`" role="status" aria-live="polite">
         <span class="live-state-dot" aria-hidden="true"></span>
@@ -442,10 +510,11 @@ onBeforeUnmount(() => {
           <button type="button" :aria-pressed="graphMode === 'system'" @click="setGraphMode('system')">System</button>
           <button type="button" :aria-pressed="graphMode === 'focused'" @click="setGraphMode('focused')">Focused service</button>
         </div>
-        <div class="map-mobile-view-toggle" role="group" aria-label="Map display">
-          <button type="button" :aria-pressed="mapView === 'list'" @click="mapView = 'list'">Service list</button>
-          <button type="button" :aria-pressed="mapView === 'map'" @click="mapView = 'map'">Relationship map</button>
+        <div class="map-view-toggle" role="group" aria-label="Map display" aria-describedby="map-view-preference-note" :aria-busy="!mapViewPreferenceReady">
+          <button type="button" :aria-pressed="mapView === 'list'" @click="setMapView('list')">Service list</button>
+          <button type="button" :aria-pressed="mapView === 'map'" @click="setMapView('map')">Relationship map</button>
         </div>
+        <p id="map-view-preference-note" class="map-view-note">Your chosen view is saved in this browser.</p>
         <div class="map-toolbar">
           <label class="map-search">
             <span class="material-symbols-rounded" aria-hidden="true">search</span>
@@ -501,7 +570,7 @@ onBeforeUnmount(() => {
           {{ graphLoadingMessage }}
         </p>
 
-        <div class="map-canvas-scroll" :class="{ 'map-canvas-scroll--active': mapView === 'map' }" aria-label="Interactive map of all DUMB services">
+        <div class="map-canvas-scroll" :class="{ 'map-canvas-scroll--active': mapViewPreferenceReady && mapView === 'map', 'map-canvas-scroll--hidden': !mapViewPreferenceReady || mapView === 'list' }" role="region" aria-label="Interactive map of all DUMB services">
           <svg
             class="process-map-svg"
             :viewBox="`0 0 ${layout.width} ${layout.height}`"
@@ -597,8 +666,8 @@ onBeforeUnmount(() => {
           </svg>
         </div>
 
-        <section class="mobile-service-list" :class="{ 'mobile-service-list--active': mapView === 'list' }" aria-labelledby="mobile-service-list-title">
-          <h2 id="mobile-service-list-title">Services</h2>
+        <section class="mobile-service-list" :class="{ 'mobile-service-list--active': mapViewPreferenceReady && mapView === 'list' }" aria-labelledby="process-map-service-list-title">
+          <h2 id="process-map-service-list-title">Services ({{ visibleNodes.length }})</h2>
           <button
             v-for="node in visibleNodes"
             :key="`mobile-${node.id}`"
@@ -614,7 +683,7 @@ onBeforeUnmount(() => {
         </section>
         <p v-if="processesStore.processesLoaded && !inventoryError && !visibleNodes.length" class="empty-map map-empty-state" role="status">{{ emptyMapMessage }}</p>
 
-        <div class="map-legend" aria-label="Map legend">
+        <div v-if="mapView === 'map'" class="map-legend" aria-label="Map legend">
           <span><i class="legend-dot state-running"></i>Running</span>
           <span><i class="legend-dot state-attention"></i>Needs attention</span>
           <span><i class="legend-dot state-stopped"></i>Stopped</span>
@@ -683,6 +752,11 @@ onBeforeUnmount(() => {
 .map-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 1.5rem; max-width: 1500px; margin: 0 auto 1.25rem; }
 .map-heading h1 { margin: 0; font-size: clamp(1.7rem, 3vw, 2.55rem); line-height: 1.1; letter-spacing: -.045em; }
 .map-intro { max-width: 45rem; margin: .55rem 0 0; color: var(--app-text-muted); font-size: .95rem; }
+.map-freshness { display: flex; align-items: flex-start; gap: .45rem; margin: .55rem 0 0; color: var(--app-text-faint); font-size: .74rem; line-height: 1.45; }
+.freshness-dot { width: .45rem; height: .45rem; flex: none; margin-top: .25rem; border-radius: 50%; background: #8493a3; }
+.freshness-fresh .freshness-dot { background: var(--map-cyan); box-shadow: 0 0 0 3px color-mix(in srgb, var(--map-cyan) 14%, transparent); }
+.freshness-refreshing .freshness-dot { background: var(--map-violet); }
+.freshness-stale .freshness-dot { background: var(--map-amber); }
 .map-live-state { display: flex; align-items: center; gap: .55rem; flex: none; max-width: 34rem; padding: .6rem .8rem; border: 1px solid var(--app-border-soft); border-radius: 999px; background: color-mix(in srgb, var(--app-surface) 82%, transparent); color: var(--app-text-muted); font-size: .78rem; line-height: 1.4; }
 .live-state-dot { width: .48rem; height: .48rem; flex: none; border-radius: 50%; background: #64748b; box-shadow: 0 0 0 3px color-mix(in srgb, #64748b 18%, transparent); }
 .connection-connected .live-state-dot { background: var(--map-cyan); box-shadow: 0 0 0 3px color-mix(in srgb, var(--map-cyan) 18%, transparent); }
@@ -704,6 +778,11 @@ onBeforeUnmount(() => {
 .map-mode-toggle button { min-height: 2rem; padding: .35rem .7rem; border-radius: .55rem; color: var(--app-text-muted); font-size: .76rem; }
 .map-mode-toggle button[aria-pressed='true'] { color: var(--map-cyan); background: color-mix(in srgb, var(--map-cyan) 12%, var(--app-surface)); }
 .map-mode-toggle button:focus-visible { outline: 2px solid var(--map-cyan); outline-offset: 2px; }
+.map-view-toggle { display: flex; width: fit-content; gap: .25rem; margin: .55rem .85rem 0; padding: .25rem; border: 1px solid var(--app-border-soft); border-radius: .75rem; background: var(--app-bg); }
+.map-view-toggle button { min-height: 2rem; padding: .35rem .7rem; border-radius: .55rem; color: var(--app-text-muted); font-size: .76rem; }
+.map-view-toggle button[aria-pressed='true'] { color: var(--map-cyan); background: color-mix(in srgb, var(--map-cyan) 12%, var(--app-surface)); }
+.map-view-toggle button:focus-visible { outline: 2px solid var(--map-cyan); outline-offset: 2px; }
+.map-view-note { margin: .25rem .95rem .15rem; color: var(--app-text-faint); font-size: .65rem; }
 .map-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .7rem; min-height: 4.1rem; padding: .7rem .85rem; border-bottom: 1px solid var(--app-border-soft); }
 .map-search { display: flex; align-items: center; gap: .5rem; min-width: 10rem; max-width: 22rem; flex: 1; padding: .48rem .7rem; border: 1px solid var(--app-border-soft); border-radius: .7rem; color: var(--app-text-faint); background: var(--app-bg); }
 .map-search input { width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--app-text); font: inherit; font-size: .82rem; }
@@ -724,6 +803,7 @@ onBeforeUnmount(() => {
 .map-filter-notice button { display: inline; padding: 0 .25rem; color: var(--map-cyan); text-decoration: underline; }
 .map-filter-notice button:focus-visible { outline: 2px solid var(--map-cyan); outline-offset: 2px; border-radius: .2rem; }
 .map-canvas-scroll { overflow-x: auto; overflow-y: visible; overscroll-behavior-x: contain; scrollbar-color: var(--app-border) transparent; }
+.map-canvas-scroll--hidden { display: none; }
 .process-map-svg { display: block; width: 100%; min-width: 760px; height: auto; color: var(--app-text); }
 .map-ground { fill: #081521; stroke: #1b3444; stroke-width: 1; }
 .map-grid-line { stroke: #21404c; stroke-opacity: .3; stroke-width: 1; }
@@ -769,6 +849,16 @@ onBeforeUnmount(() => {
 .management-line { border-top-style: dashed; border-color: #28616b; }
 .soft-line { border-top-style: dashed; border-color: #8d98b6; }
 .mobile-service-list { display: none; }
+.mobile-service-list--active { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); gap: .55rem; padding: .8rem; }
+.mobile-service-list h2 { grid-column: 1 / -1; margin: .2rem .25rem .25rem; color: var(--app-text-muted); font-size: .8rem; font-weight: 650; }
+.mobile-service-list button { display: flex; align-items: center; justify-content: flex-start; gap: .7rem; min-width: 0; padding: .7rem; border: 1px solid var(--app-border-soft); border-radius: .7rem; background: var(--app-bg); text-align: left; }
+.mobile-service-list button.mobile-node-selected { border-color: var(--map-cyan); background: color-mix(in srgb, var(--map-cyan) 8%, var(--app-bg)); }
+.mobile-node-copy { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: .12rem; }
+.mobile-node-copy strong { overflow: hidden; color: var(--app-text); font-size: .8rem; text-overflow: ellipsis; white-space: nowrap; }
+.mobile-node-copy small, .mobile-node-state { color: var(--app-text-faint); font-size: .68rem; }
+.mobile-node-copy small { overflow-wrap: anywhere; }
+.mobile-node-state { flex: none; }
+.mobile-service-list .service-node-dot { background: currentColor; width: .5rem; height: .5rem; flex: none; border-radius: 50%; }
 .service-inspector { display: flex; flex-direction: column; min-height: 28rem; padding: 1.15rem; }
 .inspector-heading { display: flex; align-items: center; gap: .8rem; }
 .inspector-orb { display: grid; place-items: center; width: 2.8rem; height: 2.8rem; flex: none; border: 1px solid color-mix(in srgb, var(--map-cyan) 45%, transparent); border-radius: 50%; color: var(--map-cyan); background: color-mix(in srgb, var(--map-cyan) 9%, var(--app-bg)); }
@@ -800,8 +890,6 @@ onBeforeUnmount(() => {
 }
 .process-map-svg { --map-cyan: #62e5d4; --map-violet: #9a8cff; --map-amber: #f0bf6a; --map-rose: #ff7285; }
 .summary-stopped .summary-number { color: var(--app-text-muted); }
-.mobile-service-list .service-node-dot { background: currentColor; width: .5rem; height: .5rem; flex: none; border-radius: 50%; }
-.mobile-node-copy small { overflow-wrap: anywhere; }
 .open-service-button { display: flex; align-items: center; justify-content: space-between; width: 100%; margin-top: auto; padding: .7rem .8rem; border: 1px solid color-mix(in srgb, var(--map-cyan) 40%, var(--app-border-soft)); border-radius: .75rem; color: var(--map-cyan); background: color-mix(in srgb, var(--map-cyan) 8%, var(--app-bg)); font-size: .78rem; font-weight: 650; }
 .open-service-button:hover { background: color-mix(in srgb, var(--map-cyan) 14%, var(--app-bg)); }
 .inspector-footnote { margin: .85rem 0 0; color: var(--app-text-faint); font-size: .66rem; line-height: 1.5; }
@@ -823,7 +911,6 @@ onBeforeUnmount(() => {
   .map-heading { flex-wrap: wrap; }
   .map-summary .summary-cell { padding-inline: .7rem; }
 }
-.map-mobile-view-toggle { display: none; }
 @media (max-width: 760px) {
   .process-map-page { padding: .9rem; }
   .map-heading { align-items: flex-start; flex-direction: column; gap: .8rem; }
@@ -832,22 +919,14 @@ onBeforeUnmount(() => {
   .summary-cell:nth-child(odd) { border-left: 0; }
   .summary-cell:nth-child(n+3) { border-top: 1px solid var(--app-border-soft); }
   .map-workspace { grid-template-columns: 1fr; }
-  .map-mobile-view-toggle { display: grid; grid-template-columns: 1fr 1fr; gap: .3rem; padding: .45rem; border-bottom: 1px solid var(--app-border-soft); }
-  .map-mobile-view-toggle button { min-height: 2.5rem; border-radius: .6rem; color: var(--app-text-muted); font-size: .78rem; }
-  .map-mobile-view-toggle button[aria-pressed='true'] { color: var(--map-cyan); background: color-mix(in srgb, var(--map-cyan) 12%, var(--app-bg)); }
-  .map-mobile-view-toggle { display: grid; }
+  .map-view-toggle { display: grid; grid-template-columns: 1fr 1fr; gap: .3rem; width: auto; margin: .5rem .55rem 0; }
+  .map-view-toggle button { min-height: 2.5rem; }
+  .map-view-note { margin-inline: .7rem; }
   .process-map-svg { min-width: 760px; }
   .map-canvas-scroll { display: none; }
   .map-canvas-scroll--active { display: block; }
-  .mobile-service-list { display: none; gap: .45rem; padding: .65rem; }
-  .mobile-service-list--active { display: grid; }
-  .mobile-service-list h2 { margin: .2rem .25rem .25rem; font-size: .8rem; font-weight: 650; color: var(--app-text-muted); }
-  .mobile-service-list button { display: flex; align-items: center; justify-content: flex-start; gap: .7rem; min-width: 0; padding: .65rem; border: 1px solid var(--app-border-soft); border-radius: .7rem; background: var(--app-bg); text-align: left; }
-  .mobile-service-list button.mobile-node-selected { border-color: var(--map-cyan); background: color-mix(in srgb, var(--map-cyan) 8%, var(--app-bg)); }
-  .mobile-node-copy { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: .12rem; }
-  .mobile-node-copy strong { overflow: hidden; color: var(--app-text); font-size: .8rem; text-overflow: ellipsis; white-space: nowrap; }
-  .mobile-node-copy small, .mobile-node-state { color: var(--app-text-faint); font-size: .68rem; }
-  .mobile-node-state { flex: none; }
+  .mobile-service-list { grid-template-columns: 1fr; gap: .45rem; padding: .65rem; }
+  .mobile-service-list h2 { margin: .2rem .25rem .25rem; }
   .service-inspector { min-height: 0; }
 }
 @media (max-width: 520px) {
