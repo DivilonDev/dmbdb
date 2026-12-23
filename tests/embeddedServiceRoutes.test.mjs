@@ -6,6 +6,7 @@ import {
   MEDIASTORM_SERVICES,
   NZBDAV_SERVICES,
   isDumbWebSocketPath,
+  isDumbProcessApiPath,
   isAioStreamsApiPath,
   isAioStreamsNavigationPath,
   isMediaStormNavigationPath,
@@ -194,6 +195,18 @@ test('known DUMB APIs win over stale embedded-service cookie context', () => {
     hasExplicitEmbeddedContext: false,
     isTpaCookieApi: true,
   }), false)
+})
+
+test('routes the aggregate process dependency graph API to DUMB', () => {
+  const pathname = '/api/process/dependency-graph/all'
+  assert.equal(isDumbProcessApiPath(pathname), true)
+  assert.equal(shouldPreferDumbApiRoute({
+    isKnownDumbApiPath: isDumbProcessApiPath(pathname),
+    hasExplicitEmbeddedContext: false,
+    isTpaCookieApi: false,
+  }), true)
+
+  assert.equal(isDumbProcessApiPath('/api/process/dependency-graph/unknown'), false)
 })
 
 test('routes TPA SSO document navigations through the embedded service proxy', () => {

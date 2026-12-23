@@ -10,18 +10,28 @@ const statusStore = useStatusStore()
 const { processService } = useService()
 
 const inventoryError = ref('')
-const graphError = ref('')
-const graphLoading = ref(false)
-const graph = ref(null)
+const graphMode = ref('system')
+const focusedGraphError = ref('')
+const focusedGraphLoading = ref(false)
+const focusedGraph = ref(null)
+const systemGraphError = ref('')
+const systemGraphLoading = ref(false)
+const systemGraph = ref(null)
+const systemGraphUnsupported = ref(false)
+const compatibilityMessage = ref('')
 const selectedProcessName = ref('')
 const searchQuery = ref('')
 const showDisabled = ref(true)
 const mapView = ref('list')
 const graphCache = new Map()
 const GRAPH_CACHE_TTL_MS = 5 * 60 * 1000
-let graphRequestId = 0
+let focusedGraphRequestId = 0
+let systemGraphRequestId = 0
 
 const services = computed(() => processesStore.getProcessesList || [])
+const activeGraph = computed(() => graphMode.value === 'system' ? systemGraph.value : focusedGraph.value)
+const graphError = computed(() => graphMode.value === 'system' ? systemGraphError.value : focusedGraphError.value)
+const graphLoading = computed(() => graphMode.value === 'system' ? systemGraphLoading.value : focusedGraphLoading.value)
 const snapshots = computed(() => {
   const entries = services.value.map((service) => {
     const name = service?.process_name || service?.name
@@ -34,7 +44,7 @@ const inventoryNodes = computed(() => buildProcessMapNodes(services.value, snaps
 const allMapNodes = computed(() => {
   // A graph-only node can itself be selected. Retain its identity, never
   // its old state or neighbours, while resolving its own graph.
-  const nodes = buildProcessMapNodes(services.value, snapshots.value, graph.value)
+  const nodes = buildProcessMapNodes(services.value, snapshots.value, activeGraph.value)
   const name = selectedProcessName.value
   if (name && !nodes.some(node => node.processName === name)) {
     nodes.push(...buildProcessMapNodes([], snapshots.value, { nodes: [{ id: name }] }))
@@ -65,7 +75,7 @@ const visibleBusRows = computed(() => {
     maxX: members[members.length - 1].x,
   }))
 })
-const dependencyEdges = computed(() => buildProcessMapEdges(graph.value?.edges, visibleNodes.value))
+const dependencyEdges = computed(() => buildProcessMapEdges(activeGraph.value?.edges, visibleNodes.value))
 const selectedService = computed(() => services.value.find(
   (service) => service?.process_name === selectedProcessName.value
 ) || null)
@@ -73,34 +83,113 @@ const selectedNode = computed(() => allMapNodes.value.find(
   (node) => node.processName === selectedProcessName.value
 ) || null)
 const selectedStatus = computed(() => selectedNode.value?.state || 'unknown')
+const selectedNodeHiddenByFilters = computed(() => Boolean(
+  selectedNode.value
+  && !visibleNodes.value.some(node => node.processName === selectedProcessName.value)
+))
 const selectedLinks = computed(() => dependencyEdges.value.filter(
   (edge) => edge.source === selectedProcessName.value || edge.target === selectedProcessName.value
 ))
+const hasKnownStatuses = computed(() => (statusStore.statusByName?.size || 0) > 0)
+const statusPresentation = computed(() => {
+  const fallback = statusStore.fallbackStatus
+  const lastKnown = hasKnownStatuses.value
+
+  if (statusStore.installationPaused) {
+    return {
+      tone: 'paused',
+      label: lastKnown
+        ? 'Live updates are paused during installation; showing last-known statuses.'
+        : 'Live updates are paused during installation.',
+    }
+  }
+  if (statusStore.status === 'connected' && statusStore.hasSnapshot) {
+    return { tone: 'connected', label: 'Live service status connected.' }
+  }
+  if (statusStore.status === 'connected') {
+    if (fallback === 'complete') {
+      return { tone: 'fallback', label: 'Live snapshot pending; statuses were refreshed via API.' }
+    }
+    if (fallback === 'partial') {
+      return { tone: 'stale', label: 'Live snapshot pending; some service statuses may be stale.' }
+    }
+    if (fallback === 'error') {
+      return { tone: 'stale', label: 'Live snapshot pending; showing last-known statuses that may be stale.' }
+    }
+    return {
+      tone: lastKnown ? 'stale' : 'waiting',
+      label: lastKnown
+        ? 'Live socket connected; showing last-known statuses while waiting for a snapshot.'
+        : 'Connected; waiting for the first service status snapshot.',
+    }
+  }
+  if (fallback === 'complete') {
+    return { tone: 'fallback', label: 'Live updates disconnected; statuses were refreshed via API.' }
+  }
+  if (fallback === 'partial') {
+    return { tone: 'stale', label: 'Live updates disconnected; some service statuses may be stale.' }
+  }
+  if (fallback === 'loading') {
+    return { tone: 'waiting', label: 'Live updates disconnected; checking service statuses via API.' }
+  }
+  if (fallback === 'error') {
+    return {
+      tone: 'stale',
+      label: lastKnown
+        ? 'Live status unavailable; showing last-known statuses, which may be stale.'
+        : 'Live status unavailable; no recent service status snapshot.',
+    }
+  }
+  if (statusStore.status === 'connecting') {
+    return {
+      tone: lastKnown ? 'stale' : 'waiting',
+      label: lastKnown
+        ? 'Reconnecting to live status; showing last-known statuses that may be stale.'
+        : 'Connecting to live service status.',
+    }
+  }
+  return {
+    tone: lastKnown ? 'stale' : 'waiting',
+    label: lastKnown
+      ? 'Live status disconnected; showing last-known statuses, which may be stale.'
+      : 'Waiting for live service status.',
+  }
+})
+const inventoryLoadingMessage = computed(() => processesStore.processesLoaded
+  ? 'Refreshing the service inventory; the last loaded list remains visible.'
+  : 'Loading the service inventory.')
 const graphCheckedAt = computed(() => {
-  const timestamp = graph.value?.updated_at
+  const timestamp = activeGraph.value?.updated_at
   if (!timestamp) return ''
   const date = new Date(timestamp)
   if (Number.isNaN(date.getTime())) return ''
   return new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(date)
 })
-const graphLoadingMessage = computed(() => graph.value
-  ? `Refreshing relationships for ${selectedProcessName.value}…`
-  : `Resolving relationships for ${selectedProcessName.value}…`)
+const graphLoadingMessage = computed(() => {
+  if (graphMode.value === 'system') {
+    return systemGraph.value
+      ? 'Refreshing the full system dependency network…'
+      : 'Loading the full system dependency network…'
+  }
+  return focusedGraph.value
+    ? `Refreshing relationships for ${selectedProcessName.value}…`
+    : `Resolving relationships for ${selectedProcessName.value}…`
+})
 const inspectorDescription = computed(() => {
   if (graphError.value) {
-    return graph.value
+    return activeGraph.value
       ? 'The last loaded relationships remain visible. Retry to refresh them.'
       : 'Relationship details are unavailable. Retry to load them.'
   }
   if (graphLoading.value) {
-    return graph.value
+    return activeGraph.value
       ? 'DUMB is refreshing this service’s relationships.'
       : 'DUMB is resolving this service’s dependencies.'
   }
   return 'Select another node to inspect its dependency path.'
 })
 const relatedCount = computed(() => {
-  const names = new Set(graph.value?.nodes.map(node => node?.process_name || node?.id).filter(Boolean))
+  const names = new Set(selectedLinks.value.flatMap(edge => [edge.source, edge.target]))
   names.delete(selectedProcessName.value)
   return names.size
 })
@@ -131,7 +220,7 @@ const stateLabels = {
 }
 const stateLabel = (state) => stateLabels[state] || stateLabels.unknown
 const selectionAnnouncement = computed(() => selectedNode.value
-  ? `${selectedNode.value.label}, ${stateLabel(selectedNode.value.state)}${graphLoading.value ? ', loading relationships' : `, ${selectedLinks.value.length} visible links`}`
+  ? `${selectedNode.value.label}, ${stateLabel(selectedNode.value.state)}${selectedNodeHiddenByFilters.value ? ', hidden by current filters' : graphLoading.value ? ', loading relationships' : `, ${selectedLinks.value.length} visible links`}`
   : 'No service selected')
 const shortLabel = (value) => {
   const label = String(value || '')
@@ -146,53 +235,119 @@ const graphCacheIsFresh = (snapshot) => {
 }
 
 const loadGraph = async (processName, { force = false, preserveCache = false } = {}) => {
-  const requestId = ++graphRequestId
+  const requestId = ++focusedGraphRequestId
   const cached = processName ? graphCache.get(processName) : null
-  graphError.value = ''
+  focusedGraphError.value = ''
   if (force) graphCache.delete(processName)
   if (!processName) {
-    graph.value = null
-    graphLoading.value = false
+    focusedGraph.value = null
+    focusedGraphLoading.value = false
     return
   }
   if (force && preserveCache && cached) graphCache.set(processName, cached)
   if (!force && cached) {
-    graph.value = cached
+    focusedGraph.value = cached
     if (graphCacheIsFresh(cached)) {
-      graphLoading.value = false
+      focusedGraphLoading.value = false
       return
     }
   } else if (!preserveCache) {
-    graph.value = null
+    focusedGraph.value = null
   }
 
-  graphLoading.value = true
+  focusedGraphLoading.value = true
   try {
     const response = await processService.getDependencyGraph(processName, 'all')
-    if (requestId !== graphRequestId) return
+    if (requestId !== focusedGraphRequestId) return
     const graphSnapshot = {
       nodes: Array.isArray(response?.nodes) ? response.nodes : [],
       edges: Array.isArray(response?.edges) ? response.edges : [],
       updated_at: response?.updated_at || null,
       fetched_at: Date.now(),
     }
-    graph.value = graphSnapshot
+    focusedGraph.value = graphSnapshot
     graphCache.set(processName, graphSnapshot)
     if (graphCache.size > 12) graphCache.delete(graphCache.keys().next().value)
   } catch (error) {
-    if (requestId !== graphRequestId) return
-    graphError.value = graph.value === cached && cached
+    if (requestId !== focusedGraphRequestId) return
+    focusedGraphError.value = focusedGraph.value === cached && cached
       ? 'Links could not be refreshed. The last loaded relationships remain visible.'
       : error?.response?.data?.detail || 'Dependencies could not be loaded. The live service inventory is still available.'
   } finally {
-    if (requestId === graphRequestId) graphLoading.value = false
+    if (requestId === focusedGraphRequestId) focusedGraphLoading.value = false
   }
 }
 
+const loadSystemGraph = async ({ force = false } = {}) => {
+  const requestId = ++systemGraphRequestId
+  systemGraphError.value = ''
+  if (!force && graphCacheIsFresh(systemGraph.value)) return
+
+  const cached = systemGraph.value
+  systemGraphLoading.value = true
+  try {
+    const response = await processService.getDependencyGraphAll('all')
+    if (requestId !== systemGraphRequestId) return
+    systemGraph.value = {
+      nodes: Array.isArray(response?.nodes) ? response.nodes : [],
+      edges: Array.isArray(response?.edges) ? response.edges : [],
+      statuses: response?.statuses && typeof response.statuses === 'object' ? response.statuses : {},
+      processes: Array.isArray(response?.processes) ? response.processes : [],
+      updated_at: response?.updated_at || null,
+      fetched_at: Date.now(),
+    }
+    systemGraphUnsupported.value = false
+    compatibilityMessage.value = ''
+  } catch (error) {
+    if (requestId !== systemGraphRequestId) return
+    if (error?.response?.status === 404) {
+      systemGraphUnsupported.value = true
+      compatibilityMessage.value = 'This DUMB backend does not support the full system map yet. The map switched to focused service relationships; individual dependencies remain available.'
+      if (graphMode.value === 'system') {
+        graphMode.value = 'focused'
+        loadGraph(selectedProcessName.value)
+      }
+    } else {
+      systemGraphError.value = cached
+        ? 'The system map could not be refreshed. The last loaded network remains visible.'
+        : error?.response?.data?.detail || 'The full system dependency network could not be loaded.'
+    }
+  } finally {
+    if (requestId === systemGraphRequestId) systemGraphLoading.value = false
+  }
+}
+
+const setGraphMode = (mode) => {
+  if (mode === graphMode.value) return
+  graphMode.value = mode
+  if (mode === 'system') {
+    compatibilityMessage.value = ''
+    loadSystemGraph({ force: systemGraphUnsupported.value || Boolean(systemGraphError.value) })
+    return
+  }
+  loadGraph(selectedProcessName.value)
+}
+
+const refreshActiveGraph = () => {
+  if (graphMode.value === 'system') {
+    loadSystemGraph({ force: true })
+    return
+  }
+  loadGraph(selectedProcessName.value, {
+    force: true,
+    preserveCache: Boolean(focusedGraph.value),
+  })
+}
+
 const refreshSelectedGraphIfStale = () => {
+  if (graphMode.value === 'system') {
+    if (systemGraphLoading.value || graphCacheIsFresh(systemGraph.value)) return
+    loadSystemGraph({ force: Boolean(systemGraph.value) })
+    return
+  }
   const processName = selectedProcessName.value
   const cached = processName ? graphCache.get(processName) : null
-  if (!cached || graphLoading.value || graphCacheIsFresh(cached)) return
+  if (!cached || focusedGraphLoading.value || graphCacheIsFresh(cached)) return
   loadGraph(processName, { force: true, preserveCache: true })
 }
 
@@ -203,6 +358,10 @@ const refreshSelectedGraphWhenVisible = () => {
 const selectService = (processName) => {
   if (!processName || selectedProcessName.value === processName) return
   selectedProcessName.value = processName
+}
+const clearMapFilters = () => {
+  searchQuery.value = ''
+  showDisabled.value = true
 }
 const openSelectedService = () => {
   if (!selectedProcessName.value) return
@@ -218,6 +377,7 @@ const selectInitialService = () => {
 }
 
 const loadInventory = async () => {
+  const hadInventory = processesStore.processesLoaded
   inventoryError.value = ''
   try {
     await processesStore.getProcesses()
@@ -226,11 +386,15 @@ const loadInventory = async () => {
     }
     selectInitialService()
   } catch {
-    inventoryError.value = 'The service inventory could not be loaded.'
+    inventoryError.value = hadInventory
+      ? 'The service inventory could not be refreshed. Showing the last loaded inventory.'
+      : 'The service inventory could not be loaded.'
   }
 }
 
-watch(selectedProcessName, (processName) => loadGraph(processName))
+watch(selectedProcessName, (processName) => {
+  if (graphMode.value === 'focused') loadGraph(processName)
+})
 
 onMounted(async () => {
   window.addEventListener('focus', refreshSelectedGraphIfStale)
@@ -239,10 +403,12 @@ onMounted(async () => {
     statusStore.connect({ interval: 2, health: true })
   }
   await loadInventory()
+  if (graphMode.value === 'system') await loadSystemGraph()
 })
 
 onBeforeUnmount(() => {
-  graphRequestId += 1
+  focusedGraphRequestId += 1
+  systemGraphRequestId += 1
   window.removeEventListener('focus', refreshSelectedGraphIfStale)
   document.removeEventListener('visibilitychange', refreshSelectedGraphWhenVisible)
 })
@@ -253,11 +419,11 @@ onBeforeUnmount(() => {
     <header class="map-heading">
       <div>
         <h1>Live service map</h1>
-        <p class="map-intro">See every configured service, its live health and the connections behind the selected service.</p>
+        <p class="map-intro">{{ graphMode === 'system' ? 'See the full dependency network for every configured service. Select a service to inspect its connections.' : 'See the dependencies and integrations connected to the selected service.' }}</p>
       </div>
-      <div class="map-live-state" :class="`connection-${statusStore.status}`" role="status" aria-live="polite">
+      <div class="map-live-state" :class="`connection-${statusPresentation.tone}`" role="status" aria-live="polite">
         <span class="live-state-dot" aria-hidden="true"></span>
-        <span>{{ statusStore.status === 'connected' ? 'Live status connected' : 'Reconnecting to live status' }}</span>
+        <span>{{ statusPresentation.label }}</span>
       </div>
     </header>
 
@@ -271,7 +437,11 @@ onBeforeUnmount(() => {
     </section>
 
     <section class="map-workspace">
-      <div class="map-panel">
+      <div class="map-panel" :aria-busy="processesStore.processesLoading">
+        <div class="map-mode-toggle" role="group" aria-label="Dependency map scope">
+          <button type="button" :aria-pressed="graphMode === 'system'" @click="setGraphMode('system')">System</button>
+          <button type="button" :aria-pressed="graphMode === 'focused'" @click="setGraphMode('focused')">Focused service</button>
+        </div>
         <div class="map-mobile-view-toggle" role="group" aria-label="Map display">
           <button type="button" :aria-pressed="mapView === 'list'" @click="mapView = 'list'">Service list</button>
           <button type="button" :aria-pressed="mapView === 'map'" @click="mapView = 'map'">Relationship map</button>
@@ -287,23 +457,45 @@ onBeforeUnmount(() => {
             <span>Show disabled</span>
           </label>
           <button
-            v-if="selectedProcessName"
+            class="map-refresh"
+            type="button"
+            :disabled="processesStore.processesLoading"
+            :aria-busy="processesStore.processesLoading"
+            @click="loadInventory"
+          >
+            <span class="material-symbols-rounded" :class="{ 'spin-once': processesStore.processesLoading }" aria-hidden="true">refresh</span>
+            {{ processesStore.processesLoading ? (processesStore.processesLoaded ? 'Refreshing services…' : 'Loading services…') : 'Refresh inventory' }}
+          </button>
+          <button
+            v-if="graphMode === 'system' || selectedProcessName"
             class="map-refresh"
             type="button"
             :disabled="graphLoading"
-            @click="loadGraph(selectedProcessName, { force: true, preserveCache: Boolean(graph) })"
+            @click="refreshActiveGraph"
           >
             <span class="material-symbols-rounded" :class="{ 'spin-once': graphLoading }" aria-hidden="true">refresh</span>
-            Refresh links
+            {{ graphMode === 'system' ? 'Refresh system map' : 'Refresh links' }}
           </button>
         </div>
 
-        <p v-if="inventoryError" class="map-message map-error" role="alert">
+        <p v-if="selectedNodeHiddenByFilters" class="map-message map-filter-notice" role="status" aria-live="polite">
+          {{ selectedNode.label }} is hidden by the current filters.
+          <button type="button" @click="clearMapFilters">Clear filters</button>
+        </p>
+
+        <p v-if="compatibilityMessage" class="map-message map-compatibility" role="status" aria-live="polite">
+          {{ compatibilityMessage }}
+          <button type="button" @click="setGraphMode('system')">Retry System view</button>
+        </p>
+        <p v-if="processesStore.processesLoading" class="map-message" role="status" aria-live="polite">
+          {{ inventoryLoadingMessage }}
+        </p>
+        <p v-else-if="inventoryError" class="map-message map-error" role="alert">
           {{ inventoryError }} <button type="button" @click="loadInventory">Retry</button>
         </p>
         <p v-else-if="graphError" class="map-message map-error" role="status">
-          {{ graph ? 'Could not refresh links. Showing the last loaded relationships.' : graphError }}
-          <button type="button" @click="loadGraph(selectedProcessName, { force: true, preserveCache: Boolean(graph) })">Retry</button>
+          {{ activeGraph ? (graphMode === 'system' ? 'Could not refresh the system map. Showing the last loaded network.' : 'Could not refresh links. Showing the last loaded relationships.') : graphError }}
+          <button type="button" @click="refreshActiveGraph">Retry</button>
         </p>
         <p v-else-if="graphLoading" class="map-message" role="status" aria-live="polite">
           {{ graphLoadingMessage }}
@@ -316,8 +508,8 @@ onBeforeUnmount(() => {
             role="group"
             aria-labelledby="map-svg-title map-svg-description"
           >
-            <title id="map-svg-title">DUMB live service network</title>
-            <desc id="map-svg-description">DUMB manages all listed services. Select a service to show its hard dependencies and linked integrations.</desc>
+              <title id="map-svg-title">DUMB live service network</title>
+            <desc id="map-svg-description">The system view shows configured service dependencies and integrations. Select a service to inspect its connections.</desc>
             <defs>
               <pattern id="map-grid" width="36" height="36" patternUnits="userSpaceOnUse">
                 <path d="M 36 0 L 0 0 0 36" class="map-grid-line" fill="none" />
@@ -363,7 +555,7 @@ onBeforeUnmount(() => {
                 :key="edge.id"
                 :d="edge.path"
                 class="dependency-edge"
-                :class="[`edge-${edge.strength}`, { 'edge-live': edge.active && statusStore.status === 'connected' }]"
+                :class="[`edge-${edge.strength}`, { 'edge-live': edge.active && statusStore.status === 'connected', 'edge-selected': edge.source === selectedProcessName || edge.target === selectedProcessName }]"
                 marker-end="url(#dependency-arrow)"
               />
             </g>
@@ -426,6 +618,7 @@ onBeforeUnmount(() => {
           <span><i class="legend-dot state-running"></i>Running</span>
           <span><i class="legend-dot state-attention"></i>Needs attention</span>
           <span><i class="legend-dot state-stopped"></i>Stopped</span>
+          <span><i class="legend-line management-line"></i>Managed by DUMB</span>
           <span><i class="legend-line hard-line"></i>Required dependency</span>
           <span><i class="legend-line soft-line"></i>Linked integration</span>
         </div>
@@ -444,7 +637,7 @@ onBeforeUnmount(() => {
           <p v-if="selectedNode.healthReason" class="health-reason">{{ selectedNode.healthReason }}</p>
           <p v-else class="inspector-description">{{ inspectorDescription }}</p>
 
-          <div v-if="graph" class="inspector-metrics">
+          <div v-if="activeGraph" class="inspector-metrics">
             <div><strong>{{ selectedLinks.length }}</strong><span>Visible links</span></div>
             <div><strong>{{ relatedCount }}</strong><span>Related services</span></div>
           </div>
@@ -490,9 +683,11 @@ onBeforeUnmount(() => {
 .map-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 1.5rem; max-width: 1500px; margin: 0 auto 1.25rem; }
 .map-heading h1 { margin: 0; font-size: clamp(1.7rem, 3vw, 2.55rem); line-height: 1.1; letter-spacing: -.045em; }
 .map-intro { max-width: 45rem; margin: .55rem 0 0; color: var(--app-text-muted); font-size: .95rem; }
-.map-live-state { display: flex; align-items: center; gap: .55rem; flex: none; padding: .6rem .8rem; border: 1px solid var(--app-border-soft); border-radius: 999px; background: color-mix(in srgb, var(--app-surface) 82%, transparent); color: var(--app-text-muted); font-size: .78rem; }
+.map-live-state { display: flex; align-items: center; gap: .55rem; flex: none; max-width: 34rem; padding: .6rem .8rem; border: 1px solid var(--app-border-soft); border-radius: 999px; background: color-mix(in srgb, var(--app-surface) 82%, transparent); color: var(--app-text-muted); font-size: .78rem; line-height: 1.4; }
 .live-state-dot { width: .48rem; height: .48rem; flex: none; border-radius: 50%; background: #64748b; box-shadow: 0 0 0 3px color-mix(in srgb, #64748b 18%, transparent); }
 .connection-connected .live-state-dot { background: var(--map-cyan); box-shadow: 0 0 0 3px color-mix(in srgb, var(--map-cyan) 18%, transparent); }
+.connection-fallback .live-state-dot, .connection-paused .live-state-dot, .connection-waiting .live-state-dot { background: var(--map-amber); box-shadow: 0 0 0 3px color-mix(in srgb, var(--map-amber) 18%, transparent); }
+.connection-stale .live-state-dot { background: var(--map-rose); box-shadow: 0 0 0 3px color-mix(in srgb, var(--map-rose) 18%, transparent); }
 .map-summary { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); max-width: 1500px; margin: 0 auto 1rem; border: 1px solid var(--app-border-soft); border-radius: 1rem; background: color-mix(in srgb, var(--app-surface) 78%, transparent); overflow: hidden; }
 .summary-cell { display: flex; align-items: baseline; gap: .55rem; min-width: 0; padding: .78rem 1rem; color: var(--app-text-muted); font-size: .76rem; }
 .summary-cell + .summary-cell { border-left: 1px solid var(--app-border-soft); }
@@ -505,6 +700,10 @@ onBeforeUnmount(() => {
 .map-workspace { display: grid; grid-template-columns: minmax(0, 1fr) 19rem; gap: 1rem; max-width: 1500px; margin: 0 auto; align-items: stretch; }
 .map-panel, .service-inspector { min-width: 0; border: 1px solid var(--app-border-soft); border-radius: 1.15rem; background: var(--app-surface); box-shadow: 0 18px 48px rgb(3 10 20 / 16%); }
 .map-panel { overflow: hidden; }
+.map-mode-toggle { display: flex; width: fit-content; gap: .25rem; margin: .7rem .85rem 0; padding: .25rem; border: 1px solid var(--app-border-soft); border-radius: .75rem; background: var(--app-bg); }
+.map-mode-toggle button { min-height: 2rem; padding: .35rem .7rem; border-radius: .55rem; color: var(--app-text-muted); font-size: .76rem; }
+.map-mode-toggle button[aria-pressed='true'] { color: var(--map-cyan); background: color-mix(in srgb, var(--map-cyan) 12%, var(--app-surface)); }
+.map-mode-toggle button:focus-visible { outline: 2px solid var(--map-cyan); outline-offset: 2px; }
 .map-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .7rem; min-height: 4.1rem; padding: .7rem .85rem; border-bottom: 1px solid var(--app-border-soft); }
 .map-search { display: flex; align-items: center; gap: .5rem; min-width: 10rem; max-width: 22rem; flex: 1; padding: .48rem .7rem; border: 1px solid var(--app-border-soft); border-radius: .7rem; color: var(--app-text-faint); background: var(--app-bg); }
 .map-search input { width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--app-text); font: inherit; font-size: .82rem; }
@@ -519,6 +718,11 @@ onBeforeUnmount(() => {
 .map-message { margin: 0; padding: .6rem .9rem; color: var(--app-text-muted); font-size: .78rem; }
 .map-error { color: var(--map-rose); background: color-mix(in srgb, var(--map-rose) 9%, transparent); }
 .map-error button { display: inline; padding: 0 .25rem; color: var(--map-cyan); text-decoration: underline; }
+.map-compatibility { color: var(--map-amber); background: color-mix(in srgb, var(--map-amber) 8%, transparent); }
+.map-compatibility button { display: inline; padding: 0 .25rem; color: var(--map-cyan); text-decoration: underline; }
+.map-filter-notice { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem .4rem; color: var(--map-amber); background: color-mix(in srgb, var(--map-amber) 8%, transparent); }
+.map-filter-notice button { display: inline; padding: 0 .25rem; color: var(--map-cyan); text-decoration: underline; }
+.map-filter-notice button:focus-visible { outline: 2px solid var(--map-cyan); outline-offset: 2px; border-radius: .2rem; }
 .map-canvas-scroll { overflow-x: auto; overflow-y: visible; overscroll-behavior-x: contain; scrollbar-color: var(--app-border) transparent; }
 .process-map-svg { display: block; width: 100%; min-width: 760px; height: auto; color: var(--app-text); }
 .map-ground { fill: #081521; stroke: #1b3444; stroke-width: 1; }
@@ -530,6 +734,7 @@ onBeforeUnmount(() => {
 .branch-running, .branch-idle { stroke: #3eaa9b; stroke-opacity: .8; }
 .branch-unhealthy, .branch-degraded { stroke: #b8844d; stroke-opacity: .8; }
 .dependency-edge { fill: none; stroke: var(--map-violet); stroke-width: 2.25; stroke-opacity: .82; }
+.edge-selected { stroke-width: 3.5; stroke-opacity: 1; }
 .edge-soft_linkage { stroke: #8d98b6; stroke-width: 1.5; stroke-dasharray: 5 7; stroke-opacity: .65; }
 .edge-hard_configured { stroke: var(--map-amber); }
 .edge-live { stroke-dasharray: 5 10; animation: map-flow 2.2s linear infinite; }
@@ -561,6 +766,7 @@ onBeforeUnmount(() => {
 .legend-dot.state-running { background: var(--map-cyan); }
 .legend-dot.state-attention { background: var(--map-amber); }
 .legend-line { width: 1.2rem; height: 0; border-top: 2px solid var(--map-violet); }
+.management-line { border-top-style: dashed; border-color: #28616b; }
 .soft-line { border-top-style: dashed; border-color: #8d98b6; }
 .mobile-service-list { display: none; }
 .service-inspector { display: flex; flex-direction: column; min-height: 28rem; padding: 1.15rem; }

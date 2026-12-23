@@ -19,12 +19,12 @@ const readHistoryTuning = () => {
   }
 }
 
-const buildUrl = () => {
+const buildUrl = ({ bootstrap = true } = {}) => {
   const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws'
   const params = new URLSearchParams()
   params.set('interval', '2')
   params.set('history', 'false')
-  params.set('bootstrap', 'true')
+  params.set('bootstrap', bootstrap ? 'true' : 'false')
   const tuning = readHistoryTuning()
   params.set('history_points', `${tuning.points}`)
   params.set('history_bucket', `${tuning.bucket}`)
@@ -83,7 +83,7 @@ export const useMetricsStore = defineStore('metrics', {
       this.error = null
       authFailurePause = false
 
-      const ws = new WebSocket(buildUrl())
+      const ws = new WebSocket(buildUrl({ bootstrap: !this.latestSnapshot }))
       socket = ws
 
       ws.addEventListener('open', () => {
