@@ -30,6 +30,9 @@ for (const [name,type] of [['Chromium',chromium],['Firefox',firefox]]) {
     try {
       const headings=page.locator('[data-testid^="settings-section-"] > .settings-section-heading button')
       for (const open of await headings.evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-expanded')))) assert.equal(open,'false')
+      assert.equal(await page.getByRole('heading',{name:'About',exact:true}).count(),1)
+      assert.equal(await page.getByRole('region',{name:'About',exact:true}).count(),1)
+      assert.equal(await page.getByRole('region',{name:'Backups and restore',exact:true}).count(),1)
       const ids=await page.locator('[data-testid^="settings-section-"]').evaluateAll(nodes=>nodes.map(node=>node.id))
       assert.ok(ids.indexOf('backups')>ids.indexOf('advanced'))
       assert.ok(ids.indexOf('backups')>ids.indexOf('authentication'))
