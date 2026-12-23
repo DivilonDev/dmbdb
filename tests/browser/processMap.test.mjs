@@ -6,18 +6,23 @@ import { chromium } from 'playwright'
 import { compileStyle, parse } from 'vue/compiler-sfc'
 import { buildVueComponentHarness } from '../support/vueComponentHarness.mjs'
 
-const source = await readFile(new URL('../../pages/process-map.vue', import.meta.url), 'utf8')
-const componentFile = new URL('../../pages/process-map.vue', import.meta.url).pathname
+async function scopedStyles(path, id) {
+  const file = new URL(path, import.meta.url)
+  const filename = file.pathname
+  const { descriptor } = parse(await readFile(file, 'utf8'), { filename })
+  const compiled = compileStyle({
+    source: descriptor.styles.map(style => style.content).join('\n'),
+    filename, id, scoped: true,
+  })
+  if (compiled.errors.length) throw compiled.errors[0]
+  return compiled.code
+}
 const componentScope = 'process-map-fixture'
-const descriptor = parse(source, { filename: componentFile }).descriptor
-const compiledStyles = compileStyle({
-  source: descriptor.styles.map(style => style.content).join('\n'),
-  filename: componentFile,
-  id: componentScope,
-  scoped: true,
-})
-if (compiledStyles.errors.length) throw compiledStyles.errors[0]
-const styles = compiledStyles.code
+const graphScope = 'service-graph-fixture'
+const styles = [
+  await scopedStyles('../../pages/process-map.vue', componentScope),
+  await scopedStyles('../../components/ServiceGraph.vue', graphScope),
+].join('\n')
 const targetNames = ['Seerr Main', 'Plex Media Server', 'Archive']
 const defaultServices = [
   { process_name: 'Seerr Main', config_key: 'seerr', enabled: true },
@@ -30,6 +35,12 @@ const bundle = await buildVueComponentHarness(`
   import ServiceGraph from '~/components/ServiceGraph.vue'
   Object.assign(globalThis, { ref, computed, watch, onMounted, onBeforeUnmount, nextTick, useId })
   globalThis.requests = []
+  globalThis.startupRequests = 0
+  globalThis.navigations = []
+  globalThis.navigateTo = target => { globalThis.navigations.push(target) }
+  // Apply the fixture's scoped styles to dynamic elements, including the tooltip.
+  ProcessMap.__scopeId = 'data-v-${componentScope}'
+  ServiceGraph.__scopeId = 'data-v-${graphScope}'
   const app = createApp(ProcessMap)
   app.component('ServiceGraph', ServiceGraph)
   app.mount('#app')
@@ -48,13 +59,13 @@ const bundle = await buildVueComponentHarness(`
       signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true })
       globalThis.requests.push(request)
     }),
-    getStartupStatus: async () => ({ services: {} }),
+    getStartupStatus: async () => { globalThis.startupRequests++; return { services: {} } },
   } })`,
 } })
 
 const seerrGraph = {
   nodes: [{ id: 'Seerr Main' }, { id: 'Plex Media Server' }, { id: 'Remote provider' }],
-  edges: [{ source: 'Seerr Main', target: 'Plex Media Server', strength: 'soft_linkage' }],
+  edges: [{ source: 'Seerr Main', target: 'Plex Media Server', strength: 'soft_linkage', signals: ['documented_integration'] }],
   updated_at: '2026-12-20T07:00:00Z',
 }
 
@@ -118,9 +129,6 @@ async function openMap(t, mobile = false, options = {}) {
   await page.addScriptTag({ content: bundle, type: 'module' })
   await page.waitForSelector('.process-map-page')
   await page.addStyleTag({ content: styles })
-  await page.evaluate(scope => {
-    document.querySelectorAll('.process-map-page, .process-map-page *').forEach(element => element.setAttribute(`data-v-${scope}`, ''))
-  }, componentScope)
   if (options.minimal) return page
   const services = (options.services || defaultServices).filter(s => s.enabled)
   const firstBatchSize = Math.min(4, services.length)
@@ -162,7 +170,9 @@ test('the whole map page can scroll on desktop and mobile', async t => {
   }
 })
 
-test('switching the inspected service keeps the complete shared relationship graph', async t => {
+const serviceRoute = serviceId => ({ name: 'services-serviceId', params: { serviceId } })
+
+test('Enter opens a configured service but graph-only providers stay in the inspector', async t => {
   const page = await openMap(t)
   const plex = page.getByRole('button', { name: /^Plex Media Server/ })
   const edges = page.locator('.dependency-edge')
@@ -171,27 +181,93 @@ test('switching the inspected service keeps the complete shared relationship gra
   await extra.waitFor()
   assert.match(await links.textContent(), /Seerr Main\s*→\s*provides to\s*Plex Media Server/)
   await plex.press('Enter')
+  assert.deepEqual(await page.evaluate(() => window.navigations), [serviceRoute('Plex Media Server')])
   assert.equal(await plex.getAttribute('aria-pressed'), 'true')
   assert.match(await links.textContent(), /Seerr Main\s*→\s*provides to\s*Plex Media Server/)
   assert.equal(await edges.count(), 1)
   assert.equal(await extra.count(), 1)
   await extra.click()
+  await extra.press('Enter')
+  assert.equal(await page.locator('.inspector-title h2').innerText(), 'Remote provider')
+  assert.equal(await page.locator('.open-service-button').count(), 0)
+  assert.deepEqual(await page.evaluate(() => window.navigations), [serviceRoute('Plex Media Server')])
   assert.equal(await edges.count(), 0)
   await page.getByLabel('All paths').check()
   assert.equal(await edges.count(), 1)
   assert.equal(await page.evaluate(() => window.requests.length), 3)
 })
 
-test('keyboard selection can return to a service without losing the shared graph', async t => {
+test('click opens the service and Space inspects another without losing the shared graph', async t => {
   const page = await openMap(t)
   await page.getByRole('button', { name: /^Plex Media Server/ }).click()
-  const seerr = page.getByRole('button', { name: /^Seerr Main/ })
+  assert.deepEqual(await page.evaluate(() => window.navigations), [serviceRoute('Plex Media Server')])
+  const seerr = page.locator('.service-node[aria-label^="Seerr Main"]')
   await seerr.press('Space')
   await page.locator('.dependency-edge').waitFor({ state: 'attached' })
   assert.equal(await seerr.getAttribute('aria-pressed'), 'true')
   assert.equal(await page.locator('.dependency-edge').count(), 1)
   assert.equal(await page.locator('.inspector-title h2').innerText(), 'Seerr Main')
+  assert.deepEqual(await page.evaluate(() => window.navigations), [serviceRoute('Plex Media Server')])
   assert.equal(await page.evaluate(() => window.requests.length), 3)
+})
+
+async function checkTooltip(page, patterns) {
+  const tooltip = page.locator('.map-tooltip[role="tooltip"]')
+  await tooltip.waitFor()
+  const content = await tooltip.innerText()
+  for (const pattern of patterns) assert.match(content, pattern)
+  await page.waitForFunction(() => {
+    const tip = document.querySelector('.map-tooltip[role="tooltip"]')
+    if (!tip) return false
+    const box = tip.getBoundingClientRect()
+    return box.width > 0 && box.height > 0 && box.left >= 0 && box.top >= 0
+      && box.right <= innerWidth + 1 && box.bottom <= innerHeight + 1
+      && tip.scrollWidth <= tip.clientWidth + 1
+  })
+  await page.keyboard.press('Escape')
+  await tooltip.waitFor({ state: 'hidden' })
+}
+
+test('hover and focus explain services and directed links without navigating or reloading', async t => {
+  const page = await openMap(t)
+  const node = page.locator('.service-node[aria-label^="Plex Media Server"]')
+  const edge = page.locator('path.edge-hit')
+  const serviceDetails = [/Plex Media Server/, /Running/i, /Media & playback/i]
+  const linkDetails = [/Seerr Main[\s\S]*Plex Media Server/, /optional/i, /documented integration/i]
+  await node.hover()
+  await checkTooltip(page, serviceDetails)
+  await page.mouse.move(0, 0)
+  await node.focus()
+  await checkTooltip(page, serviceDetails)
+
+  // The bounding box center of a bent SVG path can miss its stroke entirely.
+  await edge.scrollIntoViewIfNeeded()
+  const point = await edge.evaluate(path => {
+    const { x, y } = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM())
+    return { x, y }
+  })
+  await page.mouse.move(point.x, point.y)
+  await checkTooltip(page, linkDetails)
+  await page.mouse.move(0, 0)
+  await edge.focus()
+  await checkTooltip(page, linkDetails)
+  assert.deepEqual(await page.evaluate(() => window.navigations), [])
+  assert.equal(await page.evaluate(() => window.requests.length), 3)
+  assert.equal(await page.evaluate(() => window.startupRequests), 1)
+})
+
+test('a narrow screen keeps the full service name in the tooltip and opens the original process identifier', async t => {
+  const processName = 'CLI Debrid ' + 'Archive'.repeat(9)
+  const services = [{ process_name: processName, config_key: 'cli_debrid', enabled: true }]
+  const page = await openMap(t, true, { services })
+  await page.setViewportSize({ width: 320, height: 480 })
+  const node = page.locator('.service-node')
+  await node.evaluate(element => element.scrollIntoView({ block: 'center' }))
+  await node.hover()
+  await checkTooltip(page, [new RegExp('Clyde ' + 'Archive'.repeat(9))])
+  await node.click()
+  assert.deepEqual(await page.evaluate(() => window.navigations), [serviceRoute(processName)])
+  assert.equal(await page.evaluate(() => window.requests.length), 1)
 })
 
 test('refreshes stale relationships when the page regains focus and keeps the last graph visible', async t => {
@@ -278,8 +354,13 @@ test('mobile list supports filtering, empty results and touch selection', async 
   assert.equal(await list.locator('button').count(), 3)
   assert.equal(await page.locator('.dependency-edge').count(), 0, 'the hidden topology is not mounted while the list view is selected')
   await list.getByRole('button', { name: /^Plex Media Server/ }).tap()
+  assert.deepEqual(await page.evaluate(() => window.navigations), [serviceRoute('Plex Media Server')])
   assert.equal(await page.locator('.inspector-title h2').innerText(), 'Plex Media Server')
   assert.equal(await list.locator('[aria-pressed=true] strong').innerText(), 'Plex Media Server')
+  await page.getByRole('checkbox', { name: 'Inspect only' }).tap()
+  await list.getByRole('button', { name: /^Seerr Main/ }).tap()
+  assert.equal(await page.locator('.inspector-title h2').innerText(), 'Seerr Main')
+  assert.deepEqual(await page.evaluate(() => window.navigations), [serviceRoute('Plex Media Server')])
   assert.equal(await page.evaluate(() => window.requests.length), 5)
 })
 
@@ -298,6 +379,52 @@ test('desktop view controls mount only the selected map, dependency or list view
   assert.equal(await list.count(), 0)
   await page.getByRole('region', { name: 'Service connections' }).waitFor()
   assert.equal(await page.evaluate(() => window.requests.length), 3, 'changing views does not issue relationship requests')
+})
+
+test('dependency paths preview link reasons and distinguish navigation from inspection', async t => {
+  const page = await openMap(t, false, {
+    graphFor: name => name === 'Seerr Main' ? {
+      ...seerrGraph,
+      edges: [...seerrGraph.edges, { source: 'Remote provider', target: 'Seerr Main', strength: 'hard_runtime' }],
+    } : { nodes: [], edges: [] },
+  })
+  await page.getByRole('button', { name: 'Dependency paths' }).click()
+  const graph = page.getByRole('region', { name: 'Service connections' })
+  const plex = graph.getByRole('button', { name: /^Plex Media Server/ })
+  const seerr = graph.getByRole('button', { name: /^Seerr Main/ })
+  const remote = graph.getByRole('button', { name: /^Remote provider/ })
+  const preview = graph.locator('.graph-preview')
+  const selection = page.locator('.inspector-title h2')
+  const providerLink = graph.locator('.path-hit[aria-label^="Remote provider"]')
+  await providerLink.focus()
+  assert.match(await preview.innerText(), /Runtime dependency[\s\S]*Remote provider[\s\S]*→[\s\S]*Seerr Main/)
+  await providerLink.blur()
+  await plex.hover()
+  await preview.waitFor()
+  assert.match(await preview.innerText(), /Seerr Main[\s\S]*→[\s\S]*Plex Media Server/)
+  assert.match(await preview.innerText(), /optional/i)
+  await page.mouse.move(0, 0)
+  await plex.focus()
+  assert.match(await preview.innerText(), /documented integration/i)
+  await plex.press('Space')
+  assert.equal(await selection.innerText(), 'Plex Media Server')
+  assert.deepEqual(await page.evaluate(() => window.navigations), [])
+
+  await seerr.press('Enter')
+  assert.deepEqual(await page.evaluate(() => window.navigations), [serviceRoute('Seerr Main')])
+  await remote.click()
+  assert.equal(await selection.innerText(), 'Remote provider')
+  await remote.press('Enter')
+  assert.deepEqual(await page.evaluate(() => window.navigations), [serviceRoute('Seerr Main')])
+  await page.getByRole('checkbox', { name: 'Inspect only' }).check()
+  await seerr.click()
+  assert.equal(await selection.innerText(), 'Seerr Main')
+  assert.deepEqual(await page.evaluate(() => window.navigations), [serviceRoute('Seerr Main')])
+  await page.getByRole('checkbox', { name: 'Inspect only' }).uncheck()
+  await graph.getByRole('button', { name: /^Archive/ }).click()
+  assert.deepEqual(await page.evaluate(() => window.navigations), [serviceRoute('Seerr Main'), serviceRoute('Archive')])
+  assert.equal(await page.evaluate(() => window.requests.length), 3)
+  assert.equal(await page.evaluate(() => window.startupRequests), 1)
 })
 
 const createInventory = count => Array.from({ length: count }, (_, index) => ({
@@ -326,6 +453,7 @@ test('minimal mode loads the desktop service inventory before requesting relatio
     if (count > 0) {
       assert.equal(await list.locator('button').count(), count)
       await list.locator('button').first().press('Enter')
+      assert.deepEqual(await page.evaluate(() => window.navigations), [serviceRoute(services[0].process_name)])
       assert.equal(await list.locator('[aria-pressed=true]').count(), 1)
       assert.equal(await page.locator('.inspector-title h2').innerText(), services[0].process_name)
       assert.equal(await page.evaluate(() => window.requests.length), 0, 'selecting an item must not load relationships in minimal mode')

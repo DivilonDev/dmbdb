@@ -96,6 +96,20 @@ available for interaction in this Work session.
 - The actual local browser still has no visual/interaction review evidence;
   HTTP status and build output are not a rendered review.
 
+## Live map inspection and navigation
+
+- Verified in a local Chromium fixture — Preview services and their connections on hover or focus.
+  Open configured services directly on click, preserve inspection on touch
+  and keyboard, and distinguish link types and direction visually.
+  Reviewed rendered node and link previews and ran the map, list and dependency
+  interaction tests. No production deployment.
+
+## Guided setup
+
+- In progress — Surface actionable, dismissible tips based on actual setup
+  progress. Help users complete the wizard and automate eligible steps while
+  respecting saved settings, approvals and service-specific requirements.
+
 ## Resume protocol
 
 1. Read the newest user message and this record before selecting the next task.

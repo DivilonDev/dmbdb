@@ -528,7 +528,7 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
         })
 
         // Check the initially selected service and the original desktop overflow case.
-        await list.getByRole('button', { name: /Plex/ }).click()
+        await list.getByRole('button', { name: /Plex/ }).press('Space')
         await inspector.getByRole('heading', { name: 'Plex', exact: true }).waitFor()
         await inspector.getByRole('button', { name: 'Open service controls', exact: true }).waitFor()
 
@@ -605,7 +605,7 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
           assert.equal(app.state.calls.filter(call => call.path === '/api/process/dependency-graph').length, 0, 'minimal mode stays quiet through service navigation, return and reload')
 
           // The explicit action is the only relationship request while this session remains minimal.
-          await list.getByRole('button', { name: /Plex/ }).click()
+          await list.getByRole('button', { name: /Plex/ }).press('Space')
           await page.getByRole('button', { name: 'Load real links', exact: true }).click()
           await page.getByText(/^Links checked at /).waitFor()
           const graphCallsAfterManualLoad = app.state.calls.filter(call => call.path === '/api/process/dependency-graph').length
@@ -794,7 +794,7 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
       const inspector = page.getByRole('complementary', { name: 'Selected service details' })
       await page.getByRole('heading', { name: 'Light service list', exact: true }).waitFor()
       await page.waitForFunction(() => document.querySelectorAll('.mobile-service-list button').length === 3)
-      await list.getByRole('button', { name: /Plex/ }).click()
+      await list.getByRole('button', { name: /Plex/ }).press('Space')
       await inspector.getByRole('heading', { name: 'Plex', exact: true }).waitFor()
       assert.equal(await page.evaluate(() => localStorage.getItem('dumb.minimalMode')), 'true')
       assert.equal(graphRequests, 0)
@@ -1063,7 +1063,11 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
       const connector = graph.locator('svg path[marker-end]')
       await connector.waitFor({ state: 'attached' })
       assert.ok(await connector.evaluate(path => path.getTotalLength() > 0))
-      await graph.getByRole('button', { name: /DUMB API:.*Select to inspect relationships/ }).click()
+      await graph.locator('.edge-hit').first().focus()
+      await page.getByRole('tooltip').filter({ hasText: /Provider → Consumer/ }).waitFor()
+      await page.keyboard.press('Escape')
+      await page.getByRole('tooltip').waitFor({ state: 'hidden' })
+      await graph.locator('.service-node[aria-label*="DUMB API"]').press('Space')
       const inspector = page.getByRole('complementary', { name: 'Selected service details' })
       await inspector.getByRole('heading', { name: 'DUMB API', exact: true }).waitFor()
       await inspector.getByRole('list', { name: 'Visible relationships' }).getByText('Plex', { exact: true }).waitFor()
@@ -1091,6 +1095,8 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
       await page.waitForFunction(() => [...document.querySelectorAll('.mobile-service-list button')].some(button => button.textContent.includes('Plex')))
       assert.equal(await page.locator('.mobile-service-list').getByRole('button', { name: /Plex/ }).count(), 1, 'The saved list view remains the selected map view after restoring the service map')
       assert.equal(await graph.count(), 0)
+      await page.locator('.mobile-service-list').getByRole('button', { name: /Plex/ }).click()
+      await page.waitForURL(url => url.pathname.replace(/\/$/, '') === '/services/Plex')
       assert.deepEqual(errors, [])
     } finally {
       await browser?.close()

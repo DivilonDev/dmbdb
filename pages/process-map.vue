@@ -27,6 +27,9 @@ const selectedProcessName = ref('')
 const searchQuery = ref('')
 const showDisabled = ref(false)
 const showAllPaths = ref(false)
+const inspectOnly = ref(false)
+const preview = ref(null)
+const tooltip = ref(null)
 const scope = ref('all')
 const mapView = ref(defaultView.value === 'list' ? 'list' : 'map')
 const mapPanelRef = ref(null)
@@ -67,6 +70,7 @@ const familyForNode = (node) => {
 }
 
 const services = computed(() => processesStore.getProcessesList || [])
+const configuredNames = computed(() => services.value.map(service => service?.process_name).filter(Boolean))
 const snapshots = computed(() => {
   const entries = services.value.map((service) => {
     const name = service?.process_name || service?.name
@@ -269,6 +273,91 @@ const signalLabels = {
 const edgeSignals = edge => (Array.isArray(edge?.signals) ? edge.signals : []).map(signal => signalLabels[signal] || signal)
 const edgeKindLabel = edge => edge?.strength === 'soft_linkage' ? 'Optional or documented link'
   : edge?.strength === 'hard_configured' ? 'Configured dependency' : 'Runtime dependency'
+const nodesByName = computed(() => new Map(visibleNodes.value.map(node => [node.processName, node])))
+const linkEnd = name => {
+  const node = nodesByName.value.get(name)
+  return `${node?.label || name} · ${stateLabel(node?.state)}`
+}
+const previewEdge = computed(() => preview.value?.type === 'edge'
+  ? drawnEdges.value.find(edge => edge.id === preview.value.id) : null)
+const previewNode = computed(() => preview.value?.type === 'node'
+  ? nodesByName.value.get(preview.value.id) : null)
+const touchesNode = (edge, name) => edge.source === name || edge.target === name
+const previewLinks = computed(() => previewNode.value
+  ? dependencyEdges.value.filter(edge => touchesNode(edge, previewNode.value.processName)) : [])
+const previewDetails = computed(() => {
+  const edge = previewEdge.value
+  if (edge) return {
+    accent: `edge-${edge.strength}`,
+    kind: edgeKindLabel(edge),
+    title: `${linkEnd(edge.source)} → ${linkEnd(edge.target)}`,
+    detail: edgeSignals(edge).join(' · ') || 'DUMB-reported link',
+    hint: 'Provider → Consumer',
+  }
+  const node = previewNode.value
+  if (node) {
+    const family = familyForNode(node)
+    const incoming = previewLinks.value.filter(edge => edge.target === node.id).length
+    const outgoing = previewLinks.value.length - incoming
+    const startup = startupStatus.value?.services?.[node.id]
+    return {
+      accent: `family-${family.id}`,
+      kind: family.label,
+      title: linkEnd(node.id),
+      detail: [node.healthReason || node.healthStatus, startup?.reason,
+        graph.value ? `Visible links · ${incoming} in / ${outgoing} out`
+          : graphLoading.value ? graphLoadingMessage.value : 'Relationships not loaded',
+      ].filter(Boolean).join(' · '),
+      hint: !node.configured ? 'External dependency · Inspect only'
+        : inspectOnly.value ? 'Select to inspect' : 'Open controls · Space to inspect',
+    }
+  }
+  if (preview.value?.type === 'family') {
+    const group = visibleFamilies.value.find(item => item.id === preview.value.id)
+    if (group) return {
+      accent: `family-${group.id}`,
+      kind: 'Service family',
+      title: group.label,
+      detail: `${group.nodes.filter(item => item.state === 'running').length} running / ${group.count} visible`,
+      hint: 'Grouping guide · No dependency implied',
+    }
+  }
+  return null
+})
+
+// Position once on entry. Moving the pointer should not re-render the graph.
+let previewAnchor
+const showPreview = async (event, type, id) => {
+  if (event.type === 'pointerenter' && event.pointerType === 'touch') return
+  const bounds = event.currentTarget.getBoundingClientRect()
+  const keyboard = event.type === 'focus' || event.type === 'keydown'
+  const x = keyboard ? bounds.left + bounds.width / 2 : event.clientX
+  const y = keyboard ? Math.min(bounds.bottom, window.innerHeight - 8) : event.clientY
+  previewAnchor = { element: event.currentTarget, bounds }
+  preview.value = { type, id }
+  await nextTick()
+  const box = tooltip.value
+  if (!box || !previewDetails.value) return
+  const left = x + box.offsetWidth + 24 <= window.innerWidth ? x + 14 : x - box.offsetWidth - 14
+  const top = y + box.offsetHeight + 24 <= window.innerHeight ? y + 14 : y - box.offsetHeight - 14
+  box.style.left = `${Math.max(8, Math.min(left, window.innerWidth - box.offsetWidth - 8))}px`
+  box.style.top = `${Math.max(8, Math.min(top, window.innerHeight - box.offsetHeight - 8))}px`
+}
+const hidePreview = () => {
+  preview.value = null
+  previewAnchor = null
+}
+const hideMovedPreview = () => {
+  // Browsers can deliver a queued scroll/resize just after focus or pointer entry.
+  if (!previewAnchor) return
+  const { element, bounds } = previewAnchor
+  const current = element.getBoundingClientRect()
+  if (current.left !== bounds.left || current.top !== bounds.top) hidePreview()
+}
+const dismissPreview = event => {
+  if (event.key === 'Escape') hidePreview()
+}
+watch([minimalMode, mapView, scope, searchQuery, showDisabled, showMap, showAllPaths], hidePreview)
 const visibleFamilies = computed(() => layout.value.groups.map(group => ({
   ...group,
   nodes: visibleNodes.value.filter(node => node.workflowId === group.id),
@@ -489,8 +578,12 @@ const selectService = (processName) => {
   selectedProcessName.value = processName
 }
 const openSelectedService = () => {
-  if (!selectedProcessName.value) return
+  if (!selectedService.value) return
   navigateTo({ name: 'services-serviceId', params: { serviceId: selectedProcessName.value } })
+}
+const activateNode = (node) => {
+  selectService(node.processName)
+  if (node.configured && !inspectOnly.value) openSelectedService()
 }
 
 const selectInitialService = () => {
@@ -579,6 +672,10 @@ watch(() => [...statusStore.statusByName.entries()].map(([name, snapshot]) => ({
 }, { flush: 'post' })
 
 onMounted(async () => {
+  window.addEventListener('keydown', dismissPreview)
+  window.addEventListener('resize', hideMovedPreview)
+  window.addEventListener('scroll', hideMovedPreview, true)
+  window.addEventListener('pointerdown', hidePreview, true)
   observeMapPanel()
   window.addEventListener('focus', refreshSelectedGraphIfStale)
   document.addEventListener('visibilitychange', refreshSelectedGraphWhenVisible)
@@ -589,6 +686,10 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', dismissPreview)
+  window.removeEventListener('resize', hideMovedPreview)
+  window.removeEventListener('scroll', hideMovedPreview, true)
+  window.removeEventListener('pointerdown', hidePreview, true)
   graphRequestId += 1
   abortGraphRequests()
   stopObservingMapPanel()
@@ -604,7 +705,7 @@ onBeforeUnmount(() => {
       <div class="map-heading-copy">
         <p class="map-eyebrow"><span class="eyebrow-beacon" aria-hidden="true"></span>DUMB / LIVE SERVICE MAP</p>
         <h1>Live service map</h1>
-        <p class="map-intro">Select a service to see what it depends on.</p>
+        <p class="map-intro">Hover or focus to preview. Click a service to open its controls, or press Space to inspect its links.</p>
       </div>
       <div class="map-live-state" :class="`connection-${statusStore.status}`" role="status" aria-live="polite">
         <span class="live-state-dot" aria-hidden="true"></span>
@@ -662,6 +763,10 @@ onBeforeUnmount(() => {
             <input v-model="showDisabled" type="checkbox" />
             <span>Show disabled</span>
           </label>
+          <label class="disabled-toggle">
+            <input v-model="inspectOnly" type="checkbox" />
+            <span>Inspect only</span>
+          </label>
           <label v-if="!minimalMode || graph" class="map-scope">
             <span>Links</span>
             <select v-model="scope" aria-label="Dependency scope">
@@ -707,6 +812,9 @@ onBeforeUnmount(() => {
           :selected="selectedProcessName"
           :columns="dependencyColumns"
           :services="graphServices"
+          inspect-map
+          :inspect-only="inspectOnly"
+          :configured-names="configuredNames"
           @select="selectService"
         />
         <p
@@ -725,8 +833,17 @@ onBeforeUnmount(() => {
             aria-labelledby="map-svg-title map-svg-description"
           >
             <title id="map-svg-title">DUMB live service network</title>
-            <desc id="map-svg-description">Configured services are grouped by role. Dashed rays show DUMB-managed families; arrowed links are dependencies and integrations reported by DUMB. Select a service to inspect its real links.</desc>
+            <desc id="map-svg-description">Dotted rays group service families. Arrows point from provider to consumer. Focus a link for its reason. Enter opens service controls. Space inspects connections.</desc>
             <defs>
+              <linearGradient id="runtime-spectrum" gradientUnits="userSpaceOnUse" x2="165" y2="95" spreadMethod="reflect">
+                <stop stop-color="var(--orbital-cyan)" /><stop offset="1" stop-color="var(--orbital-violet)" />
+              </linearGradient>
+              <linearGradient id="configured-spectrum" gradientUnits="userSpaceOnUse" x2="165" y2="95" spreadMethod="reflect">
+                <stop stop-color="var(--map-rose)" /><stop offset="1" stop-color="var(--orbital-amber)" />
+              </linearGradient>
+              <linearGradient id="optional-spectrum" gradientUnits="userSpaceOnUse" x2="165" y2="95" spreadMethod="reflect">
+                <stop stop-color="var(--orbital-cyan)" /><stop offset="1" stop-color="var(--orbital-green)" />
+              </linearGradient>
               <pattern id="map-grid" width="36" height="36" patternUnits="userSpaceOnUse">
                 <path d="M 36 0 L 0 0 0 36" class="map-grid-line" fill="none" />
                 <circle cx="0" cy="0" r="1" class="map-grid-dot" />
@@ -738,18 +855,25 @@ onBeforeUnmount(() => {
                 <path d="M0,0 L7,3.5 L0,7 Z" fill="var(--orbital-amber)" />
               </marker>
               <marker markerUnits="userSpaceOnUse" viewBox="0 0 7 7" id="optional-arrow" markerWidth="11" markerHeight="11" refX="6" refY="3.5" orient="auto">
-                <path d="M0,0 L7,3.5 L0,7 Z" fill="var(--app-text-faint)" />
+                <path d="M0,0 L7,3.5 L0,7 Z" fill="var(--orbital-green)" />
               </marker>
             </defs>
             <rect x="0" y="0" :width="layout.width" :height="layout.height" rx="24" class="map-ground" />
             <rect x="0" y="0" :width="layout.width" :height="layout.height" rx="24" fill="url(#map-grid)" />
 
-            <g class="family-routes" opacity=".18" aria-hidden="true">
+            <g class="family-routes">
               <g v-for="group in visibleFamilies" :key="`route-${group.id}`" :class="`family-${group.id}`">
                 <path :d="group.path" class="workflow-route-glow" />
                 <path :d="group.path" class="workflow-route" />
                 <circle :cx="group.anchorX" :cy="group.anchorY" r="9" class="workflow-gate-ring" />
                 <circle :cx="group.anchorX" :cy="group.anchorY" r="3" class="workflow-gate-core" />
+                <path
+                  class="family-hit" :d="group.path" tabindex="0" role="img"
+                  :aria-label="`${group.label} group, ${group.count} visible services`"
+                  @pointerenter="showPreview($event, 'family', group.id)" @pointerleave="hidePreview"
+                  @focus="showPreview($event, 'family', group.id)" @blur="hidePreview"
+                  @click="showPreview($event, 'family', group.id)"
+                />
               </g>
             </g>
 
@@ -761,15 +885,29 @@ onBeforeUnmount(() => {
               <text :x="group.x + group.width - 26" :y="group.y + 36" text-anchor="end" class="workflow-zone-count" v-if="group.width >= 350">{{ group.nodes.length }} {{ group.nodes.length === 1 ? 'SERVICE' : 'SERVICES' }}</text>
             </g>
 
-            <g aria-hidden="true">
+            <g
+              v-for="edge in drawnEdges" :key="edge.id"
+              class="link-trace"
+              :class="[`edge-${edge.strength}`, {
+                'edge-selected': touchesNode(edge, selectedProcessName),
+                'edge-highlight': previewEdge?.id === edge.id || touchesNode(edge, previewNode?.id),
+                'edge-dimmed': previewEdge ? previewEdge.id !== edge.id : previewNode && !touchesNode(edge, previewNode.id),
+              }]"
+            >
+              <path class="edge-halo" :d="edge.path" aria-hidden="true" />
               <path
-                v-for="edge in drawnEdges"
-                :key="edge.id"
                 :d="edge.path"
-                class="dependency-edge" stroke-linejoin="round"
-                :class="[`edge-${edge.strength}`, { 'edge-live': edge.active && statusStore.status === 'connected', 'edge-selected': selectedProcessName && (edge.source === selectedProcessName || edge.target === selectedProcessName), 'edge-dimmed': selectedProcessName && edge.source !== selectedProcessName && edge.target !== selectedProcessName }]"
+                class="dependency-edge" aria-hidden="true"
                 :marker-end="edge.strength === 'soft_linkage' ? 'url(#optional-arrow)' : edge.strength === 'hard_configured' ? 'url(#configured-arrow)' : 'url(#dependency-arrow)'"
-              ><title>{{ edge.source }} → {{ edge.target }} · {{ edgeKindLabel(edge) }} · {{ edgeSignals(edge).join(' · ') || 'DUMB-reported link' }}</title></path>
+              />
+              <path v-if="previewEdge?.id === edge.id" class="edge-direction" :d="edge.path" aria-hidden="true" />
+              <path
+                class="edge-hit" :d="edge.path" tabindex="0" role="img"
+                :aria-label="`${linkEnd(edge.source)} provides to ${linkEnd(edge.target)}. ${edgeKindLabel(edge)}. ${edgeSignals(edge).join(', ')}`"
+                @pointerenter="showPreview($event, 'edge', edge.id)" @pointerleave="hidePreview"
+                @focus="showPreview($event, 'edge', edge.id)" @blur="hidePreview"
+                @click="showPreview($event, 'edge', edge.id)"
+              />
             </g>
 
             <g class="bridge-core" :class="{ 'bridge-core--live': statusStore.status === 'connected' }" role="img" aria-label="DUMB control plane supervising the service families">
@@ -786,16 +924,21 @@ onBeforeUnmount(() => {
               v-for="node in visibleNodes"
               :key="node.id"
               class="service-node"
-              :class="[`node-${node.state}`, `family-${familyForNode(node).id}`, { 'node-selected': selectedProcessName === node.processName, 'node-active': nodeIsActive(node) }]"
+              :class="[`node-${node.state}`, `family-${familyForNode(node).id}`, {
+                'node-selected': selectedProcessName === node.processName, 'node-active': nodeIsActive(node),
+                'node-endpoint': previewEdge && touchesNode(previewEdge, node.id),
+              }]"
               role="button"
               tabindex="0"
-              :aria-label="`${node.label}: ${stateLabel(node.state)}. ${familyForNode(node).label}. Select to inspect relationships.`"
+              :aria-label="`${node.label}: ${stateLabel(node.state)}. ${familyForNode(node).label}. ${node.configured && !inspectOnly ? 'Open controls. Space to inspect relationships.' : 'Inspect relationships.'}`"
               :aria-pressed="selectedProcessName === node.processName"
-              @click="selectService(node.processName)"
-              @keydown.enter.prevent="selectService(node.processName)"
+              :aria-describedby="previewNode?.id === node.id ? 'map-preview' : undefined"
+              @pointerenter="showPreview($event, 'node', node.id)" @pointerleave="hidePreview"
+              @focus="showPreview($event, 'node', node.id)" @blur="hidePreview"
+              @click="activateNode(node)"
+              @keydown.enter.prevent="activateNode(node)"
               @keydown.space.prevent="selectService(node.processName)"
             >
-              <title>{{ node.label }} — {{ stateLabel(node.state) }} — {{ familyForNode(node).label }}</title>
               <rect :x="node.x - 75" :y="node.y - 23" width="150" height="46" rx="11" class="service-node-orbit" />
               <rect :x="node.x - 72" :y="node.y - 20" width="144" height="40" rx="9" class="service-node-shell" />
               <rect :x="node.x - 72" :y="node.y - 20" width="3" height="40" rx="2.5" class="service-node-family-rail" />
@@ -806,7 +949,7 @@ onBeforeUnmount(() => {
                 </div>
               </foreignObject>
               <circle :cx="node.x - 27" :cy="node.y + 8" r="3" class="service-node-dot" />
-              <text :x="node.x - 30" :y="node.y - 2" class="service-node-label"><title>{{ node.label }}</title>{{ shortLabel(node.label) }}</text>
+              <text :x="node.x - 30" :y="node.y - 2" class="service-node-label">{{ shortLabel(node.label) }}</text>
               <text :x="node.x - 20" :y="node.y + 12" class="service-node-state">{{ stateLabel(node.state) }}</text>
             </g>
           </svg>
@@ -830,9 +973,13 @@ onBeforeUnmount(() => {
             v-for="node in visibleNodes"
             :key="`mobile-${node.id}`"
             type="button"
+            class="mobile-node"
             :aria-pressed="selectedProcessName === node.processName"
             :class="[`node-${node.state}`, `family-${familyForNode(node).id}`, { 'mobile-node-selected': selectedProcessName === node.processName, 'node-active': nodeIsActive(node) }]"
-            @click="selectService(node.processName)"
+            @pointerenter="showPreview($event, 'node', node.id)" @pointerleave="hidePreview"
+            @focus="showPreview($event, 'node', node.id)" @blur="hidePreview"
+            @keydown.space.prevent="selectService(node.processName)"
+            @click="activateNode(node)"
           >
             <span class="service-node-dot" aria-hidden="true"></span>
             <span class="mobile-node-copy"><strong>{{ node.label }}</strong><span class="mobile-node-meta"><small class="mobile-family-label">{{ familyForNode(node).label }}</small><small>{{ node.configKey || 'Managed service' }}</small></span></span>
@@ -861,8 +1008,9 @@ onBeforeUnmount(() => {
               <span><i class="legend-dot state-running"></i>Running</span>
               <span><i class="legend-dot state-attention"></i>Needs attention</span>
               <span><i class="legend-dot state-stopped"></i>Stopped</span>
-              <span><i class="legend-line managed-line"></i>Managed by DUMB</span>
-              <span><i class="legend-line hard-line"></i>Required dependency</span>
+              <span><i class="legend-line managed-line"></i>Service family</span>
+              <span><i class="legend-line hard-line"></i>Runtime dependency</span>
+              <span><i class="legend-line configured-line"></i>Configured dependency</span>
               <span><i class="legend-line soft-line"></i>Linked integration</span>
             </div>
           </section>
@@ -936,6 +1084,15 @@ onBeforeUnmount(() => {
       </ol>
       <p v-else class="activity-empty">No service state changes have been observed in this session. Latest status snapshot: {{ statusStore.lastSnapshot ? new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' }).format(statusStore.lastSnapshot) : 'waiting for DUMB' }}.</p>
     </section>
+    <div
+      v-show="previewDetails" id="map-preview" ref="tooltip" role="tooltip"
+      class="map-tooltip" :class="previewDetails?.accent"
+    >
+      <small>{{ previewDetails?.kind }}</small>
+      <strong>{{ previewDetails?.title }}</strong>
+      <span>{{ previewDetails?.detail }}</span>
+      <small>{{ previewDetails?.hint }}</small>
+    </div>
   </main>
 </template>
 
@@ -999,9 +1156,6 @@ onBeforeUnmount(() => {
 .map-ground { fill: #081521; stroke: #1b3444; stroke-width: 1; }
 .map-grid-line { stroke: #21404c; stroke-opacity: .3; stroke-width: 1; }
 .map-grid-dot { fill: #47727b; opacity: .3; }
-.dependency-edge { fill: none; stroke: var(--map-violet); stroke-width: 2.25; stroke-opacity: .82; }
-.edge-soft_linkage { stroke: #8d98b6; stroke-width: 1.5; stroke-dasharray: 5 7; stroke-opacity: .65; }
-.edge-hard_configured { stroke: var(--map-amber); }
 .service-node { cursor: pointer; outline: none; }
 .service-node-shell { fill: #102333; stroke: #285164; stroke-width: 1.15; transition: fill .18s ease, stroke .18s ease, filter .18s ease; }
 .service-node:hover .service-node-shell, .node-selected .service-node-shell { fill: #163144; stroke: var(--map-cyan); stroke-width: 1.7; filter: drop-shadow(0 0 8px rgb(98 229 212 / 24%)); }
@@ -1025,7 +1179,9 @@ onBeforeUnmount(() => {
 .legend-dot.state-running { background: var(--map-cyan); }
 .legend-dot.state-attention { background: var(--map-amber); }
 .legend-line { width: 1.2rem; height: 0; border-top: 2px solid var(--map-violet); }
-.soft-line { border-top-style: dashed; border-color: #8d98b6; }
+.soft-line { border-top-style: dashed; border-color: var(--orbital-green); }
+.configured-line { border-color: var(--orbital-amber); }
+.hard-line { border-color: var(--orbital-violet); }
 .mobile-service-list { display: none; min-width: 0; gap: .45rem; padding: .65rem; }
 .mobile-service-list--active { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); }
 .mobile-service-list h2 { grid-column: 1 / -1; margin: .2rem .25rem .25rem; color: var(--app-text-muted); font-size: .8rem; font-weight: 650; }
@@ -1144,9 +1300,6 @@ onBeforeUnmount(() => {
 .map-ground { fill: var(--app-panel-deep); stroke: color-mix(in srgb, var(--orbital-cyan) 20%, var(--app-border-soft)); }
 .map-grid-line { stroke: var(--orbital-cyan); stroke-opacity: .08; }
 .map-grid-dot { fill: var(--orbital-cyan); opacity: .22; }
-.dependency-edge { stroke: var(--orbital-violet); stroke-opacity: .88; }
-.edge-soft_linkage { stroke: var(--app-text-faint); stroke-opacity: .64; }
-.edge-hard_configured { stroke: var(--orbital-amber); }
 .service-node { --node-family: var(--orbital-cyan); }
 .family-cyan { --node-family: var(--orbital-cyan); }
 .family-violet { --node-family: var(--orbital-violet); }
@@ -1282,7 +1435,7 @@ onBeforeUnmount(() => {
 .bridge-core--live .bridge-core-aura { animation: core-aura 3.6s ease-out 2; }
 .bridge-core--live .bridge-core-ring--outer { animation: core-spin 25s linear 1; transform-box: fill-box; transform-origin: center; }
 .bridge-core--live .bridge-core-ring--inner { animation: core-spin-reverse 17s linear 1; transform-box: fill-box; transform-origin: center; }
-.managed-line { border-top-style: dashed; border-color: var(--orbital-cyan); }
+.managed-line { border-top-style: dotted; border-color: var(--orbital-cyan); }
 .process-map-svg { min-width: 0; }
 .map-canvas-scroll { background: radial-gradient(ellipse at 50% 50%, color-mix(in srgb, var(--orbital-cyan) 7%, transparent), transparent 42%); }
 .map-summary { grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); }
@@ -1323,10 +1476,48 @@ onBeforeUnmount(() => {
 .workflow-cluster strong { font-size: .66rem; }
 .workflow-cluster small { color: var(--app-text-faint); font-size: .6rem; text-align: right; }
 .workflow-cluster-nodes { grid-column: 1 / -1; display: -webkit-box; overflow: hidden; color: var(--app-text-muted); font-size: .62rem; line-height: 1.4; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.dependency-edge { transition: stroke-opacity .18s ease, stroke-width .18s ease, filter .18s ease; }
-.edge-selected { stroke: var(--orbital-cyan) !important; stroke-width: 3 !important; stroke-opacity: 1 !important; filter: drop-shadow(0 0 5px color-mix(in srgb, var(--orbital-cyan) 72%, transparent)); }
-.edge-dimmed { stroke-opacity: .45 !important; }
-.edge-selected.edge-live.edge-soft_linkage { animation: map-flow 1.4s linear 2; }
+.family-zone { pointer-events: none; }
+.family-routes > g { opacity: .58; }
+.family-routes > g:is(:hover, :focus-within) { opacity: 1; }
+.link-trace { fill: none; stroke-linejoin: round; stroke-linecap: round; pointer-events: none; transition: opacity .16s ease; }
+.edge-hard_runtime { --trace: url(#runtime-spectrum); --accent: var(--orbital-violet); }
+.edge-hard_configured { --trace: url(#configured-spectrum); --accent: var(--orbital-amber); }
+.edge-soft_linkage { --trace: url(#optional-spectrum); --accent: var(--orbital-green); }
+.dependency-edge { stroke: var(--trace, var(--orbital-violet)); stroke-width: 2.5; }
+.edge-soft_linkage .dependency-edge { stroke-dasharray: 5 7; }
+.edge-halo { stroke: var(--accent); stroke-width: 8; stroke-opacity: .09; }
+.edge-selected .edge-halo { stroke-opacity: .17; }
+.edge-highlight .edge-halo { stroke-opacity: .28; stroke-width: 10; }
+.edge-highlight .dependency-edge { stroke-width: 3.5; }
+.edge-dimmed { opacity: .32; }
+.edge-hit, .family-hit { fill: none; stroke: transparent; stroke-width: 14; pointer-events: stroke; cursor: help; }
+.edge-hit:focus-visible, .family-hit:focus-visible { outline: none; stroke: var(--app-text); stroke-opacity: .15; }
+.edge-direction { stroke: var(--app-text); stroke-width: 1.8; stroke-dasharray: 6 46; animation: map-flow 1s linear 3; }
+.node-endpoint .service-node-orbit { stroke-width: 2; stroke-opacity: 1; filter: drop-shadow(0 0 5px var(--node-family)); }
+.map-tooltip {
+  position: fixed;
+  z-index: 100;
+  display: grid;
+  gap: .35rem;
+  pointer-events: none;
+  box-sizing: border-box;
+  width: min(18rem, calc(100vw - 1rem));
+  max-height: calc(100dvh - 1rem);
+  overflow: hidden;
+  padding: .8rem 1rem;
+  border: 1px solid color-mix(in srgb, var(--accent, var(--node-family)) 55%, var(--app-border));
+  border-radius: .85rem;
+  color: var(--app-text);
+  background: var(--app-surface, #122031);
+  box-shadow: 0 12px 30px #0005, inset 3px 0 var(--accent, var(--node-family));
+  font-size: .85rem;
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.map-tooltip small:first-child { color: var(--accent, var(--node-family)); text-transform: uppercase; letter-spacing: .1em; font-weight: 750; }
+.map-tooltip span, .map-tooltip small:last-child { color: var(--app-text-muted); }
+.map-tooltip small:last-child { border-top: 1px solid var(--app-border-soft); padding-top: .38rem; }
 .inspector-links li { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: baseline; gap: .15rem .35rem; }
 .inspector-links li > strong { min-width: 0; overflow-wrap: anywhere; color: var(--app-text); font-size: .73rem; }
 .inspector-links li > strong:last-of-type { text-align: right; }
@@ -1349,7 +1540,7 @@ onBeforeUnmount(() => {
 .activity-event time { font-size: .61rem; }
 .activity-empty { padding: .8rem; border-left: 2px solid var(--orbital-cyan); background: color-mix(in srgb, var(--orbital-cyan) 5%, var(--app-bg)); }
 :global([data-appearance-theme='light'] .process-map-page .workflow-zone-shell) { fill: color-mix(in srgb, var(--node-family) 5%, white); fill-opacity: .92; }
-@media (prefers-reduced-motion: reduce) { .edge-selected.edge-live, .map-heading-bridge .bridge-pulse { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .edge-direction, .map-heading-bridge .bridge-pulse { animation: none !important; } }
 @media (max-width: 760px) {
   .activity-heading { align-items: flex-start; flex-direction: column; }
   .activity-timeline { display: grid; grid-template-columns: 1fr; overflow: visible; }
