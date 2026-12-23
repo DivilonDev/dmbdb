@@ -1,4 +1,5 @@
 <script setup>
+import { canAddInstance } from '~/helper/instanceSetup.js'
 import { openServiceUtility } from '~/helper/serviceUtilityNavigation.js'
 import { isLocalServiceUiHost, serviceUiDefaultEmbedSrc, serviceUiDirectUrl } from '~/helper/serviceUiLaunch.js'
 import SetupStatusPanel from '~/components/SetupStatusPanel.vue'
@@ -27,6 +28,7 @@ import {
 } from '~/constants/aiProviders.js'
 import SelectComponent from "~/components/SelectComponent.vue"
 import { serviceTypeLP } from "~/helper/ServiceTypeLP.js"
+import { isCliDebridIdentity, resolveCliDebridProcessName, serviceDisplayName } from '~/helper/cliDebridIdentity.js'
 import { mergeProfilarrLogEntries } from '~/helper/attachedServiceLogsParser.js'
 import { extractRestartInfo } from "~/helper/restartInfo.js"
 import { configFromUpdateResponse, configUpdateErrorText, normalizeJsonEditorValue } from '~/helper/configEditor.js'
@@ -375,7 +377,7 @@ let symlinkJobCenterTimer = null
 const SYMLINK_JOB_HISTORY_LIMIT = 40
 const SYMLINK_JOB_HISTORY_GLOBAL_KEY = 'dumb:symlink-job-history:global'
 const SYMLINK_JOB_HISTORY_PREFIX = 'dumb:symlink-job-history:'
-const SYMLINK_SERVICE_KEYS = new Set(['decypharr', 'infinidysk', 'nzbdav', 'clidebrid', 'rivenbackend'])
+const SYMLINK_SERVICE_KEYS = new Set(['decypharr', 'infinidysk', 'nzbdav', 'clidebrid', 'clyde', 'rivenbackend'])
 const symlinkLastPayloadByOperation = reactive({
   symlink_repair: null,
   symlink_manifest_backup: null,
@@ -430,9 +432,9 @@ const symlinkPrefixPathOptions = [
 const symlinkRepairPlaybookOptions = [
   { value: PLAYBOOK_DECYPHARR_PRESET, label: 'Decypharr beta consolidated (preset rewrite)' },
   { value: PLAYBOOK_MOVE_INDIVIDUAL_TO_COMBINED, label: 'Move individual root -> combined root' },
-  { value: PLAYBOOK_COPY_CLID_TO_DECYPHARR, label: 'Copy CLI Debrid -> Decypharr tree' },
-  { value: PLAYBOOK_MOVE_CLID_TO_DECYPHARR, label: 'Move CLI Debrid -> Decypharr tree' },
-  { value: PLAYBOOK_RETARGET_CLID_MOUNT_TO_DECYPHARR, label: 'Retarget CLI Debrid mount targets -> Decypharr mount' },
+  { value: PLAYBOOK_COPY_CLID_TO_DECYPHARR, label: 'Copy Clyde -> Decypharr tree' },
+  { value: PLAYBOOK_MOVE_CLID_TO_DECYPHARR, label: 'Move Clyde -> Decypharr tree' },
+  { value: PLAYBOOK_RETARGET_CLID_MOUNT_TO_DECYPHARR, label: 'Retarget Clyde mount targets -> Decypharr mount' },
   { value: PLAYBOOK_CUSTOM_ROOT_MIGRATION, label: 'Custom root migration' },
   { value: PLAYBOOK_CUSTOM_PREFIX, label: 'Custom prefix rewrite' },
 ]
@@ -451,6 +453,7 @@ const serviceDocsUrlByKey = {
   dumbfrontend: 'https://dumbarr.com/services/dumb/dumb-frontend/',
   dmbdb: 'https://dumbarr.com/services/dumb/dumb-frontend/',
   clidebrid: 'https://dumbarr.com/services/core/cli-debrid/',
+  clyde: 'https://dumbarr.com/services/core/cli-debrid/',
   decypharr: 'https://dumbarr.com/services/core/decypharr/',
   infinidysk: 'https://dumbarr.com/services/core/infinidysk/',
   nzbdav: 'https://dumbarr.com/services/core/infinidysk/',
@@ -462,6 +465,7 @@ const serviceDocsUrlByKey = {
   silo: 'https://dumbarr.com/dev/services/core/silo/',
   sonarr: 'https://dumbarr.com/services/core/sonarr/',
   radarr: 'https://dumbarr.com/services/core/radarr/',
+  sportarr: 'https://dumbarr.com/services/core/sportarr/',
   lidarr: 'https://dumbarr.com/services/core/lidarr/',
   prowlarr: 'https://dumbarr.com/services/core/prowlarr/',
   whisparr: 'https://dumbarr.com/services/core/whisparr/',
@@ -932,7 +936,7 @@ const activePostgresMigrationMessage = computed(() =>
   activePostgresMigrationJob.value?.progress?.message || 'Migration is running in the background.'
 )
 const databaseHealthFallbackServiceKeys = [
-  'infinidysk', 'nzbdav', 'sonarr', 'radarr', 'lidarr', 'prowlarr', 'whisparr', 'bazarr', 'plex',
+  'infinidysk', 'nzbdav', 'sonarr', 'radarr', 'lidarr', 'sportarr', 'prowlarr', 'whisparr', 'bazarr', 'plex',
 ]
 const databaseHealthServiceKeys = computed(() => new Set(
   (backendCapabilities.value?.database_health_service_keys || databaseHealthFallbackServiceKeys)
@@ -1542,7 +1546,7 @@ const isSeerrService = computed(() => {
 })
 const isSymlinkService = computed(() => {
   const key = normalizeName(service.value?.config_key || '')
-  return SYMLINK_SERVICE_KEYS.has(key)
+  return SYMLINK_SERVICE_KEYS.has(key) || isCliDebridIdentity(key)
 })
 const showSymlinkRepairToggle = computed(() => symlinkRepairSupported.value && isSymlinkService.value)
 const showSymlinkManifestTools = computed(() =>
@@ -1559,7 +1563,7 @@ const currentSymlinkRootDefaults = computed(() => {
   if (key === 'decypharr') return ['/mnt/debrid/decypharr_symlinks']
   if (key === 'infinidysk') return ['/mnt/debrid/infinidysk-symlinks']
   if (key === 'nzbdav') return ['/mnt/debrid/nzbdav-symlinks']
-  if (key === 'clidebrid') return ['/mnt/debrid/clid_symlinks']
+  if (key === 'clidebrid' || isCliDebridIdentity(key)) return ['/mnt/debrid/clid_symlinks']
   if (key === 'rivenbackend') {
     const configured = String(service.value?.config?.symlink_library_path || '').trim()
     return configured ? [configured] : ['/mnt/debrid/riven_symlinks']
@@ -2295,6 +2299,7 @@ const getConfig = async (processName) => {
   serviceLoadError.value = ''
   try {
     service.value = await processService.fetchProcess(processName)
+    if (['kometa', 'neutarr', 'cleanuparr'].includes(service.value?.config_key)) await getBackendCapabilities()
     if (!service.value) throw new Error('The service was not returned by the API.')
     // If backend returns a raw string, keep it for the editor, but we'll parse on change/save
     Config.value = service.value?.config_raw ?? service.value?.config ?? {}
@@ -2904,6 +2909,21 @@ const loadSeerrSyncFailed = async () => {
     seerrSyncFailed.value = Array.isArray(data?.failed_requests) ? data.failed_requests : []
   } catch (error) {
     seerrSyncFailedError.value = error?.response?.data?.detail || 'Failed to load failed requests.'
+  }
+}
+
+const forgettingSubordinate = ref(false)
+const forgetSeerrSubordinate = async (label) => {
+  if (forgettingSubordinate.value || seerrSyncStatus.value?.subordinates?.[label]?.stale !== true) return
+  if (!window.confirm('Forget local sync history and failed entries for ' + label + '? No requests will be deleted from either Seerr instance.')) return
+  forgettingSubordinate.value = true
+  try {
+    await seerrSyncService.forgetSubordinate(label)
+    await Promise.all([loadSeerrSyncStatus(), loadSeerrSyncFailed()])
+  } catch (error) {
+    toast.error({ title: 'Could not forget history', message: error?.response?.data?.detail || 'Refresh sync status and try again.' })
+  } finally {
+    forgettingSubordinate.value = false
   }
 }
 
@@ -4395,6 +4415,7 @@ const isSymlinkCapableProcess = (processEntry = {}) => {
     || processName.includes('riven')
     || processName.includes('clid')
     || processName.includes('clidebrid')
+    || processName.includes('clyde')
 }
 
 const discoverGlobalSymlinkActiveJobs = async () => {
@@ -5506,8 +5527,10 @@ const handleServiceResetCompleted = async (result) => {
   serviceResetPanelOpen.value = false
   const removedCount = Array.isArray(result?.removed_paths) ? result.removed_paths.length : 0
   toast.success({
-    title: result?.action === 'remove' ? 'Service removed' : 'Service reset',
-    message: result?.action === 'remove'
+    title: result?.config_action === 'remove_instance' ? 'Instance removed' : result?.action === 'remove' ? 'Service removed' : 'Service reset',
+    message: result?.action === 'detach'
+      ? 'DUMB removed the custom instance and kept its application files and data.'
+      : result?.action === 'remove'
       ? `DUMB reset the selected configuration and cleared ${removedCount} managed path${removedCount === 1 ? '' : 's'}.`
       : 'DUMB restored the selected configuration to disabled defaults and kept application files.',
   })
@@ -5550,6 +5573,18 @@ const applyDefaultTabIfReady = () => {
 const openRcloneOptimizer = () => setSelectedTab(rcloneOptimizerTabId)
 
 const serviceToolGroups = computed(() => [
+  {
+    id: 'instances',
+    label: 'Instances',
+    items: [{
+      id: 'add-instance',
+      icon: 'add_circle',
+      label: 'Add instance',
+      description: 'Configure and review a separate instance of this service.',
+      visible: canAddInstance(currentServiceConfigKey.value, backendCapabilities.value),
+      onSelect: () => navigateTo({ path: '/onboarding', query: { instance: currentServiceConfigKey.value } }),
+    }],
+  },
   {
     id: 'automation',
     label: 'Automation',
@@ -6201,7 +6236,20 @@ watch(isSeerrService, async (isSeerr) => {
 onMounted(async () => {
   uiStore.loadLogTimestampFormat()
   uiStore.getSidebarPreferences()
-  process_name_param.value = route.params.serviceId
+  const requestedServiceId = String(route.params.serviceId || '')
+  process_name_param.value = requestedServiceId
+  if (isCliDebridIdentity(requestedServiceId)) {
+    let inventory = processesStore.getProcessesList
+    if (!processesStore.processesLoaded) {
+      try {
+        inventory = await processesStore.getProcesses()
+      } catch {
+        // Keep the requested alias so the existing service error panel can report
+        // the backend response if no inventory is available.
+      }
+    }
+    process_name_param.value = resolveCliDebridProcessName(requestedServiceId, inventory) || requestedServiceId
+  }
   loadDefaultTabPreference()
   loadSymlinkJobHistory()
   // Load service first; others can run in parallel afterwards
@@ -6301,7 +6349,7 @@ onMounted(async () => {
       <header class="dumb-page-head mx-4 mt-2">
         <div class="dumb-page-head__copy flex flex-col gap-1">
           <div class="flex items-center gap-3">
-            <h1 class="dumb-page-title min-w-0 break-words">{{ service?.process_name }}</h1>
+            <h1 class="dumb-page-title min-w-0 break-words">{{ serviceDisplayName(service) }}</h1>
             <div :class="serviceStatusDotClass" :title="serviceStatusTitle" class="w-3 h-3 rounded-full" />
             <span
               v-if="serviceHealthDisplayStatus"
@@ -7416,8 +7464,13 @@ onMounted(async () => {
                     :key="key"
                     class="flex flex-wrap items-center gap-2"
                   >
-                    <span class="text-slate-100">{{ key }}</span>
+                    <span class="break-all text-slate-100">{{ key }}</span>
+                    <button v-if="entry?.stale === true" type="button" class="button-small border border-slate-50/20"
+                      :disabled="forgettingSubordinate" @click="forgetSeerrSubordinate(key)">
+                      Removed · Forget history
+                    </button>
                     <span class="text-emerald-300">✓ {{ entry?.synced ?? 0 }}</span>
+                    <span v-if="entry?.duplicates" class="text-slate-300">{{ entry.duplicates }} already present</span>
                     <span v-if="entry?.failed" class="text-amber-300">⚠ {{ entry.failed }}</span>
                   </div>
                 </div>
@@ -7516,7 +7569,7 @@ onMounted(async () => {
                         </a>
                       </div>
                       <div title="Repair, snapshot, and schedule symlink operations.">Manage repair, snapshot backup/restore, and backup scheduling for service symlink roots.</div>
-                      <div title="Used when roots override is empty." class="text-slate-400">Defaults include Decypharr, InfiniDysk, CLI Debrid, and Riven roots.</div>
+                      <div title="Used when roots override is empty." class="text-slate-400">Defaults include Decypharr, InfiniDysk, Clyde, and Riven roots.</div>
                     </div>
                 </div>
                 <div
@@ -8995,7 +9048,7 @@ onMounted(async () => {
                     class="whitespace-nowrap odd:bg-[var(--app-bg-soft)] even:bg-[var(--app-surface)]">
                     <td class="text-xs px-2 py-0.1">{{ formatLogTimestamp(log.timestamp) }}</td>
                     <td class="text-xs px-2 py-0.1">{{ log.level }}</td>
-                    <td class="text-xs px-2 py-0.1">{{ log.process }}</td>
+                    <td class="text-xs px-2 py-0.1">{{ serviceDisplayName(log.process) }}</td>
                     <td class="text-xs px-2 py-0.1">{{ log.message }}</td>
                   </tr>
                 </tbody>
@@ -9064,7 +9117,7 @@ onMounted(async () => {
                 class="whitespace-nowrap odd:bg-[var(--app-bg-soft)] even:bg-[var(--app-surface)]">
                 <td class="text-xs px-2 py-0.1">{{ formatLogTimestamp(log.timestamp) }}</td>
                 <td class="text-xs px-2 py-0.1">{{ log.level }}</td>
-                <td class="text-xs px-2 py-0.1">{{ log.process }}</td>
+                <td class="text-xs px-2 py-0.1">{{ serviceDisplayName(log.process) }}</td>
                 <td class="text-xs px-2 py-0.1">{{ log.message }}</td>
               </tr>
             </tbody>
@@ -9133,7 +9186,7 @@ onMounted(async () => {
                 class="whitespace-nowrap odd:bg-[var(--app-bg-soft)] even:bg-[var(--app-surface)]">
                 <td class="text-xs px-2 py-0.1">{{ formatLogTimestamp(log.timestamp) }}</td>
                 <td class="text-xs px-2 py-0.1">{{ log.level }}</td>
-                <td class="text-xs px-2 py-0.1">{{ log.process }}</td>
+                <td class="text-xs px-2 py-0.1">{{ serviceDisplayName(log.process) }}</td>
                 <td class="text-xs px-2 py-0.1">{{ log.message }}</td>
               </tr>
             </tbody>

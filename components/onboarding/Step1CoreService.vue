@@ -1,4 +1,5 @@
 <script setup>
+import InstanceEditor from './InstanceEditor.vue'
 import { ref, watch, onMounted, computed, reactive, nextTick, triggerRef } from 'vue'
 import useService from '~/services/useService.js'
 import { useProcessesStore } from '~/stores/processes.js'
@@ -36,6 +37,7 @@ const guided = reactive({
   useNeutarr: false,
   useProfilarr: true,
   splitNeutarr: false,
+  includeSports: false,
   includeMusic: false,
   includeAdult: false,
   multiQuality: false,
@@ -144,6 +146,7 @@ const onboardingCoreKeys = new Set([
   'radarr',
   'sonarr',
   'lidarr',
+  'sportarr',
   'prowlarr',
   'whisparr',
   'seerr',
@@ -166,9 +169,10 @@ async function applyGuidedSelection() {
   const altmountKey = findKey(['altmount'])
   const profilarrKey = findKey(['profilarr'])
 
-  const arrKeys = ['sonarr', 'radarr', 'lidarr', 'whisparr', 'prowlarr']
+  const arrKeys = ['sonarr', 'radarr', 'lidarr', 'sportarr', 'whisparr', 'prowlarr']
   const arrsForSelection = ['sonarr', 'radarr']
   const qualityArrs = new Set(['sonarr', 'radarr'])
+  if (guided.includeSports && available.has('sportarr')) arrsForSelection.push('sportarr')
   if (guided.includeMusic) arrsForSelection.push('lidarr')
   if (guided.includeAdult) arrsForSelection.push('whisparr')
   const qualityNames = guided.multiQuality
@@ -178,6 +182,7 @@ async function applyGuidedSelection() {
     if ((svc === 'sonarr' || svc === 'radarr') && guided.stack === 'both' && guided.combineArrs) return 'Combined'
     if ((svc === 'sonarr' || svc === 'radarr') && guided.stack === 'debrid') return 'Debrid'
     if ((svc === 'sonarr' || svc === 'radarr') && guided.stack === 'usenet') return 'Usenet'
+    if (svc === 'sportarr') return 'Sports'
     if (svc === 'lidarr') return 'Music'
     if (svc === 'whisparr') return 'Adult'
     return ''
@@ -242,7 +247,7 @@ async function applyGuidedSelection() {
   if (guided.useArrs) {
     const targetArrs = [...arrsForSelection]
     const enableNeutarrForArrs = (svc, instName = '') => {
-      if (!guided.useNeutarr) return
+      if (svc === 'sportarr' || !guided.useNeutarr) return
       const key = instName ? `${svc}::${instName}` : svc
       store._userServiceOptions[key] = {
         ...(store._userServiceOptions[key] || {}),
@@ -250,7 +255,7 @@ async function applyGuidedSelection() {
       }
     }
     const enableProfilarrForArrs = (svc, instName = '') => {
-      if (!guided.useProfilarr) return
+      if (svc === 'sportarr' || !guided.useProfilarr) return
       const key = instName ? `${svc}::${instName}` : svc
       store._userServiceOptions[key] = {
         ...(store._userServiceOptions[key] || {}),
@@ -271,6 +276,7 @@ async function applyGuidedSelection() {
         if (k === 'prowlarr') return { name: k, instance_name: 'Indexers' }
         if (k === automationKey.value) return { name: k, instance_name: 'Automation' }
         if (k === 'profilarr') return { name: k, instance_name: 'Profiles' }
+        if (k === 'sportarr') return { name: k, instance_name: 'Sports' }
         if (k === 'lidarr') return { name: k, instance_name: 'Music' }
         if (k === 'whisparr') return { name: k, instance_name: 'Adult' }
         return { name: k, instance_name: '' }
@@ -373,6 +379,7 @@ async function applyGuidedSelection() {
         if (k === 'prowlarr') return { name: k, instance_name: 'Indexers' }
         if (k === automationKey.value) return { name: k, instance_name: 'Automation' }
         if (k === 'profilarr') return { name: k, instance_name: 'Profiles' }
+        if (k === 'sportarr') return { name: k, instance_name: 'Sports' }
         if (k === 'lidarr') return { name: k, instance_name: 'Music' }
         if (k === 'whisparr') return { name: k, instance_name: 'Adult' }
         return { name: k, instance_name: '' }
@@ -547,7 +554,7 @@ watch(instanceNameBlocked, (v) => { store._instanceNameBlocked = v }, { immediat
                 <div>
                   <p class="font-semibold text-[var(--app-text)]">Use Arrs for automation?</p>
                   <div class="mt-2 flex gap-4">
-                    <label class="flex items-center gap-2" title="Enable Sonarr/Radarr (and optional Lidarr/Whisparr) automation.">
+                    <label class="flex items-center gap-2" title="Enable Sonarr/Radarr (and optional Lidarr/Sportarr/Whisparr) automation.">
                       <input type="radio" :value="true" v-model="guided.useArrs" class="accent-[var(--app-accent)]" />
                       <span>Yes</span>
                     </label>
@@ -583,11 +590,11 @@ watch(instanceNameBlocked, (v) => { store._instanceNameBlocked = v }, { immediat
                       <input type="radio" value="riven" v-model="guided.orchestrator" class="accent-[var(--app-accent)]" />
                       <span>Riven</span>
                     </label>
-                    <label class="flex items-center gap-2 bg-[var(--app-bg-soft)] rounded-md px-3 py-2" title="Use CLI Debrid as the Debrid orchestrator.">
+                    <label class="flex items-center gap-2 bg-[var(--app-bg-soft)] rounded-md px-3 py-2" title="Use Clyde (formerly CLI Debrid) as the Debrid orchestrator.">
                       <input type="radio" value="cli" v-model="guided.orchestrator" class="accent-[var(--app-accent)]" />
-                      <span>CLI Debrid</span>
+                      <span>Clyde <span class="text-xs text-slate-400">(formerly CLI Debrid)</span></span>
                     </label>
-                    <label class="flex items-center gap-2 bg-[var(--app-bg-soft)] rounded-md px-3 py-2" title="Enable both Riven and CLI Debrid.">
+                    <label class="flex items-center gap-2 bg-[var(--app-bg-soft)] rounded-md px-3 py-2" title="Enable both Riven and Clyde.">
                       <input type="radio" value="both" v-model="guided.orchestrator" class="accent-[var(--app-accent)]" />
                       <span>Both</span>
                     </label>
@@ -653,6 +660,10 @@ watch(instanceNameBlocked, (v) => { store._instanceNameBlocked = v }, { immediat
                   <label class="flex items-center gap-2 bg-[var(--app-bg-soft)] rounded-md px-3 py-2" :class="guided.useArrs ? '' : 'opacity-60'" title="Enable Lidarr for music automation.">
                     <input type="checkbox" v-model="guided.includeMusic" :disabled="!guided.useArrs" class="accent-[var(--app-accent)]" />
                     <span>Include music automation (Lidarr)</span>
+                  </label>
+                  <label v-if="coreKeySet.has('sportarr')" class="flex items-center gap-2 bg-[var(--app-bg-soft)] rounded-md px-3 py-2" :class="guided.useArrs ? '' : 'opacity-60'" title="Enable Sportarr for sports replay automation.">
+                    <input type="checkbox" v-model="guided.includeSports" :disabled="!guided.useArrs" class="accent-[var(--app-accent)]" />
+                    <span>Include sports replay automation (Sportarr)</span>
                   </label>
                   <label class="flex items-center gap-2 bg-[var(--app-bg-soft)] rounded-md px-3 py-2" :class="guided.useArrs ? '' : 'opacity-60'" title="Enable Whisparr for adult content automation.">
                     <input type="checkbox" v-model="guided.includeAdult" :disabled="!guided.useArrs" class="accent-[var(--app-accent)]" />
@@ -847,40 +858,7 @@ watch(instanceNameBlocked, (v) => { store._instanceNameBlocked = v }, { immediat
                   v-if="selectedNames.includes(service.key) && service.supports_instances"
                   class="dumb-panel dumb-panel--quiet mt-4 p-3 rounded-md bg-[var(--app-surface)] border border-[var(--app-border)]"
                 >
-                  <div class="flex items-center justify-between mb-2">
-                    <label class="text-sm text-[var(--app-text-muted)]">Instances</label>
-                    <button type="button" @click="addInstance(service.key)" class="dumb-button dumb-button--primary text-xs px-2 py-1 rounded" title="Add another instance of this service.">
-                      Add another instance
-                    </button>
-                  </div>
-
-                  <div class="space-y-3">
-                    <div
-                      v-for="(inst, idx) in instancesFor(service.key)"
-                      :key="service.key + '-' + idx"
-                      class="dumb-panel dumb-panel--quiet p-3 rounded-md bg-[var(--app-panel-deep)] border border-[var(--app-border)]"
-                    >
-                      <div class="flex items-center gap-3">
-                        <input
-                          v-model.trim="inst.instance_name"
-                          :aria-label="service.name + ' instance ' + (idx + 1) + ' name'"
-                          type="text"
-                          placeholder="e.g., TV, Anime, Movies"
-                          title="Instance name used to create a separate service configuration."
-                          class="dumb-control flex-1 rounded-md bg-[var(--app-panel-deep)] border border-[var(--app-border)] px-3 py-2 focus:outline-none focus:ring-2 focus:ring-[var(--app-accent)]"
-                          maxlength="64"
-                        />
-                        <button
-                          v-if="instancesFor(service.key).length > 1"
-                          type="button"
-                          class="dumb-button text-xs px-2 py-1 rounded bg-[var(--app-bg-soft)] hover:bg-[var(--app-surface-muted)] text-[var(--app-text)]"
-                          @click="removeInstance(service.key, idx)"
-                          title="Remove this instance."
-                        >Remove</button>
-                      </div>
-                    </div>
-                  </div>
-
+                  <InstanceEditor :label="service.name" :rows="instancesFor(service.key)" @add="addInstance(service.key)" @remove="removeInstance(service.key, $event)" />
                   <p v-if="hasEmptyInstanceName(service.key)" class="text-xs text-[var(--app-warning)] mt-2">
                     Please enter an instance name for all {{ service.name }} instances.
                   </p>

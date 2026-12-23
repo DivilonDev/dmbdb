@@ -9,6 +9,7 @@ import { parseSiloLogs } from "~/helper/siloLogsParser.js";
 import { parseSabnzbdLogs } from "~/helper/sabnzbdLogsParser.js";
 import { parseCleanuparrLogs } from '~/helper/cleanuparrLogsParser.js';
 import { parseCliDebridLogs } from "~/helper/cliDebridLogsParser.js";
+import { isCliDebridIdentity } from '~/helper/cliDebridIdentity.js'
 import {
   parseNeutArrLogs,
   parseInfiniDyskLogs,
@@ -68,7 +69,7 @@ export function serviceTypeLP({ logsRaw, serviceKey, processName, projectName })
     return parseInfiniDyskLogs(logsRaw, processName)
   }
   if (normalizedServiceKey === SERVICE_KEY.CLI_DEBRID
-    || ['cli debrid', 'cli-debrid'].includes(normalizedProcess.replace(/\s+subprocess$/, ''))) {
+    || isCliDebridIdentity(normalizedServiceKey, normalizedProcess.replace(/\s+subprocess$/, ''))) {
     return parseCliDebridLogs(logsRaw, processName)
   }
   if (typeof logsRaw === 'string' && logsRaw.includes('Rclone') && logsRaw.includes('subprocess')) {
@@ -135,6 +136,13 @@ export function serviceTypeLP({ logsRaw, serviceKey, processName, projectName })
   if (serviceKey === SERVICE_KEY.PHALANX_DB) return parsePhalanxDbLogs(logsRaw, processName)
   if (normalizedProcess.includes('postgres') || serviceKey === SERVICE_KEY.POSTGRES || serviceKey === SERVICE_KEY.POSTGRESS) {
     return parsePostgresLogs(logsRaw, processName)
+  }
+  if (normalizedServiceKey === 'sportarr') {
+    // Serilog includes the UTC offset; preserve it when reading across time zones.
+    const levels = { VRB: 'TRACE', DBG: 'DEBUG', INF: 'INFO', WRN: 'WARN', ERR: 'ERROR', FTL: 'FATAL' }
+    const native = logsRaw.replace(/^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}) ([+-]\d\d:\d\d)\] \[([A-Z]{3})\] /gm,
+      (_, stamp, offset, level) => stamp + offset + '|' + (levels[level] || level) + '|Sportarr|')
+    return parseArrLogs(native, processName)
   }
   if (['sonarr', 'radarr', 'prowlarr', 'lidarr', 'whisparr', 'chaptarr'].includes(String(serviceKey).toLowerCase())) {
     return parseArrLogs(logsRaw, processName)
@@ -835,7 +843,7 @@ const parseZurg = (logsRaw, processName) => {
 }
 
 const parseArrLogs = (logsRaw, processName) => {
-  const logLineRegex = /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?)\|([^|]+)\|([^|]+)\|([\s\S]*)$/;
+  const logLineRegex = /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[+-]\d\d:\d\d)?)\|([^|]+)\|([^|]+)\|([\s\S]*)$/;
   const fallbackProcess = processName
     ? processName.trim().replace(' subprocess', '')
     : '';
