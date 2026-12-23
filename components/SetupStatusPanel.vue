@@ -5,6 +5,7 @@ import { useSetupChecklistVisibilityStore } from '~/stores/setupChecklistVisibil
 import { setupChecklistRunId } from '~/helper/setupChecklistVisibility.js'
 import { initialInstallationBackupActivity } from '~/helper/installationBackupActivity.js'
 import SetupChecklist from '~/components/SetupChecklist.vue'
+import SetupBatch from '~/components/SetupBatch.vue'
 import SetupActionForm from '~/components/SetupActionForm.vue'
 import { setupActionDraftValues } from '~/helper/setupActionConsent.js'
 import SetupWalkthrough from '~/components/SetupWalkthrough.vue'
@@ -188,6 +189,11 @@ async function operate({ action, operation, values: suppliedValues }) {
     <div v-show="panelOpen" :id="panelBodyId" class="space-y-4" data-setup-panel-content>
     <template v-if="setup.run">
       <p v-if="setup.run.status !== 'complete' && !installationPaused && !runErrors.length" class="text-sm text-gray-300">Finish connecting your apps when you are ready. Your progress is saved.</p>
+      <SetupBatch
+        v-if="panelOpen && !walkthroughOpen && !runErrors.length && (!processName || resource)"
+        :key="JSON.stringify([setup.run.run_id, visibility.contextVersion, resolvedServiceKey, resolvedInstanceKey])"
+        :actions="scopedActions" :paused="installationPaused"
+      />
       <section v-if="scopedActions.length && !walkthroughOpen && !runErrors.length" class="dumb-panel dumb-panel--quiet flex flex-wrap items-center justify-between gap-3 p-4" data-setup-walkthrough-offer>
         <div class="space-y-1">
         <h3 class="font-semibold">Prefer step-by-step help?</h3>

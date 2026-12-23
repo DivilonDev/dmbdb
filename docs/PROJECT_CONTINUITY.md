@@ -106,9 +106,14 @@ available for interaction in this Work session.
 
 ## Guided setup
 
-- In progress — Surface actionable, dismissible tips based on actual setup
+- Verified with fixture data — Surface actionable, dismissible tips based on actual setup
   progress. Help users complete the wizard and automate eligible steps while
   respecting saved settings, approvals and service-specific requirements.
+  Chromium and Firefox covered the batch, stopping after failure, changed
+  revisions, queue cancellation, instance guidance and preflight recovery.
+  Chromium covered hiding and restoring tips across accounts. No customer
+  configuration was changed. Batch execution requires a reviewed list,
+  excludes actions requiring individual approval and checks results in order.
 
 ## Resume protocol
 
