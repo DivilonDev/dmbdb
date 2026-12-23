@@ -6,10 +6,10 @@
   "license": "GPL-3.0-only",
   "repository": {
     "type": "git",
-    "url": "https://github.com/nicocapalbo/dmbdb.git"
+    "url": "https://github.com/divicioso/dmbdb.git"
   },
   "bugs": {
-    "url": "https://github.com/nicocapalbo/dmbdb/issues"
+    "url": "https://github.com/divicioso/dmbdb/issues"
   },
   "keywords": [
     "dumb",
@@ -21,6 +21,9 @@
   ],
   "type": "module",
   "scripts": {
+    "hooks:install": "sh scripts/git-hooks.sh",
+    "hooks:check": "sh scripts/git-hooks.sh --check",
+    "verify": "pnpm test:log-parsers && pnpm test:embedded-browser && pnpm build && DUMB_TEST_REQUIRE_BUILT_ASSETS=1 node --test tests/serviceBrands.test.mjs && pnpm test:embedded-built",
     "build": "node scripts/check-node.cjs && nuxt build",
     "dev": "node scripts/check-node.cjs && nuxt dev",
     "generate": "node scripts/check-node.cjs && nuxt generate",
@@ -50,7 +53,7 @@
     "js-yaml": "^5.2.3",
     "json-editor-vue": "^0.19.1",
     "marked": "^18.4.0",
-    "mermaid": "^12.1.0",
+    "mermaid": "^13.0.0",
     "nuxt": "^4.5.2",
     "nuxt-svgo": "^5.3.0",
     "nuxt-toast": "1.4.0",

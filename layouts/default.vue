@@ -56,6 +56,9 @@ const splitPanePath = useState('appSplitPanePath', () => '/')
 const splitPaneWidth = useState('appSplitPaneWidth', () => 40)
 const splitContainer = ref(null)
 const isSplitResizing = ref(false)
+watch(minimalMode, enabled => {
+  if (enabled) splitViewEnabled.value = false
+})
 
 const splitPaneSrc = computed(() => {
   const path = splitPanePath.value || '/'
@@ -101,6 +104,16 @@ const updateSplitWidthFromEvent = (event) => {
   splitPaneWidth.value = clamp(percent, 25, 60)
 }
 
+const onSplitResizeKeydown = (event) => {
+  if (!splitViewEnabled.value) return
+  if (event.key === 'ArrowLeft') splitPaneWidth.value = clamp(splitPaneWidth.value + 2, 25, 60)
+  else if (event.key === 'ArrowRight') splitPaneWidth.value = clamp(splitPaneWidth.value - 2, 25, 60)
+  else if (event.key === 'Home') splitPaneWidth.value = 60
+  else if (event.key === 'End') splitPaneWidth.value = 25
+  else return
+  event.preventDefault()
+}
+
 const onSplitResizeMove = (event) => {
   if (!isSplitResizing.value) return
   updateSplitWidthFromEvent(event)
@@ -137,10 +150,10 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="min-h-dvh relative antialiased">
+  <div class="dumb-app-shell min-h-dvh relative antialiased" :data-minimal-mode="minimalMode ? 'true' : null">
     <div class="flex flex-col md:flex-row w-full min-h-dvh min-w-0">
       <div v-if="drawerOpen" aria-hidden="true" class="drawer-scrim" @click="toggleSideBar(false)" />
-      <div v-if="showSidebar" class="navigation" :class="{ 'navigation--open': sideBar, 'navigation--drawer': drawerOpen }" @keydown="onDrawerKeydown">
+      <div v-if="showSidebar" class="navigation" :class="{ 'navigation--open': sideBar, 'navigation--drawer': drawerOpen, 'navigation--minimal': minimalMode }" @keydown="onDrawerKeydown">
         <button
           ref="sidebarToggle"
           type="button"
@@ -164,9 +177,10 @@ onUnmounted(() => {
       </div>
 
       <!-- Main Content -->
-      <div class="flex-1 min-h-0 flex flex-col min-w-0" :inert="drawerOpen" :data-minimal-mode="minimalMode ? 'true' : null">
+      <div class="flex-1 min-h-0 flex flex-col min-w-0" :inert="drawerOpen">
         <div v-if="globalAlerts.length" class="px-4 md:px-8 pt-2">
-          <div class="rounded border border-amber-600/50 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+          <div class="dumb-alert dumb-alert--warning system-alert-band px-3 py-2 text-xs" role="status">
+            <span class="material-symbols-rounded" aria-hidden="true">warning</span>
             <span class="font-semibold">System alerts:</span>
             <span class="ml-2">{{ globalAlerts.join(' · ') }}</span>
           </div>
@@ -177,19 +191,29 @@ onUnmounted(() => {
           </div>
           <div
             v-if="splitViewEnabled"
-            class="w-3 cursor-col-resize bg-slate-800/80 hover:bg-slate-600/80 transition-colors z-10"
+            class="split-resize-handle"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize split view"
+            aria-controls="split-view-pane"
+            :aria-valuenow="100 - splitPaneWidth"
+            aria-valuemin="40"
+            aria-valuemax="75"
+            tabindex="0"
             style="touch-action: none;"
             @pointerdown.prevent="startSplitResize"
+            @keydown="onSplitResizeKeydown"
           />
           <div
             v-if="splitViewEnabled"
-            class="border-l border-slate-700/70 bg-slate-950/40 flex flex-col overflow-hidden"
+            id="split-view-pane"
+            class="split-view-pane flex flex-col overflow-hidden"
             :style="{ width: `${splitPaneWidth}%` }"
           >
-            <div class="px-4 py-2 text-xs text-slate-400 flex items-center justify-between gap-3 border-b border-slate-700/60">
+            <div class="split-view-toolbar px-4 py-2 text-xs flex items-center justify-between gap-3">
               <span>Split View</span>
               <button
-                class="button-small border border-slate-50/20 hover:apply !py-1.5 !px-2 !gap-1"
+                class="dumb-button !min-h-8 !py-1.5 !px-2 !gap-1"
                 @click="splitViewEnabled = false"
               >
                 <span class="material-symbols-rounded !text-[18px]">close</span>
@@ -199,7 +223,8 @@ onUnmounted(() => {
             <iframe
               v-if="splitPaneSrc"
               :src="splitPaneSrc"
-              class="w-full h-full border-0 bg-black"
+              title="DUMB split view content"
+              class="w-full h-full border-0 bg-[var(--app-bg)]"
               referrerpolicy="same-origin"
             />
           </div>
@@ -219,11 +244,15 @@ onUnmounted(() => {
 }
 .drawer-scrim { position: fixed; inset: 0; z-index: 29; background: rgb(2 8 23 / 68%); backdrop-filter: blur(2px); }
 .navigation-content { height: 100%; }
+@media (min-width: 768px) {
+  .navigation { position: sticky; top: 0; height: 100dvh; align-self: flex-start; }
+}
 .navigation--drawer .navigation-content { overflow-y: auto; overscroll-behavior: contain; }
 .navigation--open {
   width: min(16rem, 90vw);
   border: none;
 }
+.navigation--minimal.navigation--open:not(.navigation--drawer) { width: min(12.5rem, 38vw); }
 .navigation--drawer { position: fixed; inset: 0 auto 0 0; z-index: 30; height: 100dvh; box-shadow: 20px 0 60px rgb(0 0 0 / 30%); }
 .navigation-toggle {
   position: absolute;
@@ -238,6 +267,12 @@ onUnmounted(() => {
 .navigation:not(.navigation--open) .navigation-toggle { right: .35rem; }
 .navigation-toggle:hover { background: var(--app-surface-muted); color: var(--app-text); }
 .navigation-toggle:focus-visible { outline: 2px solid var(--dashboard-signal); }
+.split-resize-handle { position: relative; z-index: 10; width: .75rem; flex: none; cursor: col-resize; background: color-mix(in srgb, var(--dashboard-signal) 7%, var(--app-bg-soft)); transition: background-color 140ms ease; }
+.split-resize-handle::after { position: absolute; inset: 0 auto 0 50%; width: 2px; background: var(--app-border-soft); content: ''; transform: translateX(-50%); }
+.split-resize-handle:hover, .split-resize-handle:focus-visible { background: color-mix(in srgb, var(--dashboard-signal) 16%, var(--app-bg-soft)); outline: none; }
+.split-resize-handle:focus-visible::after { width: 3px; background: var(--dashboard-signal); box-shadow: 0 0 12px color-mix(in srgb, var(--dashboard-signal) 60%, transparent); }
+.split-view-pane { border-left: 1px solid var(--app-border-soft); background: var(--app-bg); }
+.split-view-toolbar { border-bottom: 1px solid var(--app-border-soft); background: var(--app-surface); color: var(--app-text-muted); }
 .mobile-brand {
   display: flex;
   align-items: center;
@@ -261,4 +296,5 @@ onUnmounted(() => {
   }
   .navigation:not(.navigation--open) .navigation-toggle { top: .35rem; left: .65rem; }
 }
+@media (prefers-reduced-motion: reduce) { .split-resize-handle { transition: none; } }
 </style>

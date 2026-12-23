@@ -5,6 +5,7 @@
 
 ### ✨ Features
 
+* **clyde:** support native setup and preserve legacy configuration ([7b4ff62](https://github.com/nicocapalbo/dmbdb/commit/7b4ff62a25e634db0b9fee1ae46933f2528c8459))
 * integrate Silo Server dashboard and embedded UI ([c6b6a74](https://github.com/nicocapalbo/dmbdb/commit/c6b6a742979db56fdefad17d4b5806ca81c124b3))
 * **sabnzbd:** add manual optional-service dashboard support ([6324602](https://github.com/nicocapalbo/dmbdb/commit/6324602453b4d31e253bf3310b685f221d95a6bd))
 * **setup:** add persistent checklist dismissal ([eb2b77a](https://github.com/nicocapalbo/dmbdb/commit/eb2b77a54d80661ad07590120f7e649c25508cf1))
@@ -64,7 +65,6 @@
 * **backups:** show cancellation, progress and saved archive receipts ([83d7c6b](https://github.com/nicocapalbo/dmbdb/commit/83d7c6b62501f494d1a021686e2051b7f09a533c))
 * **backups:** simplify installation backup and restore settings ([7842568](https://github.com/nicocapalbo/dmbdb/commit/7842568f7f418147ba0f3768b18d9da3fe92fa41))
 * **backups:** track operations and validate archive reviews ([8cf76ed](https://github.com/nicocapalbo/dmbdb/commit/8cf76ed5a220f60eda333971644333cb5a040a0a))
-* **clyde:** support native setup and preserve legacy configuration ([7b4ff62](https://github.com/nicocapalbo/dmbdb/commit/7b4ff62a25e634db0b9fee1ae46933f2528c8459))
 * embed InfiniDysk v2 and dismiss completed migration notices ([ead2bbd](https://github.com/nicocapalbo/dmbdb/commit/ead2bbdbfa095427e7f1d3615691141c9cc4f5b8))
 * **frontend:** show installed development source in the sidebar ([a8eb1ea](https://github.com/nicocapalbo/dmbdb/commit/a8eb1ea7a94bfeab6fe11df3c29647e71e8ebc6f))
 * **infinidysk:** add archive storage and v1 retirement controls ([55329d8](https://github.com/nicocapalbo/dmbdb/commit/55329d814ffa01092856f6ef9db5d14bd617be13))

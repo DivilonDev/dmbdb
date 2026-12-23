@@ -42,16 +42,9 @@ messages, Release-As footers and associated PR body overrides. Empty,
 unrecognized, documentation-only or chore-only changes produce the next patch.
 An override that is not a stable version newer than the baseline is rejected.
 
-The lockfile narrowly overrides the selector parser used by Release Please's
-HTML pull-request-body parser to `css-what` 8.1.0, which fixes selector escaping
-and deeply nested parse/serialization vulnerabilities. The override is scoped
-to `release-please → node-html-parser → css-select`; it does not replace the
-HTML parser or selector consumer. Node.js 22.12.0 is the minimum because that
-existing CommonJS consumer loads the patched synchronous ES module. Tests
-exercise normal selector tokens, HTML selection and actual Release Please
-changelog-body parsing as well as the security regressions. Reassess the override
-when upstream permits a patched selector parser, retaining `npm test` and
-`npm audit --audit-level=moderate` as the qualification gates.
+Release Please now resolves the patched selector stack through its own dependencies,
+without a local override. Keep the HTML and selector compatibility tests and
+`npm audit --audit-level=moderate` as qualification gates when updating the lockfile.
 
 The GitHub transport permits only this repository's read endpoints and the
 pinned SDK history query. It reads the requested commit object, rather than a

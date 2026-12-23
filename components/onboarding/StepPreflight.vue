@@ -7,7 +7,9 @@ const store = useOnboardingStore()
 
 const checks = computed(() => store.preflightChecks || [])
 const hasBlockingIssues = computed(() => store.preflightHasBlockingIssues)
-const hasUnknownChecks = computed(() => checks.value.some(check => check.ok !== true && check.ok !== false))
+const blocking = check => check.critical && check.ok === false
+const orderedChecks = computed(() => [...checks.value].sort((a, b) => Number(blocking(b)) - Number(blocking(a))))
+const unverified = computed(() => checks.value.filter(check => check.ok !== true).length)
 const hasChecks = computed(() => checks.value.length > 0)
 
 async function rerunChecks() {
@@ -20,13 +22,13 @@ async function rerunChecks() {
     <div class="space-y-6">
       <div class="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h2 class="text-2xl font-semibold text-white">Preflight Checks</h2>
-          <p class="text-sm text-gray-300 mt-2">
-            Validate backend readiness before service selection and startup.
+          <h2 class="text-2xl font-semibold text-[var(--app-text)]">Preflight Checks</h2>
+          <p class="text-sm text-[var(--app-text-muted)] mt-2">
+            Check whether DUMB can prepare your services. Only blocking issues stop setup.
           </p>
         </div>
         <button
-          class="px-3 py-2 bg-gray-700 text-white rounded hover:bg-gray-600 disabled:opacity-50"
+          class="dumb-button px-3 py-2 bg-[var(--app-bg-soft)] text-[var(--app-text)] rounded hover:bg-[var(--app-surface-muted)] disabled:opacity-50"
           :disabled="store.preflightRunning"
           @click="rerunChecks"
         >
@@ -34,20 +36,20 @@ async function rerunChecks() {
         </button>
       </div>
 
-      <div v-if="!hasChecks && store.preflightRunning" role="status" class="p-4 rounded-lg bg-gray-700 text-gray-200 border border-gray-600">
+      <div v-if="store.preflightRunning" role="status" class="dumb-panel dumb-panel--quiet p-4 rounded-lg bg-[var(--app-bg-soft)] text-[var(--app-text)] border border-[var(--app-border)]">
         Running onboarding preflight checks...
       </div>
 
-      <div v-else-if="!hasChecks" class="p-4 rounded-lg bg-yellow-900/30 text-yellow-100 border border-yellow-700/60">
+      <div v-else-if="!hasChecks" class="dumb-panel dumb-panel--quiet p-4 rounded-lg bg-[var(--app-bg-soft)] text-[var(--app-warning)] border border-[var(--app-warning)]">
         Preflight checks have not run yet. Click <strong>Re-run checks</strong>.
       </div>
 
       <ul v-else class="space-y-3">
         <li
-          v-for="check in checks"
+          v-for="check in orderedChecks"
           :key="check.key"
-          class="p-4 rounded-lg border"
-          :class="check.ok === true ? 'bg-emerald-900/20 border-emerald-700/50 text-emerald-100' : check.ok === false ? 'bg-rose-900/20 border-rose-700/50 text-rose-100' : 'bg-gray-800 border-gray-500 text-gray-200'"
+          class="dumb-panel dumb-panel--quiet p-4 rounded-lg border"
+          :class="check.ok === true ? 'bg-[var(--app-bg-soft)] border-[var(--app-success)] text-[var(--app-success)]' : blocking(check) ? 'bg-[var(--app-bg-soft)] border-[var(--app-danger)] text-[var(--app-danger)]' : 'bg-[var(--app-surface)] border-[var(--app-border)] text-[var(--app-text)]'"
         >
           <div class="flex items-center justify-between gap-4">
             <span class="font-medium">{{ check.label }}</span>
@@ -60,14 +62,15 @@ async function rerunChecks() {
       </ul>
 
       <div
-        class="p-4 rounded-lg border"
-        :class="hasBlockingIssues ? 'bg-rose-900/30 border-rose-700/60 text-rose-100' : hasUnknownChecks ? 'bg-gray-800 border-gray-500 text-gray-200' : 'bg-emerald-900/30 border-emerald-700/60 text-emerald-100'"
+        v-if="hasChecks && !store.preflightRunning" role="status"
+        class="dumb-panel dumb-panel--quiet p-4 rounded-lg border"
+        :class="hasBlockingIssues ? 'bg-[var(--app-bg-soft)] border-[var(--app-danger)] text-[var(--app-danger)]' : unverified ? 'bg-[var(--app-surface)] border-[var(--app-border)] text-[var(--app-text)]' : 'bg-[var(--app-bg-soft)] border-[var(--app-success)] text-[var(--app-success)]'"
       >
         <p v-if="hasBlockingIssues" class="text-sm">
           One or more blocking checks failed. Resolve those items, then re-run checks before continuing.
         </p>
-        <p v-else-if="hasUnknownChecks" class="text-sm">
-          Some checks are not verified. Review their explanations before continuing.
+        <p v-else-if="unverified" class="text-sm">
+          No blocking issues. Review {{ unverified === 1 ? 'the advisory above' : unverified + ' advisories above' }} before continuing.
         </p>
         <p v-else class="text-sm">
           Preflight checks passed. Continue to configure onboarding.

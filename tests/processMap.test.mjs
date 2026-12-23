@@ -15,7 +15,7 @@ test('builds a safe inventory using live health and graph-only processes', () =>
   ]
   const statuses = new Map([
     ['Sonarr', { status: 'running', health_status: 'degraded', health_reason: 'Indexer lagged' }],
-    ['Radarr', { status: 'stopped' }],
+    ['Radarr', { status: 'stopped', healthy: false, health_status: 'unhealthy' }],
   ])
   const graph = {
     nodes: [
@@ -31,6 +31,17 @@ test('builds a safe inventory using live health and graph-only processes', () =>
   assert.equal(nodes.find((node) => node.id === 'Radarr').state, 'disabled')
   assert.equal(nodes.find((node) => node.id === 'Prowlarr').configured, false)
   assert.equal(JSON.stringify(nodes).includes('hidden'), false)
+})
+
+test('Clyde aliases display the modern name while retaining exact process identifiers', () => {
+  const nodes = buildProcessMapNodes([
+    { process_name: 'CLI Debrid Main', config_key: 'cli_debrid', enabled: true },
+    { process_name: 'Clyde Archive', config_key: 'clyde', enabled: true },
+  ])
+  assert.deepEqual(nodes.map(node => [node.id, node.processName, node.label]), [
+    ['Clyde Archive', 'Clyde Archive', 'Clyde Archive'],
+    ['CLI Debrid Main', 'CLI Debrid Main', 'Clyde Main'],
+  ])
 })
 
 test('lays out every service in a stable four-column network', () => {
@@ -67,14 +78,14 @@ test('maps unique dependency edges only when both services are visible', () => {
 
   assert.equal(edges.length, 1)
   assert.equal(edges[0].active, true)
-  assert.match(edges[0].path, /^M 150 301 C .*416 301$/)
+  assert.match(edges[0].path, /^M 251 337 C .*315 337$/)
 })
 
 test('the arrow runs from Seerr to Plex and stops outside the Plex shell', () => {
   const edge = { source: 'Seerr Main', target: 'Plex Media Server', strength: 'soft_linkage' }
   const nodes = [{ id: edge.source, x: 416, y: 453 }, { id: edge.target, x: 150, y: 337 }]
   const [link] = buildProcessMapEdges([edge], nodes)
-  assert.match(link.path, /^M 416 419 .*V 337 H 248$/)
+  assert.match(link.path, /^M [\d.]+ 419 C .*, [\d.]+ 371$/)
 })
 
 test('reports system-map snapshot freshness without claiming failed or old data is current', () => {

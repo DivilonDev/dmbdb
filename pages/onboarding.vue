@@ -1,16 +1,25 @@
 <script setup>
+import { independentInstances } from '~/helper/instanceSetup.js'
+import { serviceDisplayName } from '~/helper/cliDebridIdentity.js'
 import { storeToRefs } from 'pinia'
-import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useSetupArrangementsStore } from '~/stores/setupArrangements.js'
 import SetupStatusPanel from '~/components/SetupStatusPanel.vue'
 import { useOnboardingStore } from '~/stores/onboarding.js'
 import { installationBackupSupported } from '~/helper/installationBackups.js'
 import {
-  isValidAioStreamsAdminCredentials,
-  isValidAioStreamsBaseUrl,
+  validateAioStreamsAdminCredentials,
+  validateAioStreamsBaseUrl,
 } from '~/helper/aiostreams.js'
 
 const store = useOnboardingStore()
+const target = useRoute().query.instance
+if (independentInstances.has(target) && !store.submitting && store.currentWizardStep.id !== 'progress') {
+  // Keep an unfinished full setup draft independent from this focused run.
+  const draft = { ...store.$state }
+  store.beginInstance(target)
+  onUnmounted(() => store.$patch(state => Object.assign(state, draft)))
+}
 const setup = useSetupArrangementsStore()
 const { step, coreServices, submitting } = storeToRefs(store)
 // current service key for conditional disabling
@@ -40,32 +49,6 @@ const currentMergedOptions = computed(() => {
   return { ...defaults, ...edits }
 })
 
-const rivenFrontendOrigin = computed(() => {
-  return currentServiceKey.value === 'riven_frontend' ? Boolean(currentMergedOptions.value.origin) : true
-})
-
-const cloudflaredTunnelTokenEntered = computed(() => {
-  return currentServiceKey.value === 'cloudflared'
-    ? Boolean(String(currentMergedOptions.value.tunnel_token || currentMergedOptions.value.TUNNEL_TOKEN || '').trim())
-    : true
-})
-
-const aioStreamsBaseUrlValid = computed(() => (
-  currentServiceKey.value === 'aiostreams'
-    ? isValidAioStreamsBaseUrl(currentMergedOptions.value.base_url)
-    : true
-))
-
-const aioStreamsAdminCredentialsValid = computed(() => (
-  currentServiceKey.value === 'aiostreams'
-    ? isValidAioStreamsAdminCredentials(
-        currentMergedOptions.value.auth_username,
-        currentMergedOptions.value.auth_password,
-      )
-    : true
-))
-
-
 const Step1CoreService = defineAsyncComponent(() => import('~/components/onboarding/Step1CoreService.vue'))
 const StepPreflight = defineAsyncComponent(() => import('~/components/onboarding/StepPreflight.vue'))
 const Step2Debrid = defineAsyncComponent(() => import('~/components/onboarding/Step2Debrid.vue'))
@@ -83,6 +66,7 @@ onMounted(async () => {
 
 const StepArrangement = defineAsyncComponent(() => import('~/components/onboarding/StepArrangement.vue'))
 const components = {
+  instances: defineAsyncComponent(() => import('~/components/onboarding/StepInstances.vue')),
   services: Step1CoreService, preflight: StepPreflight, provider: Step2Debrid,
   companions: Step3Optional, options: Step4ServiceOptions, serviceUi: StepServiceUi,
   arrangement: StepArrangement, review: Step5Review, progress: StepLogs,
@@ -100,16 +84,66 @@ const isTerminal = computed(() => ['result', 'error'].includes(store.currentWiza
 const failedStepLabel = computed(() => store.wizardSteps.find(entry => entry.id === store.failedStepId)?.label || '')
 const nextLabel = computed(() => store.currentWizardStep.id !== 'arrangement' ? 'Next' : store.wizardSteps[step.value]?.id === 'review' ? 'Review setup' : 'Continue setup')
 const debridEntry = computed(() => store.debridCoreServices[store.currentWizardStep.providerIndex])
-const nextBlocked = computed(() => (
-  (!supportsOptionalOnly.value && step.value === 1 && coreServices.value.length === 0)
-  || (store.currentWizardStep.id === 'preflight' && store.preflightHasBlockingIssues)
-  || (store.currentWizardStep.component === 'provider' && !store.providerStepReady(debridEntry.value))
-  || (store.currentWizardStep.id === 'arrangement' && !store.arrangementGuideReady)
-  || store._instanceNameBlocked
-  || !rivenFrontendOrigin.value || !cloudflaredTunnelTokenEntered.value
-  || !aioStreamsBaseUrlValid.value || !aioStreamsAdminCredentialsValid.value
-))
-const startBlocked = computed(() => submitting.value
+const advancing = ref(false)
+const panel = ref(null)
+const stepIssue = computed(() => {
+  const { component } = store.currentWizardStep
+  if (advancing.value) return 'Loading the next step…'
+  if (store.instanceTarget && store.preflightRunning) return 'Checking service support…'
+  if (store.instanceTarget && store.targetError) return store.targetError
+  if (component === 'services' && !supportsOptionalOnly.value && !coreServices.value.length) return 'Choose at least one core service to continue.'
+  if (store._instanceNameBlocked) return 'Give each instance a unique name.'
+  if (component === 'preflight') {
+    if (store.preflightRunning) return 'Waiting for readiness checks…'
+    if (!store.preflightChecks.length) return 'Run the readiness checks to continue.'
+    if (store.preflightHasBlockingIssues) return 'Resolve the blocking checks above and run them again.'
+  }
+  if (component === 'provider' && !store.providerStepReady(debridEntry.value)) return 'Complete the provider setup for this service.'
+  if (['companions', 'instances'].includes(component) && store.kometaError) return store.kometaError
+  if (component === 'companions' && !coreServices.value.length && !store.optionalServices.length) return 'Select a companion service or go back to choose a core service.'
+  if (component === 'arrangement' && !store.arrangementGuideReady) return setup.error ? 'Refresh the installation choices to continue.' : 'Preparing installation choices…'
+  if (component === 'serviceUi' && store.serviceUiLoading) return 'Waiting for the embedded access setting…'
+  const options = currentMergedOptions.value
+  if (currentServiceKey.value === 'riven_frontend' && !options.origin) return 'Enter the address for the Riven frontend.'
+  if (currentServiceKey.value === 'cloudflared' && !String(options.tunnel_token || options.TUNNEL_TOKEN || '').trim()) return 'Enter the Cloudflare Tunnel token.'
+  if (currentServiceKey.value === 'aiostreams') return validateAioStreamsBaseUrl(options.base_url).message
+    || validateAioStreamsAdminCredentials(options.auth_username, options.auth_password).message
+  return ''
+})
+async function advance() {
+  if (stepIssue.value || submitting.value || skipping.value || isReview.value || isProgress.value || isTerminal.value) return
+  advancing.value = true
+  try { await store.next() } finally { advancing.value = false }
+}
+
+function stepLabel(entry) {
+  const provider = store.debridCoreServices[entry.providerIndex]
+  const key = provider?.name || entry.serviceKey
+  if (!key) return entry.label
+  const service = key.split('.').map(part => {
+    const meta = store._coreMeta.find(item => item.key === part) || store._optionalMeta.find(item => item.key === part)
+    return serviceDisplayName(meta?.name || part.replaceAll('_', ' '))
+  }).join(' / ')
+  return [entry.label, service, provider?.instance_name].filter(Boolean).join(' · ')
+}
+// Re-resolve by ID because service choices can add or remove steps. Only go
+// backwards so moving forward still runs all required checks and metadata loads.
+const earlierSteps = computed(() => store.wizardSteps.slice(0, step.value - 1))
+function editStep(id) {
+  if (advancing.value || submitting.value || store.serviceUiLoading || isProgress.value || isTerminal.value) return
+  const index = earlierSteps.value.findIndex(entry => entry.id === id)
+  if (index >= 0) store.step = index + 1
+}
+async function findInstanceName() {
+  const field = panel.value?.querySelector('input[aria-invalid="true"]')
+  if (!field) return
+  for (let group = field.closest('details'); group; group = group.parentElement?.closest('details')) group.open = true
+  await nextTick()
+  field.focus()
+}
+
+const startBlocked = computed(() => submitting.value || store.kometaError || store.targetError
+  || store.preflightRunning || store.preflightHasBlockingIssues
   || (!coreServices.value.length && !store.optionalServices.length)
   || (!supportsOptionalOnly.value && !coreServices.value.length)
   || (store._capabilities?.setup_arrangements === true && (
@@ -132,19 +166,28 @@ async function leaveSetup(destination = '/') {
 </script>
 
 <template>
-    <main class="wizard max-w-4xl mx-auto px-3 py-5 sm:px-6 sm:py-9">
-        <header class="flex flex-wrap items-center justify-between gap-3 mb-6">
-            <h1 class="flex items-center gap-3 font-semibold tracking-tight text-2xl sm:text-3xl">
+    <main class="dumb-page wizard mx-auto max-w-5xl px-3 py-5 sm:px-6 sm:py-9">
+        <header class="dumb-page-head">
+            <h1 class="dumb-page-title flex items-center gap-3">
                 <img src="/images/dumb-logo.png" alt="" class="size-10 rounded-full" />
-                Onboarding Wizard
+                {{ store.instanceTarget ? 'Add instance' : 'Onboarding Wizard' }}
             </h1>
-            <NuxtLink v-if="installationBackupSupported(store._capabilities) && !isProgress && !submitting" to="/settings#backups" target="_blank" rel="noopener noreferrer" class="text-sm underline underline-offset-4" data-testid="installation-onboarding-restore">Restore an existing installation in a new tab</NuxtLink>
+            <NuxtLink v-if="!store.instanceTarget && installationBackupSupported(store._capabilities) && !isProgress && !submitting" to="/settings#backups" target="_blank" rel="noopener noreferrer" class="dumb-button" data-testid="installation-onboarding-restore"><span class="material-symbols-rounded" aria-hidden="true">restore</span> Restore an existing installation</NuxtLink>
         </header>
 
         <p ref="stepTitle" tabindex="-1" class="step-title" aria-live="polite">
             <span>Step {{ step }} of {{ store.wizardSteps.length }}</span>
-            {{ store.currentWizardStep.label }}
+            {{ stepLabel(store.currentWizardStep) }}
         </p>
+        <details v-if="earlierSteps.length && !isProgress && !isTerminal" :key="store.currentWizardStep.id" class="earlier-steps">
+          <summary>Change an earlier step</summary>
+          <div class="flex flex-wrap gap-2">
+            <button v-for="(entry, index) in earlierSteps" :key="entry.id" type="button" class="dumb-button"
+              :disabled="submitting || advancing || store.serviceUiLoading" @click="editStep(entry.id)">
+              {{ index + 1 }} · {{ stepLabel(entry) }}
+            </button>
+          </div>
+        </details>
         <ol class="step-track" aria-label="Setup progress">
             <li v-for="(entry, i) in store.wizardSteps" :key="entry.id" :title="entry.label"
                 :aria-label="entry.label" :aria-current="i === step - 1 ? 'step' : undefined"
@@ -160,13 +203,13 @@ async function leaveSetup(destination = '/') {
           </div>
         </div>
 
-        <div class="wizard-panel">
+        <div ref="panel" class="dumb-panel wizard-panel">
         <Suspense>
           <template #default>
             <div>
               <SetupStatusPanel v-if="isProgress && store._capabilities?.setup_arrangements === true" always guided-entry walkthrough-handoff @walkthrough="view => leaveSetup(view === 'checklist' ? '/setup-connections?view=checklist' : '/setup-connections')" />
-              <details v-if="isProgress && store._capabilities?.setup_arrangements === true" class="mt-5 rounded border border-gray-600 p-4 text-gray-200"><summary class="cursor-pointer">Installation logs</summary><component :is="Current" :key="store.currentWizardStep.id" class="mt-4" /></details>
-              <component v-else :is="Current" :key="store.currentWizardStep.id" @next="store.next()" />
+              <details v-if="isProgress && store._capabilities?.setup_arrangements === true" class="dumb-panel dumb-panel--quiet mt-5 p-4"><summary class="cursor-pointer font-semibold">Installation logs</summary><component :is="Current" :key="store.currentWizardStep.id" class="mt-4" /></details>
+              <component v-else :is="Current" :key="store.currentWizardStep.id" @next="advance" />
             </div>
           </template>
           <template #fallback><p role="status">Loading step…</p></template>
@@ -176,13 +219,24 @@ async function leaveSetup(destination = '/') {
         <p v-if="store.navigationError" role="alert" class="mt-4 text-amber-200">{{ store.navigationError }}</p>
         </div>
         <footer class="wizard-actions flex flex-wrap justify-between gap-3">
-            <button v-if="step === 1" :disabled="skipping" @click="skipOnboarding" class="px-4 py-2 bg-gray-600 text-white rounded">{{ skipping ? 'Skipping…' : 'Skip Onboarding' }}</button>
-            <button v-else-if="!isProgress && !isTerminal" @click="store.back()" :disabled="submitting" class="px-4 py-2 bg-gray-700 text-white rounded">Back</button>
-            <button v-if="!isReview && !isProgress && !isTerminal" @click="store.next()" :disabled="nextBlocked" class="px-4 py-2 bg-indigo-600 text-white rounded disabled:opacity-50">{{ nextLabel }}</button>
-            <button v-if="isReview" @click="store.submit()" :disabled="startBlocked" class="px-4 py-2 bg-green-700 text-white rounded disabled:opacity-50">{{ submitting ? 'Starting…' : 'Start services' }}</button>
+            <div v-if="!isReview && !isProgress && !isTerminal && stepIssue" class="step-issue" role="status">
+              <span id="wizard-step-issue">{{ stepIssue }}</span>
+              <button v-if="store._instanceNameBlocked" type="button" class="underline" @click="findInstanceName">Show field</button>
+              <button v-if="store.currentWizardStep.id === 'companions' && !coreServices.length && !store.optionalServices.length"
+                type="button" class="underline" @click="editStep('services')">Choose core services</button>
+            </div>
+            <div v-if="isReview && store.preflightHasBlockingIssues" class="step-issue" role="status">
+              <span>Resolve the blocking readiness checks before starting.</span>
+              <button type="button" class="underline" :disabled="submitting" @click="editStep('preflight')">View readiness checks</button>
+            </div>
+            <NuxtLink v-if="step === 1 && store.instanceTarget" class="dumb-button" to="/">Cancel</NuxtLink>
+            <button v-else-if="step === 1" :disabled="skipping" @click="skipOnboarding" class="dumb-button">{{ skipping ? 'Skipping…' : 'Skip Onboarding' }}</button>
+            <button v-else-if="!isProgress && !isTerminal" @click="store.back()" :disabled="submitting || advancing || store.serviceUiLoading" class="dumb-button">Back</button>
+            <button v-if="!isReview && !isProgress && !isTerminal" @click="advance" :disabled="Boolean(stepIssue) || skipping" :aria-describedby="stepIssue ? 'wizard-step-issue' : undefined" class="dumb-button dumb-button--primary">{{ nextLabel }}</button>
+            <button v-if="isReview" @click="store.submit()" :disabled="startBlocked" class="dumb-button dumb-button--primary">{{ submitting ? 'Starting…' : 'Start services' }}</button>
             <template v-if="isProgress || isTerminal">
-              <button v-if="isTerminal && store.currentWizardStep.id === 'error'" @click="store.step = store.reviewStep" class="px-4 py-2 bg-gray-700 text-white rounded">Review configuration</button>
-              <button @click="leaveSetup()" :disabled="leaving" class="px-4 py-2 bg-indigo-700 text-white rounded">Continue to dashboard</button>
+              <button v-if="isTerminal && store.currentWizardStep.id === 'error'" @click="store.step = store.reviewStep" class="dumb-button">Review configuration</button>
+              <button @click="leaveSetup()" :disabled="leaving" class="dumb-button dumb-button--primary">Continue to dashboard</button>
             </template>
         </footer>
     </main>
@@ -211,6 +265,11 @@ async function leaveSetup(destination = '/') {
   font-size: .875rem;
   font-variant-numeric: tabular-nums;
 }
+.earlier-steps { margin-top: .5rem; font-size: .85rem; color: var(--app-text-muted); }
+.earlier-steps summary { cursor: pointer; width: fit-content; padding: .35rem 0; color: var(--ink); }
+.earlier-steps button { font-size: .8rem; white-space: normal; text-align: left; }
+.step-issue { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .75rem; width: 100%; color: var(--app-text-muted); font-size: .85rem; }
+.step-issue button { color: var(--ink); font-weight: 600; min-height: 1.75rem; }
 .step-track {
   display: flex;
   gap: .25rem;
@@ -230,36 +289,15 @@ async function leaveSetup(destination = '/') {
 .workflow-issue__copy { display: grid; gap: .2rem; min-width: 0; color: var(--app-text-muted); font-size: .78rem; line-height: 1.45; }
 .workflow-issue__copy strong { color: var(--app-text); font-size: .85rem; }
 .wizard-panel {
-  background: var(--app-surface);
-  border: 1px solid var(--line);
-  border-radius: 1rem;
+  border-color: color-mix(in srgb, var(--signal) 24%, var(--line));
   padding: clamp(.875rem, 3vw, 2rem);
 }
 .wizard-actions {
   padding: 1rem 0;
   background: var(--app-bg);
 }
-.wizard-actions button {
-  min-height: 2.75rem;
-  padding-inline: 1rem;
-  font-size: .9rem;
-  font-weight: 600;
-  border: 1px solid var(--line);
-  border-radius: .65rem;
-  background: var(--app-surface) !important;
-  color: var(--app-text) !important;
-}
-.wizard-actions button:last-child, .wizard :deep(button.bg-indigo-600) {
-  background: var(--ink) !important;
-  color: var(--app-bg) !important;
-  border-color: transparent;
-}
-.wizard-actions button:last-child:disabled {
-  background: var(--app-surface-muted) !important;
-  color: var(--app-text-muted) !important;
-  opacity: 1;
-}
-.wizard-actions button:last-child { margin-left: auto; }
+.wizard-actions .dumb-button { min-height: 2.75rem; padding-inline: 1rem; font-size: .9rem; }
+.wizard-actions .dumb-button--primary { margin-left: auto; }
 .wizard :deep(button:disabled) { cursor: not-allowed; }
 .wizard :deep(button:enabled:hover) { box-shadow: 0 0 0 2px var(--signal); }
 .wizard :deep(:focus-visible) {

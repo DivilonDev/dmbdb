@@ -1,6 +1,7 @@
 import { capabilityEnabled, postgresMigrationSupported } from './backendCapabilities.js'
 import { infinidyskRcloneOptimizerAllowed, infinidyskV2Support } from './infinidyskV2.js'
 import { isNzbDavRcloneConfig } from './rcloneOptimizer.js'
+import { isCliDebridIdentity } from './cliDebridIdentity.js'
 
 export const SETTINGS_UTILITY_IDS = Object.freeze([
   'library-protection', 'symlinks', 'database-health', 'database-migration',
@@ -8,8 +9,8 @@ export const SETTINGS_UTILITY_IDS = Object.freeze([
   'seerr-sync', 'plex-status',
 ])
 const utilityIds = new Set(SETTINGS_UTILITY_IDS)
-const symlinkKeys = new Set(['decypharr', 'infinidysk', 'nzbdav', 'clidebrid', 'clyde', 'rivenbackend'])
-const healthDefaults = ['infinidysk', 'nzbdav', 'sonarr', 'radarr', 'lidarr', 'prowlarr', 'whisparr', 'bazarr', 'plex']
+const symlinkKeys = new Set(['decypharr', 'infinidysk', 'nzbdav', 'clidebrid', 'rivenbackend'])
+const healthDefaults = ['infinidysk', 'nzbdav', 'sonarr', 'radarr', 'lidarr', 'sportarr', 'prowlarr', 'whisparr', 'bazarr', 'plex']
 const defaultRoots = new Set([
   '/mnt/debrid/decypharr_symlinks', '/mnt/debrid/infinidysk-symlinks',
   '/mnt/debrid/nzbdav-symlinks', '/mnt/debrid/clid_symlinks',
@@ -74,7 +75,7 @@ const symlinkPolicyUsed = config => config.symlink_backup_enabled === true
   || (text(config.symlink_backup_path) && ![
     '/config/symlink-repair/snapshots/{process_slug}-{timestamp}.json',
     '/config/symlink-repair/snapshots/latest.json',
-    ...['cli-debrid', 'clyde', 'decypharr', 'infinidysk', 'nzbdav', 'riven-backend']
+    ...['cli-debrid', 'decypharr', 'infinidysk', 'nzbdav', 'riven-backend']
       .map(slug => '/config/symlink-repair/snapshots/' + slug + '-{timestamp}.json'),
   ].includes(config.symlink_backup_path.trim()))
 const symlinkHistoryUsed = (status, name) => scoped(status, name) && (
@@ -92,7 +93,7 @@ const recordEvidence = (process, evidence, name) => (
   || symlinkHistoryUsed(process.symlink_backup_status, name)
 )
 const configUsed = (config, key) => (
-  (symlinkKeys.has(key) && symlinkPolicyUsed(config))
+  ((symlinkKeys.has(key) || isCliDebridIdentity(key)) && symlinkPolicyUsed(config))
   || (['infinidysk', 'nzbdav'].includes(key) && String(config.runtime_generation) === '2')
 )
 const enabled = (process, config) => own(config, 'enabled')
@@ -141,7 +142,7 @@ export const buildSettingsUtilityCatalog = ({
     if (!isEnabled && !isRunning && !used) return []
     const ids = []
     if (capabilityEnabled(capabilities, 'media_library_protection') && mediaKeys.has(key)) ids.push('library-protection')
-    if (capabilityEnabled(capabilities, 'symlink_repair') && symlinkKeys.has(key)) ids.push('symlinks')
+    if (capabilityEnabled(capabilities, 'symlink_repair') && (symlinkKeys.has(key) || isCliDebridIdentity(key))) ids.push('symlinks')
     if (capabilityEnabled(capabilities, 'database_health_metrics') && healthKeys.has(key)) ids.push('database-health')
     const isNative = ['infinidysk', 'nzbdav'].includes(key) && String(config.runtime_generation) === '2'
     if (!isNative && postgresMigrationSupported(capabilities, serviceKey)) ids.push('database-migration')

@@ -45,7 +45,7 @@ app.component('NuxtLink', { props: ['to'], setup: (props, { attrs, slots }) => (
 } }, slots.default?.()) })
 app.mount('#app')
 window.setupNoticeFixture = {
-  snapshot() { return { mode: preferences.mode, ready: preferences.ready, error: preferences.error, saving: preferences.saving, contextVersion: preferences.contextVersion, snapshot: preferences.snapshot, run: setup.run, storage: { ...localStorage }, position: visibility.walkthroughPosition(setup.run), positionError: visibility.positionError, updateCount: updates.notices.length, updatesLoading: updates.loading, native: window.__noticeNativeState.value } },
+  snapshot() { return { mode: preferences.mode, ready: preferences.ready, loading: preferences.loading, error: preferences.error, saving: preferences.saving, contextVersion: preferences.contextVersion, snapshot: preferences.snapshot, run: setup.run, storage: { ...localStorage }, position: visibility.walkthroughPosition(setup.run), positionError: visibility.positionError, updateCount: updates.notices.length, updatesLoading: updates.loading, native: window.__noticeNativeState.value } },
   navigate(mode) { view.value = mode },
   refresh() { return preferences.ensureLoaded({ force: true }) },
   setBusy(value) { setup.actionBusy = value }, setError(value) { setup.error = value }, setHold(value) { setup.installationHold = value },

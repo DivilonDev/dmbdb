@@ -29,6 +29,8 @@ export const useProcessesStore = defineStore('processes', {
     processesLoaded: false,
     processesLoadError: false,
     processesLoadRequestId: 0,
+    inventoryState: 'idle',
+    inventoryRequest: 0,
   }),
 
   getters: {
@@ -69,12 +71,17 @@ export const useProcessesStore = defineStore('processes', {
   },
   actions: {
     async getProcesses() {
+      const request = ++this.inventoryRequest
+      this.inventoryState = 'loading'
       try {
-        return await loadProcessInventory({
+        const processes = await loadProcessInventory({
           state: this,
           fetchProcesses: () => useService().processService.fetchProcesses(),
         })
+        if (request === this.inventoryRequest) this.inventoryState = 'ready'
+        return processes
       } catch (e) {
+        if (request === this.inventoryRequest) this.inventoryState = 'error'
         console.error("Failed to fetch services:", e);
         throw e
       }

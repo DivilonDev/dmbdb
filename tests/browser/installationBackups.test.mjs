@@ -125,7 +125,7 @@ const acknowledge = async (page, mode) => {
 const offline = async (page, origin) => page.route('**/*', route => {
   const url = route.request().url()
   if (new URL(url).origin === origin) return route.continue()
-  if (['https://api.github.com/repos/I-am-PUID-0/DUMB/contributors', 'https://api.github.com/repos/nicocapalbo/dmbdb/contributors'].includes(url)) return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' })
+  if (['https://api.github.com/repos/I-am-PUID-0/DUMB/contributors', 'https://api.github.com/repos/divicioso/dmbdb/contributors'].includes(url)) return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' })
   return route.abort()
 })
 
@@ -942,7 +942,13 @@ for (const [name, browserType] of [['chromium', chromium], ['firefox', firefox]]
       browser = await browserType.launch({ headless: true }); const page = await browser.newPage({ viewport: name === 'chromium' ? { width: 1440, height: 1000 } : { width: 390, height: 844 } }); await offline(page, origin)
       await page.addInitScript(() => sessionStorage.setItem('dumb_access_token', 'reserved-fixture-session'))
       await page.goto(origin + '/settings#backups')
-      if (page.viewportSize().width < 768) await page.getByRole('button', { name: 'Show sidebar', exact: true }).waitFor()
+      if (page.viewportSize().width < 768) {
+        const toggle = page.getByRole('button', { name: 'Show sidebar', exact: true })
+        await toggle.waitFor()
+        assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
+        await toggle.click()
+        await page.getByRole('button', { name: 'Hide sidebar', exact: true }).click()
+      }
       const details = page.getByTestId('installation-job'), activity = page.getByTestId('installation-backup-activity')
       await details.getByTestId('installation-verified-archive-reference').filter({ hasText: savedReference }).waitFor()
       await activity.getByRole('heading', { name: 'Backup saved; service recovery required', exact: true }).waitFor()
@@ -984,7 +990,13 @@ for (const [name, browserType] of [['chromium', chromium], ['firefox', firefox]]
       browser = await browserType.launch({ headless: true }); const page = await browser.newPage({ viewport: name === 'chromium' ? { width: 1440, height: 1000 } : { width: 390, height: 844 } }); await offline(page, origin)
       await page.addInitScript(theme => { sessionStorage.setItem('dumb_access_token', 'reserved-fixture-session'); localStorage.setItem('dmbdb.appearance.theme', theme) }, name === 'chromium' ? 'light' : 'retro')
       await page.goto(origin + '/settings#backups')
-      if (page.viewportSize().width < 768) await page.getByRole('button', { name: 'Show sidebar', exact: true }).waitFor()
+      if (page.viewportSize().width < 768) {
+        const toggle = page.getByRole('button', { name: 'Show sidebar', exact: true })
+        await toggle.waitFor()
+        assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
+        await toggle.click()
+        await page.getByRole('button', { name: 'Hide sidebar', exact: true }).click()
+      }
       await page.getByTestId('installation-destination').getByTestId('backup-storage-selection').selectOption('archive')
       await page.getByTestId('installation-backup-compression').selectOption('zstd')
       await page.getByTestId('installation-preview').click()
