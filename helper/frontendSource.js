@@ -1,4 +1,5 @@
 const packageVersionPattern = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
+const acceptedFrontendRepositories = new Set(['DivilonDev/dmbdb', 'divicioso/dmbdb'])
 
 // installed_source is supplied only after DUMB validates the current runtime.
 // Saved branch/release selectors describe future installs, not the served build.
@@ -6,13 +7,16 @@ export const frontendInstalledSource = (packageVersion, processes) => {
   const version = String(packageVersion || '').trim().replace(/^v/i, '')
   if (!Array.isArray(processes)) return null
   const source = processes.find(process => process?.config_key === 'dumb_frontend')?.installed_source
-  if (!source || source.schema_version !== 1 || source.repository !== 'divicioso/dmbdb'
+  if (
+    !source || source.schema_version !== 1
+    || !acceptedFrontendRepositories.has(source.repository)
     || !['release', 'branch', 'commit'].includes(source.source_kind)
     || typeof source.commit_sha !== 'string' || source.commit_sha.length !== 40 || !/^[0-9a-f]{40}$/.test(source.commit_sha)
     || typeof source.package_version !== 'string' || !packageVersionPattern.test(source.package_version)
     || source.package_version !== version
     || typeof source.requested_ref !== 'string' || !source.requested_ref.length || source.requested_ref.length > 160
-    || /[\x00-\x20\x7f]/.test(source.requested_ref)) return null
+    || /[\x00-\x20\x7f]/.test(source.requested_ref)
+  ) return null
   return source
 }
 
