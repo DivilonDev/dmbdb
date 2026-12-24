@@ -25,6 +25,23 @@ const sampleTime = computed(() => {
   if (!Number.isFinite(value) || value <= 0) return 'No sample timestamp'
   return new Date(value * 1000).toLocaleString()
 })
+const cpuLabel = computed(() =>
+  status.value?.sample?.source === 'host' ? 'Host CPU' : 'Container CPU pressure'
+)
+const cpuSummary = computed(() => {
+  const sample = status.value?.sample || {}
+  const asPercent = value =>
+    value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value))
+      ? `${Number(value).toFixed(1)}%`
+      : null
+  if (sample.source === 'host') return asPercent(sample.cpu_percent) || 'Unavailable'
+  const signals = []
+  const psi = asPercent(sample.psi?.cpu?.some?.avg10)
+  const throttled = asPercent(sample.cpu_throttled_percent)
+  if (psi) signals.push(`PSI ${psi} avg10`)
+  if (throttled) signals.push(`Throttled ${throttled}`)
+  return signals.join(' · ') || 'Unavailable'
+})
 const stateLabel = computed(() => {
   const value = String(status.value?.state || 'unknown')
   return value.replace(/[_-]+/g, ' ').replace(/^\w/, letter => letter.toUpperCase())
@@ -119,8 +136,8 @@ onBeforeUnmount(() => { requestVersion += 1 })
           <p class="mt-1 text-lg font-semibold text-slate-100">{{ formatPercent(status.sample?.memory_percent) }}</p>
         </div>
         <div class="rounded-lg border border-slate-700 bg-slate-950/40 p-3">
-          <p class="text-xs uppercase tracking-wide text-slate-400">CPU</p>
-          <p class="mt-1 text-lg font-semibold text-slate-100">{{ formatPercent(status.sample?.cpu_percent) }}</p>
+          <p class="text-xs uppercase tracking-wide text-slate-400">{{ cpuLabel }}</p>
+          <p class="mt-1 text-sm font-semibold text-slate-100">{{ cpuSummary }}</p>
         </div>
         <div class="rounded-lg border border-slate-700 bg-slate-950/40 p-3">
           <p class="text-xs uppercase tracking-wide text-slate-400">Sample time</p>
@@ -151,7 +168,7 @@ onBeforeUnmount(() => { requestVersion += 1 })
         </dl>
       </details>
 
-      <p class="text-xs leading-relaxed text-slate-400">DUMB can defer work it has not started yet. This does not stop existing services or cap host and container resources.</p>
+      <p class="text-xs leading-relaxed text-slate-400">DUMB measures pressure in its own container or cgroup, not overall Windows/host pressure or other containers. It can defer work it has not started yet; it does not stop existing services or cap resources.</p>
     </div>
     <p v-else class="mt-4 text-sm text-slate-400" role="status">Open this section to load the latest status.</p>
   </div>

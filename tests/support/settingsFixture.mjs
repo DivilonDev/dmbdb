@@ -29,7 +29,7 @@ let resourceStatusFailure = 0;
 const resourceStatus = {
  state: 'elevated', source: 'cgroup-v2', enabled: true, pressure_active: true,
  automation_eligible: true, reason: 'memory 87.0% >= 85.0%',
- sample: { source: 'cgroup-v2', observed_at: 1730000000, memory_percent: 87, cpu_percent: 31 },
+ sample: { source: 'cgroup-v2', observed_at: 1730000000, memory_percent: 87, psi: { cpu: { some: { avg10: 12.5 } } }, cpu_throttled_percent: 5 },
  eligible_actions: { defer_scheduled_updates: true, defer_scheduled_backups: false, limit_preinstall_parallelism: true },
  thresholds: { warning_memory_percent: 85, critical_memory_percent: 92 },
 };
@@ -57,7 +57,7 @@ app.use(createPinia()); app.use(router); app.component('SettingsSection',Setting
 app.component('InfoBar', { render: () => null }); app.component('NotificationSettings', { render: () => Vue.h(SettingsSection,{sectionId:'notifications',title:'Notifications'}) });
 const store = useProcessesStore(); store.processesList = processes;
 const statuses = useStatusStore();
-globalThis.settingsFixture = { router, calls, setRuntimeStatus: (name,status) => {statuses.statusByName.set(name,{status})}, setStatusConnected: value => {statuses.status=value?'connected':'disconnected'}, setProcesses: rows => {store.processesList=rows}, setNotices: rows => {useProjectUpdateNoticesStore().notices=rows}, rawNotices: () => useProjectUpdateNoticesStore().notices, setCapabilities: value => {Object.assign(capabilities,value)}, setResourceStatusFailure: value => {resourceStatusFailure=value}, remount: () => location.reload() };
+globalThis.settingsFixture = { router, calls, setRuntimeStatus: (name,status) => {statuses.statusByName.set(name,{status})}, setStatusConnected: value => {statuses.status=value?'connected':'disconnected'}, setProcesses: rows => {store.processesList=rows}, setNotices: rows => {useProjectUpdateNoticesStore().notices=rows}, rawNotices: () => useProjectUpdateNoticesStore().notices, setCapabilities: value => {Object.assign(capabilities,value)}, setResourceStatus: value => {Object.assign(resourceStatus,value)}, setResourceStatusFailure: value => {resourceStatusFailure=value}, remount: () => location.reload() };
 router.isReady().then(() => { app.mount('#app'); globalThis.settingsFixture.ready=true });
 `
 const modules = {

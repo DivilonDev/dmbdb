@@ -153,9 +153,21 @@ for (const [name,type] of [['Chromium',chromium],['Firefox',firefox]]) {
       assert.equal(await panel.getByText('Install parallelism').count(),1)
       assert.equal(await panel.getByText('87.0%',{exact:true}).count(),1)
       assert.equal(await panel.getByText('cgroup-v2',{exact:false}).count(),1)
-      assert.equal(await page.evaluate(()=>globalThis.settingsFixture.calls.filter(call=>call.kind==='resource-status').length),1)
+      assert.equal(await panel.getByText('Container CPU pressure',{exact:true}).count(),1)
+      assert.equal(await panel.getByText('PSI 12.5% avg10 · Throttled 5.0%',{exact:true}).count(),1)
+      await page.evaluate(()=>globalThis.settingsFixture.setResourceStatus({
+        source:'host',automation_eligible:false,
+        eligible_actions:{defer_scheduled_updates:false,defer_scheduled_backups:false,limit_preinstall_parallelism:false},
+        sample:{source:'host',cpu_percent:73},
+      }))
       await panel.getByRole('button',{name:'Refresh resource protection status'}).click()
-      await page.waitForFunction(()=>globalThis.settingsFixture.calls.filter(call=>call.kind==='resource-status').length===2)
+      await panel.getByText('Host CPU',{exact:true}).waitFor()
+      assert.equal(await panel.getByText('73.0%',{exact:true}).count(),1)
+      await panel.getByText('cannot authorize automatic protections',{exact:false}).waitFor()
+      await panel.getByText('not overall Windows/host pressure',{exact:false}).waitFor()
+      assert.equal(await page.evaluate(()=>globalThis.settingsFixture.calls.filter(call=>call.kind==='resource-status').length),2)
+      await panel.getByRole('button',{name:'Refresh resource protection status'}).click()
+      await page.waitForFunction(()=>globalThis.settingsFixture.calls.filter(call=>call.kind==='resource-status').length===3)
       assert.equal(await panel.getByRole('button',{name:/Stop|Disable|Apply/}).count(),0)
       assert.deepEqual(errors,[])
     } finally { await browser.close() }
