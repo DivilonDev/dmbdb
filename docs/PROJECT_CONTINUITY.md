@@ -50,6 +50,9 @@ this Work session.
   unless requested or manually refreshed.
 - Verify both directions of the toggle, persistence across navigation/reload,
   and the visible/traffic effect before marking this complete.
+- After the stack and browser are free, record a short live GIF from the
+  currently deployed UI showing the mode being enabled and remaining active.
+  Link it to the user; a static screenshot does not satisfy this request.
 
 Code is pushed to `divicioso/dmbdb:dev` as `a6a5b60` on 2026-12-21 and deployed
 to the DUMB WSL image. It lazy-loads heavy dashboard widgets, switches to
