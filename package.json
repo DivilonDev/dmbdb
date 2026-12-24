@@ -30,8 +30,8 @@
     "generate-prod": "node scripts/check-node.cjs && nuxt generate --dotenv .env.prod",
     "preview": "nuxt preview",
     "test:log-parsers": "node --test tests/*.test.mjs",
-    "test:embedded-browser": "node --test tests/browser/*.test.mjs",
-    "test:embedded-built": "DUMB_TEST_BUILT=1 node --test tests/browser/*.test.mjs",
+    "test:embedded-browser": "node scripts/run-browser-tests.mjs",
+    "test:embedded-built": "node scripts/run-browser-tests.mjs --built",
     "postinstall": "node scripts/check-node.cjs && nuxt prepare",
     "check:node": "node scripts/check-node.cjs",
     "preinstall": "node scripts/check-node.cjs"

@@ -73,6 +73,11 @@ DUMB_TEST_REQUIRE_BUILT_ASSETS=1 node --test tests/serviceBrands.test.mjs
 pnpm test:embedded-built
 ```
 
+The two browser commands run between one and four test files in parallel,
+leaving one CPU thread free when the host exposes more than one. This keeps
+small CI runners at their default concurrency while avoiding excessive browser
+processes on larger local machines.
+
 The embedded browser suites use fixture applications and do not prove real app
 logins. For login changes, also start disposable, initialized InfiniDysk and
 Seerr instances with temporary accounts and run:
