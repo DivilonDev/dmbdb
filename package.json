@@ -6,10 +6,10 @@
   "license": "GPL-3.0-only",
   "repository": {
     "type": "git",
-    "url": "https://github.com/divicioso/dmbdb.git"
+    "url": "https://github.com/DivilonDev/dmbdb.git"
   },
   "bugs": {
-    "url": "https://github.com/divicioso/dmbdb/issues"
+    "url": "https://github.com/DivilonDev/dmbdb/issues"
   },
   "keywords": [
     "dumb",

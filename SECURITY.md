@@ -46,7 +46,7 @@ amplifies the issue.
 
 - `domutils@3.2.2` remains in the `nuxt-svgo` → SVGO 4.1.0 → `css-select` 6
   chain and is covered by six open
-  [Dependabot advisories](https://github.com/divicioso/dmbdb/security/dependabot).
+  [Dependabot advisories](https://github.com/DivilonDev/dmbdb/security/dependabot).
   The patched `domutils` 4.1.0 requires the `domhandler` 6 dependency stack,
   while SVGO 4.1.0 currently declares `css-select@^6`; forcing the incompatible
   major stack is deferred until SVGO supports it.
