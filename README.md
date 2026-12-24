@@ -11,8 +11,8 @@
 </div>
 
 <div align="center">
-  <a href="https://github.com/divicioso/dmbdb/releases">
-    <img alt="Latest release" src="https://img.shields.io/github/v/release/divicioso/dmbdb?style=for-the-badge" />
+  <a href="https://github.com/DivilonDev/dmbdb/releases">
+    <img alt="Latest release" src="https://img.shields.io/github/v/release/DivilonDev/dmbdb?style=for-the-badge" />
   </a>
   <a href="https://discord.gg/8dqKUBtbp5">
     <img alt="Join the DUMB Discord" src="https://img.shields.io/badge/Discord-Join%20the%20community-5865F2?style=for-the-badge&logo=discord&logoColor=white" />
@@ -23,8 +23,8 @@
   <a href="LICENSE">
     <img alt="License: GPL v3" src="https://img.shields.io/badge/License-GPLv3-blue?style=for-the-badge" />
   </a>
-  <a href="https://github.com/divicioso/dmbdb/actions/workflows/codeql.yml">
-    <img alt="CodeQL" src="https://img.shields.io/github/actions/workflow/status/divicioso/dmbdb/codeql.yml?branch=main&amp;label=CodeQL&amp;style=for-the-badge" />
+  <a href="https://github.com/DivilonDev/dmbdb/actions/workflows/codeql.yml">
+    <img alt="CodeQL" src="https://img.shields.io/github/actions/workflow/status/DivilonDev/dmbdb/codeql.yml?branch=main&amp;label=CodeQL&amp;style=for-the-badge" />
   </a>
 </div>
 
@@ -145,7 +145,7 @@ dmbdb is licensed under the
 - [DUMB repository](https://github.com/I-am-PUID-0/DUMB)
 - [DUMB documentation](https://dumbarr.com)
 - [Frontend guides](https://dumbarr.com/frontend/)
-- [dmbdb releases](https://github.com/divicioso/dmbdb/releases)
+- [dmbdb releases](https://github.com/DivilonDev/dmbdb/releases)
 - [Security policy](SECURITY.md)
 - [Contributor guide](CONTRIBUTING.md)
 - [Changelog](CHANGELOG.md)

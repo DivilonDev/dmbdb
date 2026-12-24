@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { frontendBuildDisplay, frontendInstalledSource } from '../helper/frontendSource.js'
 
-const source = { schema_version: 1, repository: 'divicioso/dmbdb', source_kind: 'branch', requested_ref: 'dev', commit_sha: 'a'.repeat(40), package_version: '1.91.0' }
+const source = { schema_version: 1, repository: 'DivilonDev/dmbdb', source_kind: 'branch', requested_ref: 'dev', commit_sha: 'a'.repeat(40), package_version: '1.91.0' }
 const frontend = installed_source => [{ config_key: 'dumb_frontend', installed_source }]
 const release = { label: 'v1.91.0', title: '' }
 
@@ -17,6 +17,12 @@ test('validated installed dev identity is independent of disabled or conflicting
   const rows = frontend(source)
   rows[0].config = { branch_enabled: false, branch: 'main', release_version_enabled: true, release_version: 'v1.2.0', commit_sha: 'b'.repeat(40) }
   assert.deepEqual(frontendBuildDisplay('1.91.0', rows), { label: 'v1.91.0 · dev aaaaaaaa', title: `dev · ${'a'.repeat(40)}` })
+})
+
+test('installed provenance from before the GitHub owner rename remains readable', () => {
+  const legacy = { ...source, repository: 'divicioso/dmbdb' }
+  assert.deepEqual(frontendInstalledSource('1.91.0', frontend(legacy)), legacy)
+  assert.match(frontendBuildDisplay('1.91.0', frontend(legacy)).label, /dev aaaaaaaa$/)
 })
 
 test('commit and branch builds identify the installed SHA without changing the package version', () => {
