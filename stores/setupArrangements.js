@@ -137,6 +137,7 @@ export const useSetupArrangementsStore = defineStore('setupArrangements', {
         const api = useService().processService
         const run = actionId ? await api.applySetupAction(runId, actionId, { operation, values })
           : operation === 'retry' ? await api.retrySetupRun(runId) : await api.recheckSetupRun(runId)
+        if (runLevelRecheck && run?.run_id !== runId) throw { response: { status: 502 } }
         this.rememberRun(run)
         if (runLevelRecheck) this.autoRecheckResults = { ...this.autoRecheckResults, [runId]: 'complete' }
         return run
@@ -152,12 +153,12 @@ export const useSetupArrangementsStore = defineStore('setupArrangements', {
       if (pendingByRun?.has(runId)) return pendingByRun.get(runId)
       const previous = this.autoRecheckResults[runId]
       if (previous) return previous === 'complete' ? this.run : null
+      const requests = pendingByRun || new Map()
       this.autoRecheckResults = { ...this.autoRecheckResults, [runId]: 'checking' }
       const pending = this.operate('recheck').then(run => {
         this.autoRecheckResults = { ...this.autoRecheckResults, [runId]: run ? 'complete' : 'failed' }
         return run
-      })
-      const requests = pendingByRun || new Map()
+      }).finally(() => requests.delete(runId))
       requests.set(runId, pending)
       historicalRechecks.set(this, requests)
       return pending
