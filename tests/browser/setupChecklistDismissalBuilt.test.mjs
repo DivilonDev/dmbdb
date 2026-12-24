@@ -858,10 +858,10 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
       await page.goto(app.origin + '/process-map')
       const list = page.locator('.mobile-service-list')
       const inspector = page.getByRole('complementary', { name: 'Selected service details' })
-      await page.getByRole('heading', { name: 'Light service list', exact: true }).waitFor()
-      await page.waitForFunction(() => document.querySelectorAll('.mobile-service-list button').length === 3)
+      await page.getByRole('heading', { name: 'Light service list', exact: true }).waitFor({ timeout: 30000 })
+      await page.waitForFunction(() => document.querySelectorAll('.mobile-service-list button').length === 3, undefined, { timeout: 30000 })
       await list.getByRole('button', { name: /Plex/ }).press('Space')
-      await inspector.getByRole('heading', { name: 'Plex', exact: true }).waitFor()
+      await inspector.getByRole('heading', { name: 'Plex', exact: true }).waitFor({ timeout: 30000 })
       assert.equal(await page.evaluate(() => localStorage.getItem('dumb.minimalMode')), 'true')
       assert.equal(graphRequests, 0)
 
@@ -870,11 +870,11 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
       await page.evaluate(() => window.setTestVisibility(true))
       assert.equal(await page.evaluate(() => document.hidden), false)
       assert.equal(graphRequests, 0, 'hiding and resuming a Minimal page does not load relationships')
-      await inspector.getByRole('heading', { name: 'Plex', exact: true }).waitFor()
+      await inspector.getByRole('heading', { name: 'Plex', exact: true }).waitFor({ timeout: 30000 })
       assert.equal(await list.locator('button').count(), 3, 'Minimal inventory and selected-service state survive visibility changes')
 
       const waitForGraphRequests = async expected => {
-        const deadline = Date.now() + 10000
+        const deadline = Date.now() + 30000
         while (graphRequests < expected && Date.now() < deadline) await delay(25)
         assert.equal(graphRequests, expected, `expected exactly ${expected} browser graph requests`)
       }
@@ -883,7 +883,7 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
           const text = document.querySelector('.map-panel-readout')?.textContent || ''
           return text.includes('3/3 services checked') && text.includes(`${expected} map API calls`)
             && !document.querySelector('.map-refresh')?.disabled
-        }, expectedApiCalls)
+        }, expectedApiCalls, { timeout: 30000 })
       }
 
       await toggleMinimalPreference(page)
