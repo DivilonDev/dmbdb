@@ -391,6 +391,56 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
     } finally { await browser?.close(); await app.close() }
   })
 
+  test(`${name}: minimal mode reconfigures an already-open status stream`, builtOnly, async () => {
+    const app = await fixture({ supported: false })
+    let browser
+    try {
+      const opened = await openBrowser(type, app.origin)
+      browser = opened.browser
+      const { page, errors } = opened
+      const sockets = []
+      await page.context().routeWebSocket('**/ws/status**', ws => {
+        const socket = { url: ws.url(), closed: false }
+        sockets.push(socket)
+        ws.onClose(async () => {
+          socket.closed = true
+          await ws.close()
+        })
+      })
+      const waitForSocketCount = async count => {
+        const deadline = Date.now() + 6000
+        while (sockets.length < count && Date.now() < deadline) await delay(20)
+        assert.ok(sockets.length >= count, `Expected ${count} status WebSocket connections; saw ${sockets.length}`)
+      }
+      const waitForClosed = async socket => {
+        const deadline = Date.now() + 6000
+        while (!socket.closed && Date.now() < deadline) await delay(20)
+        assert.equal(socket.closed, true, 'Reconfiguration should close the previous status connection')
+      }
+      const options = socket => new URL(socket.url).searchParams
+
+      await page.goto(app.origin + '/settings#appearance')
+      const mode = page.getByRole('checkbox', { name: /Minimal mode/ })
+      await mode.waitFor()
+      await waitForSocketCount(1)
+      assert.equal(options(sockets[0]).get('interval'), '2')
+      assert.equal(options(sockets[0]).get('health'), 'true')
+
+      await mode.check()
+      await waitForSocketCount(2)
+      await waitForClosed(sockets[0])
+      assert.equal(options(sockets[1]).get('interval'), '30')
+      assert.equal(options(sockets[1]).has('health'), false)
+
+      await mode.uncheck()
+      await waitForSocketCount(3)
+      await waitForClosed(sockets[1])
+      assert.equal(options(sockets[2]).get('interval'), '2')
+      assert.equal(options(sockets[2]).get('health'), 'true')
+      assert.deepEqual(errors, [])
+    } finally { await browser?.close(); await app.close() }
+  })
+
   test(`${name}: packaged minimal list handles 0/1/43/80 configured services with DUMB API counted separately`, builtOnly, async () => {
     for (const appServiceCount of [0, 1, 43, 80]) {
       // The DUMB API is always one additional visible process. These counts describe
