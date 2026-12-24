@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { setupChecklistActions, setupChecklistGroups } from '../helper/setupChecklistPresentation.js'
-import { readSetupTipPreference, setupTipDigest, setupTipOwner, setupTips } from '../helper/setupTips.js'
+import { readSetupTipPreference, setupTipDigest, setupTipIsSnoozed, setupTipOwner, setupTips, SETUP_TIP_SNOOZE_MS } from '../helper/setupTips.js'
 
 const task = (id, overrides = {}) => ({
   id, service_key: 'custom_service', label: 'Review ' + id, automation: 'manual',
@@ -56,9 +56,15 @@ test('account, installation and setup run identities isolate tip preferences', a
   assert.notDeepEqual(setupTipOwner(auth, { mode: 'browser' }), setupTipOwner({ isAuthEnabled: false }, { mode: 'browser' }))
   const token = await setupTipDigest(['tip', 'one', 'private-id'])
   assert.notEqual(token, await setupTipDigest(['tip', 'two', 'private-id']))
-  assert.deepEqual(readSetupTipPreference(JSON.stringify({ disabled: false, hidden: [token, token, 'private-id', null] })), { disabled: false, hidden: [token] })
-  assert.deepEqual(readSetupTipPreference('broken'), { disabled: false, hidden: [] })
-  assert.deepEqual(readSetupTipPreference('{"disabled":"true","hidden":[]}'), { disabled: false, hidden: [] })
+  const preference = readSetupTipPreference(JSON.stringify({ disabled: false, hidden: [token, token, 'private-id', null], snoozed: { [token]: 2000, 'private-id': 5000, ['b'.repeat(64)]: 'later' } }))
+  assert.deepEqual(preference, { disabled: false, hidden: [token], snoozed: { [token]: 2000 } })
+  assert.equal(setupTipIsSnoozed(preference, token, 1999), true)
+  assert.equal(setupTipIsSnoozed(preference, token, 2000), false)
+  assert.equal(setupTipIsSnoozed(preference, 'private-id', 1999), false)
+  assert.equal(SETUP_TIP_SNOOZE_MS, 24 * 60 * 60 * 1000)
+  assert.deepEqual(readSetupTipPreference(JSON.stringify({ disabled: false, hidden: [token] })), { disabled: false, hidden: [token], snoozed: {} })
+  assert.deepEqual(readSetupTipPreference('broken'), { disabled: false, hidden: [], snoozed: {} })
+  assert.deepEqual(readSetupTipPreference('{"disabled":"true","hidden":[]}'), { disabled: false, hidden: [], snoozed: {} })
 })
 
 test('task advice follows the technical service and action even across renamed instances', () => {

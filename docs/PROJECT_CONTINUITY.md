@@ -137,6 +137,17 @@ available for interaction in this Work session.
   review while keeping later re-enabled `planned` or `waiting_input` actions
   pending. Verify this with the focused setup review test.
 
+### Setup tip snooze · in progress
+
+- Add a per-tip 24-hour snooze stored in the account-scoped browser preference
+  using the existing opaque per-run token. Expired tips should reappear while
+  the page is open or when the user returns; hide, turn-off and restore remain
+  available.
+- Focused Node 24 verification: `node --test tests/setupTips.test.mjs` passed
+  4/4. The browser test was added but not run locally because another browser
+  suite is active on the host. GitHub Actions is the isolated browser gate;
+  no deployment was performed.
+
 ### External Arr health summary · code verified; deployment open
 
 - Display the bounded, read-only Arr health summary returned by current DUMB
