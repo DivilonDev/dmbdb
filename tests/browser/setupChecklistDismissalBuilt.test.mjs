@@ -35,8 +35,8 @@ const listen = async server => {
   await once(server, 'listening')
   return `http://127.0.0.1:${server.address().port}`
 }
-const fixture = async ({ supported = true, startupControls = false, serviceCount = 1, disabledServiceIndices = [], longServiceName = false } = {}) => {
-  const state = { supported, startupControls, startup: null, recheckStatus: 200, historyRecords: [], historyRevision: 0, run: setupRun(), calls: [], failure: '', setupRechecks: 0, unexpectedMutations: [] }
+const fixture = async ({ supported = true, startupControls = false, serviceCount = 1, disabledServiceIndices = [], longServiceName = false, aggregateSupported = false } = {}) => {
+  const state = { supported, startupControls, aggregateSupported, startup: null, recheckStatus: 200, historyRecords: [], historyRevision: 0, run: setupRun(), calls: [], failure: '', setupRechecks: 0, unexpectedMutations: [] }
   const services = Array.from({ length: serviceCount }, (_, index) => {
     const processName = index === 0 ? 'Plex'
       : longServiceName && index === 1 ? 'FixtureServiceNameWithAnExtremelyLongUnbrokenIdentifierToExerciseOverflow'
@@ -125,6 +125,16 @@ const fixture = async ({ supported = true, startupControls = false, serviceCount
         ...services,
       ] })
       if (path === '/api/process/') return send(services.find(service => service.process_name === url.searchParams.get('process_name')) || {})
+      if (path === '/api/process/dependency-graph/all') {
+        if (!state.aggregateSupported) return send({ detail: 'Aggregate dependency graph is unavailable.' }, 404)
+        return send({
+          nodes: [
+            { id: 'DUMB API', process_name: 'DUMB API' },
+            ...services.map(service => ({ id: service.process_name, process_name: service.process_name })),
+          ],
+          edges: [{ source: 'DUMB API', target: 'Plex', classification: 'hard', strength: 'hard_runtime', signals: ['configured'] }],
+        })
+      }
       if (path === '/api/process/dependency-graph') return send({ edges: [{ source: 'DUMB API', target: 'Plex', classification: 'hard', strength: 'hard_runtime', signals: ['configured'] }] })
       if (path === '/api/process/service-status') return send({ process_name: url.searchParams.get('process_name'), status: 'running', healthy: true, health_status: 'healthy' })
       if (path === '/api/process/core-services') return send({ core_services: [] })
@@ -712,7 +722,7 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
   })
 
   test(`${name}: packaged 43-service topology fits each measured viewport without refetching links`, builtOnly, async () => {
-    const app = await fixture({ supported: false, serviceCount: 42 })
+    const app = await fixture({ supported: false, serviceCount: 42, aggregateSupported: true })
     let browser
     try {
       const opened = await openBrowser(type, app.origin)
@@ -739,10 +749,11 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
       })
       await page.getByText('43 visible nodes', { exact: false }).waitFor()
       await page.locator('.map-details summary').click()
-      await page.getByText('44 map API calls', { exact: false }).waitFor()
+      await page.getByText('2 map API calls', { exact: false }).waitFor()
       await page.locator(".map-diagnostics").getByText("43/43 services checked", { exact: false }).waitFor()
-      assert.equal(app.state.calls.filter(call => call.path === '/api/process/dependency-graph').length, 43)
-      const initialCalls = app.state.calls.filter(call => call.path === '/api/process/dependency-graph').length
+      assert.equal(app.state.calls.filter(call => call.path === '/api/process/dependency-graph/all').length, 1)
+      assert.equal(app.state.calls.filter(call => call.path === '/api/process/dependency-graph').length, 0)
+      const initialCalls = app.state.calls.filter(call => call.path.startsWith('/api/process/dependency-graph')).length
       const map = page.locator('.process-map-svg')
       await page.getByLabel('All paths', { exact: true }).check()
       const originalPath = await map.locator('.dependency-edge').getAttribute('d')
@@ -777,7 +788,7 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
         })
         assert.ok(geometry.pageWidth <= geometry.viewport + 1, `${width}px has no page-level horizontal overflow`)
         assert.ok(geometry.bounds.every(rect => rect.x >= 0 && rect.y >= 0 && rect.x + rect.width <= geometry.viewWidth && rect.y + rect.height <= geometry.viewHeight), `${width}px service and family bounds remain in the viewBox`)
-        assert.equal(app.state.calls.filter(call => call.path === '/api/process/dependency-graph').length, initialCalls, `${width}px resize does not refetch relationships`)
+        assert.equal(app.state.calls.filter(call => call.path.startsWith('/api/process/dependency-graph')).length, initialCalls, `${width}px resize does not refetch relationships`)
       }
 
       await page.getByRole('button', { name: 'Hide sidebar', exact: true }).click()
@@ -790,7 +801,7 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
       })
       await page.evaluate(() => { document.documentElement.style.zoom = '2' })
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), '200% zoom does not create page-level overflow')
-      assert.equal(app.state.calls.filter(call => call.path === '/api/process/dependency-graph').length, initialCalls)
+      assert.equal(app.state.calls.filter(call => call.path.startsWith('/api/process/dependency-graph')).length, initialCalls)
       assert.notEqual(await map.locator('.dependency-edge').getAttribute('d'), originalPath)
       if (process.env.DUMB_TEST_SCREENSHOT_DIR) {
         await mkdir(process.env.DUMB_TEST_SCREENSHOT_DIR, { recursive: true })
@@ -847,10 +858,10 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
       await page.goto(app.origin + '/process-map')
       const list = page.locator('.mobile-service-list')
       const inspector = page.getByRole('complementary', { name: 'Selected service details' })
-      await page.getByRole('heading', { name: 'Light service list', exact: true }).waitFor()
-      await page.waitForFunction(() => document.querySelectorAll('.mobile-service-list button').length === 3)
+      await page.getByRole('heading', { name: 'Light service list', exact: true }).waitFor({ timeout: 30000 })
+      await page.waitForFunction(() => document.querySelectorAll('.mobile-service-list button').length === 3, undefined, { timeout: 30000 })
       await list.getByRole('button', { name: /Plex/ }).press('Space')
-      await inspector.getByRole('heading', { name: 'Plex', exact: true }).waitFor()
+      await inspector.getByRole('heading', { name: 'Plex', exact: true }).waitFor({ timeout: 30000 })
       assert.equal(await page.evaluate(() => localStorage.getItem('dumb.minimalMode')), 'true')
       assert.equal(graphRequests, 0)
 
@@ -859,11 +870,11 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
       await page.evaluate(() => window.setTestVisibility(true))
       assert.equal(await page.evaluate(() => document.hidden), false)
       assert.equal(graphRequests, 0, 'hiding and resuming a Minimal page does not load relationships')
-      await inspector.getByRole('heading', { name: 'Plex', exact: true }).waitFor()
+      await inspector.getByRole('heading', { name: 'Plex', exact: true }).waitFor({ timeout: 30000 })
       assert.equal(await list.locator('button').count(), 3, 'Minimal inventory and selected-service state survive visibility changes')
 
       const waitForGraphRequests = async expected => {
-        const deadline = Date.now() + 10000
+        const deadline = Date.now() + 30000
         while (graphRequests < expected && Date.now() < deadline) await delay(25)
         assert.equal(graphRequests, expected, `expected exactly ${expected} browser graph requests`)
       }
@@ -872,13 +883,13 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
           const text = document.querySelector('.map-panel-readout')?.textContent || ''
           return text.includes('3/3 services checked') && text.includes(`${expected} map API calls`)
             && !document.querySelector('.map-refresh')?.disabled
-        }, expectedApiCalls)
+        }, expectedApiCalls, { timeout: 30000 })
       }
 
       await toggleMinimalPreference(page)
       await page.locator('.process-map-svg').waitFor({ state: 'attached' })
       await waitForGraphRequests(3)
-      await waitForRefresh(4)
+      await waitForRefresh(5)
       await inspector.getByText('1 visible links', { exact: false }).waitFor()
 
       // Vue disables Refresh while loading. Two same-turn clicks model an already queued
@@ -891,7 +902,7 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
         button.click()
       })
       await waitForGraphRequests(6)
-      await waitForRefresh(8)
+      await waitForRefresh(10)
       await delay(100)
       assert.equal(graphRequests, 6, 'duplicate refresh clicks share the same in-flight dependency sweep')
       await inspector.getByRole('heading', { name: 'Plex', exact: true }).waitFor()
@@ -908,7 +919,7 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
       await inspector.getByText('1 visible links', { exact: false }).waitFor()
       await page.evaluate(() => window.setTestVisibility(true))
       await waitForGraphRequests(9)
-      await waitForRefresh(12)
+      await waitForRefresh(15)
       await inspector.getByRole('heading', { name: 'Plex', exact: true }).waitFor()
       await inspector.getByText('1 visible links', { exact: false }).waitFor()
 

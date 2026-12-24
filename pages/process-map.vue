@@ -28,7 +28,7 @@ const graphLoading = ref(false)
 const graph = ref(null)
 const startupStatus = ref(null)
 const graphProgress = ref({ completed: 0, total: 0, failed: 0 })
-const graphMetrics = ref({ apiCalls: 0, successfulCalls: 0, failedCalls: 0, cacheHits: 0, lastLoadMs: null })
+const graphMetrics = ref({ apiCalls: 0, successfulCalls: 0, failedCalls: 0, unsupportedCalls: 0, cacheHits: 0, lastLoadMs: null })
 const activityEvents = ref([])
 const selectedProcessName = ref('')
 const searchQuery = ref('')
@@ -483,7 +483,7 @@ const loadGraph = (processName, { force = false, preserveCache = false } = {}) =
   const loadPromise = Promise.resolve().then(async () => {
     try {
       const targets = [...new Set(graphServices.value.map(service => service?.process_name || service?.name).filter(Boolean))]
-      const responses = new Array(targets.length)
+      const responses = []
       let nextIndex = 0
       let completed = 0
       let failed = 0
@@ -506,9 +506,35 @@ const loadGraph = (processName, { force = false, preserveCache = false } = {}) =
           }
         }
       }
+      const loadRelationshipGraphs = async () => {
+        if (targets.length && typeof processService.getDependencyGraphAll === 'function') {
+          graphMetrics.value.apiCalls += 1
+          try {
+            const response = await processService.getDependencyGraphAll(scope.value, { signal: abortController.signal })
+            if (!Array.isArray(response?.nodes) || !Array.isArray(response?.edges)) {
+              throw new Error('DUMB returned an invalid aggregate dependency graph.')
+            }
+            responses.push(response)
+            graphMetrics.value.successfulCalls += 1
+            completed = targets.length
+            if (requestId === graphRequestId) graphProgress.value = { completed, total: targets.length, failed }
+            return
+          } catch (error) {
+            if (abortController.signal.aborted) throw error
+            if (![404, 405].includes(Number(error?.response?.status))) {
+              graphMetrics.value.failedCalls += 1
+              throw error
+            }
+            // Older DUMB versions do not expose the aggregate route; use the
+            // existing per-process API as the compatibility path.
+            graphMetrics.value.unsupportedCalls += 1
+          }
+        }
+        await Promise.all(Array.from({ length: Math.min(GRAPH_CONCURRENCY, targets.length) }, runWorker))
+      }
       graphMetrics.value.apiCalls += 1
       const [, startup] = await Promise.all([
-        Promise.all(Array.from({ length: Math.min(GRAPH_CONCURRENCY, targets.length) }, runWorker)),
+        loadRelationshipGraphs(),
         processService.getStartupStatus({ signal: abortController.signal }).then((result) => {
           graphMetrics.value.successfulCalls += 1
           return result
@@ -810,7 +836,8 @@ onBeforeUnmount(() => {
               <div class="map-diagnostics">
                 <span v-if="graph"><strong>{{ workflowClusters.length }}</strong> connected groups</span>
                 <span v-if="graph"><strong>{{ graphProgress.completed }}/{{ graphProgress.total }}</strong> services checked</span>
-                <span v-if="!minimalMode || graph" :title="`${graphMetrics.successfulCalls} succeeded · ${graphMetrics.failedCalls} failed`"><strong>{{ graphMetrics.apiCalls }}</strong> map API calls</span>
+                <span v-if="!minimalMode || graph" :title="`${graphMetrics.successfulCalls} graph responses · ${graphMetrics.unsupportedCalls} unsupported aggregate routes · ${graphMetrics.failedCalls} failed`"><strong>{{ graphMetrics.apiCalls }}</strong> map API calls</span>
+                <span v-if="graphMetrics.unsupportedCalls"><strong>{{ graphMetrics.unsupportedCalls }}</strong> legacy fallbacks</span>
                 <span v-if="!minimalMode || graph"><strong>{{ graphMetrics.cacheHits }}</strong> cache hits</span>
                 <span v-if="graphMetrics.lastLoadMs != null && (!minimalMode || graph)"><strong>{{ graphMetrics.lastLoadMs }} ms</strong> last graph load</span>
               </div>
