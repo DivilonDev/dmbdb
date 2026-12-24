@@ -52,3 +52,11 @@ test('About identifies branch and commit provenance while release and API rows r
   assert.equal(frontendInstalledSource('1.91.0', [{ config_key: 'dumb_api_service', installed_source: source }]), null)
   assert.deepEqual(frontendBuildDisplay('v2.24.0-dev.3', [{ config_key: 'dumb_api_service', installed_source: source }]), { label: 'v2.24.0-dev.3', title: '' })
 })
+
+test('pre-transfer builds keep their original provenance without accepting unrelated forks', () => {
+  const legacy = { ...source, repository: 'nicocapalbo/dmbdb' }
+  assert.equal(frontendInstalledSource('1.91.0', frontend(legacy)), legacy)
+  const upstream = { ...source, repository: 'I-am-PUID-0/dmbdb' }
+  assert.equal(frontendInstalledSource('1.91.0', frontend(upstream)), upstream)
+  assert.equal(frontendInstalledSource('1.91.0', frontend({ ...source, repository: 'other/dmbdb' })), null)
+})

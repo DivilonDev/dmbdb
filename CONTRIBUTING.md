@@ -2,11 +2,24 @@
 
 Thanks for contributing to the DUMB frontend.
 
+## Voting on feature requests
+
+Add a **thumbs-up reaction to the opening post** of an existing feature
+request. Reactions on comments and separate +1 replies do not count.
+Votes help maintainers prioritise work but do not guarantee a delivery date.
+
 ## Branch model
 
 - `dev` is the collaboration and integration branch.
 - `main` is the production and release branch.
 - Open normal feature and bugfix pull requests against `dev`.
+
+Use non-closing issue references on dev. Maintainers squash ordinary PRs and
+keep one `Issue-ready: #123` trailer per completed local issue at the end of
+the squash message. Successful dev CI moves active work to In review; the
+matching stable dashboard release closes it, even if dev CI is delayed. A newer
+unreleased ready trailer defers closure. Promote dev to main preserving
+commit history. A dashboard build does not publish a DUMB container.
 
 ## Basic workflow
 
