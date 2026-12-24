@@ -1,3 +1,4 @@
+import { openFeed } from '~/helper/sharedFeed.js'
 import { createInfiniDyskV2ServiceObserver } from '~/helper/infinidyskV2Services.js'
 import { processRepository } from '~/services/process.js'
 import { defineStore } from 'pinia'
@@ -7,6 +8,11 @@ import { createStatusIndex, setStatusEntry } from '~/helper/statusIndex.js'
 import { installationServiceStatus, installationServicesHeld, installationControlService, installationScopedServices, installationServiceAffected } from '~/helper/installationServiceStatus.js'
 import { refreshTokenForWebSocket } from '@/services/auth'
 
+import { queueInitialStatus } from '~/helper/initialStatus.js'
+
+let monitor
+let epoch = 0
+const pendingReads = new Set()
 const migrationObservers = new WeakMap()
 let socket = null
 let reconnectTimer = null
@@ -17,6 +23,16 @@ let authFailurePause = false
 let lastOptions = { interval: 2, health: true }
 let statusFallbackTimer = null
 let statusFallbackPromise = null
+
+const minimalModeEnabled = () => {
+  try { return window.localStorage.getItem('dumb.minimalMode') === 'true' } catch { return false }
+}
+const statusIntervalMs = () => {
+  const seconds = Number(lastOptions.interval)
+  return (Number.isFinite(seconds) && seconds > 0 ? seconds : 2) * 1000
+}
+const statusRefreshWindowMs = () => Math.max(10000, statusIntervalMs() + 5000)
+const statusStaleWindowMs = () => Math.max(20000, statusIntervalMs() + 15000)
 
 const STATUS_FALLBACK_DELAY_MS = 3500
 const STATUS_FALLBACK_RETRY_MS = 1000
@@ -82,10 +98,49 @@ export const useStatusStore = defineStore('status', {
     fallbackStatus: 'idle',
     fallbackEmptyRetries: 0,
     error: null,
+    now: 0,
+    lastSnapshot: 0,
+    appearanceTheme: null,
+    lastPoll: 0,
     installationJob: null,
     installationPaused: false,
   }),
   actions: {
+    async refreshService(name, options = {}) {
+      const previous = this.statusByName.get(name)
+      const generation = epoch
+      const held = () => this.installationPaused || (installationServicesHeld(this.installationJob)
+        && installationServiceAffected(this.installationJob, { process_name: name }))
+      if (held() || authFailurePause) return this.statusForService({ process_name: name })
+      const data = await processRepository().fetchProcessStatusDetails(name, { includeHealth: true, timeout: 10000, ...options })
+      if (generation === epoch && !held() && previous === this.statusByName.get(name)) {
+        this.lastPoll = this.now = Date.now()
+        setStatusEntry(this.statusByName, name, { ...data, observed: this.now })
+      }
+      return this.statusForService({ process_name: name })
+    },
+    checkFreshness() {
+      this.now = Date.now()
+      if (!shouldReconnect || authFailurePause || this.installationPaused || document.hidden) return
+      for (const service of useProcessesStore().enabledProcesses || []) {
+        const name = service.process_name
+        const due = () => Date.now() - (this.statusByName.get(name)?.observed || 0) >= statusRefreshWindowMs()
+        if (!name || !due() || pendingReads.has(name)) continue
+        pendingReads.add(name)
+        const generation = epoch
+        queueInitialStatus(async () => {
+          try {
+            if (generation === epoch && due() && !document.hidden) {
+              await this.refreshService(name, { includeHealth: lastOptions.health })
+            }
+          } catch {
+            // Keep the last observation until it expires; never infer a stop.
+          } finally {
+            pendingReads.delete(name)
+          }
+        })
+      }
+    },
     observeMigrationServices(job, options = {}) {
       let observer = migrationObservers.get(this)
       if (!observer) {
@@ -102,7 +157,11 @@ export const useStatusStore = defineStore('status', {
     resetMigrationServices() { migrationObservers.get(this)?.reset() },
     statusForService(service) {
       const name = service?.process_name || service?.name
-      return installationServiceStatus(this.installationJob, this.statusByName.get(name) || {}, service)
+      const entry = this.statusByName.get(name) || {}
+      const stale = entry.observed && this.now - entry.observed > statusStaleWindowMs()
+      return installationServiceStatus(this.installationJob, stale
+        ? { status: 'unknown', stale: true, healthy: null, health_status: null, health_reason: null, health_details: null, restart: null }
+        : entry, service)
     },
     setStatusForService(process) {
       const name = process?.process_name
@@ -166,7 +225,7 @@ export const useStatusStore = defineStore('status', {
           try {
             const snapshot = await repository.fetchProcessStatusDetails(
               service.process_name,
-              { includeHealth: true, timeout: 10000 },
+              { includeHealth: lastOptions.health, timeout: 10000 },
             )
             if (this.hasSnapshot || this.snapshotGeneration !== generation || this.installationPaused) return
             this.setStatusForService({
@@ -242,19 +301,34 @@ export const useStatusStore = defineStore('status', {
       if (!process.client || this.installationPaused) return
       if (!shouldReconnect) return
       if (authFailurePause) return
+      const nextOptions = { ...lastOptions, ...options }
+      if (minimalModeEnabled()) {
+        nextOptions.interval = 30
+        nextOptions.health = false
+      }
+      const optionsChanged = nextOptions.interval !== lastOptions.interval || nextOptions.health !== lastOptions.health
+      lastOptions = nextOptions
       this.scheduleStatusFallback()
       if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) {
-        return
+        if (!optionsChanged) return
+        const previousSocket = socket
+        socket = null
+        isConnecting = false
+        previousSocket.close()
       }
       if (isConnecting) return
 
-      lastOptions = { ...lastOptions, ...options }
+      if (!monitor) {
+        monitor = setInterval(() => this.checkFreshness(), 5000)
+        document.addEventListener('visibilitychange', this.syncVisibility)
+      }
+      if (document.visibilityState === 'hidden') return
       isConnecting = true
       this.status = 'connecting'
       this.error = null
       authFailurePause = false
 
-      const ws = new WebSocket(buildUrl(lastOptions))
+      const ws = openFeed(buildUrl(lastOptions))
       socket = ws
 
       ws.addEventListener('open', () => {
@@ -311,7 +385,31 @@ export const useStatusStore = defineStore('status', {
         }
       })
     },
+    syncVisibility() {
+      if (document.visibilityState !== 'hidden') {
+        // Give the shared stream a chance before the next fallback sweep.
+        this.now = Date.now()
+        this.connect(lastOptions)
+        return
+      }
+      epoch++
+      clearTimeout(reconnectTimer)
+      reconnectTimer = null
+      const previous = socket
+      socket = null
+      previous?.close()
+      isConnecting = false
+      this.status = 'disconnected'
+    },
     disconnect() {
+      epoch++
+      if (monitor) {
+        clearInterval(monitor)
+        monitor = null
+        document.removeEventListener('visibilitychange', this.syncVisibility)
+      }
+      this.lastSnapshot = this.lastPoll = 0
+      if (!this.installationPaused) this.statusByName.clear()
       shouldReconnect = false
       authFailurePause = false
       if (reconnectTimer) {
@@ -341,12 +439,16 @@ export const useStatusStore = defineStore('status', {
     applyPayload(payload) {
       if (!payload || payload.type !== 'status') return
 
+      if (!Array.isArray(payload.processes) && !Array.isArray(payload.running)) return
+      if (typeof payload.appearance_theme === 'string') this.appearanceTheme = payload.appearance_theme
+      this.lastSnapshot = this.now = Date.now()
       if (Array.isArray(payload.processes)) {
         payload.processes.forEach((process) => {
           const name = process?.process_name
           if (!name) return
           const restart = extractRestartInfo(process)
           setStatusEntry(this.statusByName, name, {
+            observed: this.now,
             status: process.status ?? 'unknown',
             healthy: typeof process.healthy === 'boolean' ? process.healthy : null,
             health_status: typeof process.health_status === 'string' ? process.health_status : null,
@@ -386,6 +488,7 @@ export const useStatusStore = defineStore('status', {
             const currentStatus = this.statusByName.get(processName)
             setStatusEntry(this.statusByName, processName, {
               ...(currentStatus || {}),
+              observed: this.now,
               status: isRunning ? 'running' : 'stopped',
               healthy: null,
               health_status: null,
@@ -407,6 +510,7 @@ export const useStatusStore = defineStore('status', {
           const currentStatus = this.statusByName.get(name)
           setStatusEntry(this.statusByName, name, {
             ...(currentStatus || {}),
+            observed: this.now,
             status: 'running',
             healthy: null,
             health_status: null,
@@ -418,6 +522,7 @@ export const useStatusStore = defineStore('status', {
         Array.from(this.statusByName.entries()).forEach(([name, currentStatus]) => {
           setStatusEntry(this.statusByName, name, {
             ...currentStatus,
+            observed: this.now,
             status: runningSet.has(name) ? 'running' : 'stopped',
             healthy: null,
             health_status: null,

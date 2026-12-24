@@ -21,7 +21,7 @@ async function open(browser, fixture, actor = 'a', { serviceName = 'NeutArr Infi
   await context.route('**/*', route => {
     const address = route.request().url()
     if (new URL(address).origin === fixture.origin) return route.continue()
-    if (['https://api.github.com/repos/I-am-PUID-0/DUMB/contributors', 'https://api.github.com/repos/nicocapalbo/dmbdb/contributors'].includes(address)) return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' })
+    if (['https://api.github.com/repos/I-am-PUID-0/DUMB/contributors', 'https://api.github.com/repos/divicioso/dmbdb/contributors'].includes(address)) return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' })
     return route.abort()
   })
   const page = await context.newPage()
@@ -266,9 +266,16 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
       assert.equal(migrationPosts(fixture).length, 0, 'Selecting fresh same-name recovery must not preview, prepare or alter anything')
       assert.deepEqual(fixture.state.jobs[oldId], original)
       const resumed = page.waitForResponse(response => response.request().method() === 'GET' && new URL(response.url()).pathname.endsWith('/cleanuparr-transition/status'))
-      await page.reload(); await resumed; await openTool(page)
+      await page.reload()
+      await resumed
+      // The response can arrive before the reloaded panel has applied the receipt.
+      await panel(page).locator('[data-cleanuparr-migration-status]').filter({ hasText: 'Preparation failed' }).waitFor()
+      await openTool(page)
+      await waitForChoicesIdle(page)
       assert.equal(migrationPosts(fixture).length, 0, 'Reload must not automatically resume recovery or issue a POST')
       await fresh.click()
+      await panel(page).locator('[data-cleanuparr-retained-record]').waitFor()
+      assert.equal(migrationPosts(fixture).length, 0, 'Reselecting recovery must not issue a POST')
       await panel(page).getByRole('button', { name: 'Preview fresh replacement', exact: true }).click()
       await panel(page).getByText('Preview ready', { exact: true }).waitFor()
       assert.deepEqual(migrationPosts(fixture).map(call => call.operation), ['preview'])
@@ -787,7 +794,9 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
       assert.equal(await fresh.page.evaluate(() => Object.keys(localStorage).some(key => /cleanuparr.*migration|migration.*cleanuparr/i.test(key))), false)
       await fresh.page.goto(fixture.origin + '/settings#notifications')
       fresh.page.once('dialog', dialog => dialog.accept())
+      const forgetResponse = fresh.page.waitForResponse(response => response.request().method() === 'PATCH' && new URL(response.url()).pathname.endsWith('/preferences/cleanuparr-migration'))
       await fresh.page.locator('[data-cleanuparr-migration-preferences]').getByRole('button', { name: 'Remove saved migration invitation choices', exact: true }).click()
+      await forgetResponse
       await fresh.page.waitForFunction(() => document.querySelector('[data-cleanuparr-migration-preferences] button:last-child')?.disabled)
       assert.equal(fixture.snapshot('a').records.length, 0)
       assert.equal(fixture.state.jobs['prepared-InfiniDysk'].status, 'prepared')

@@ -55,6 +55,19 @@ const installSelected = async (page, names) => {
 }
 
 for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
+  test(name + ': updates open in the top layer and Escape returns focus without scrolling', async () => {
+    const { browser, page, errors } = await open(type)
+    try {
+      const dialog = page.getByRole('dialog', { name: 'Service updates', exact: true })
+      assert.ok(await dialog.evaluate(el => el.matches(':modal') && el.contains(document.activeElement)))
+      const y = await page.evaluate(() => scrollY)
+      await page.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'detached' })
+      assert.equal(await page.evaluate(() => scrollY), y)
+      assert.ok(await page.locator('.dashboard-action--updates').evaluate(el => document.activeElement === el))
+      assert.deepEqual(errors, [])
+    } finally { await browser.close() }
+  })
   test(name + ': updates use the same decision modal separately for each exact queued target', { timeout: 60000 }, async () => {
     const { browser, page, errors } = await open(type)
     try {
@@ -256,9 +269,16 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
           const card = body.children[0]
           const warning = body.children[1]
           const row = document.querySelector('[data-update-process]')
-          return [pair(heading, heading.parentElement.parentElement), pair(card, card), pair(warning, warning), pair(row, row), pair(row.querySelector('[data-update-protection]'), row), ...(card.querySelector('p') ? [pair(card.querySelector('p'), card)] : [])]
+          return [
+            ['dialog heading', pair(heading, heading.parentElement)],
+            ['protected server card', pair(card, card)],
+            ['warning text', pair(warning, warning)],
+            ['update queue row', pair(row, row)],
+            ['update protection text', pair(row.querySelector('[data-update-protection]'), row)],
+            ...(card.querySelector('p') ? [['server activity text', pair(card.querySelector('p'), card)]] : []),
+          ]
         })
-        for (const colors of legibility) assert.ok(contrast(...colors) >= 4.5, theme + ' text contrast ' + JSON.stringify(colors))
+        for (const [label, colors] of legibility) assert.ok(contrast(...colors) >= 4.5, theme + ' ' + label + ' text contrast ' + JSON.stringify(colors))
         const button = modal.getByRole('button', { name: 'Defer operation', exact: true })
         const buttonBox = await button.boundingBox()
         assert.ok(buttonBox.x >= 0 && buttonBox.x + buttonBox.width <= width)

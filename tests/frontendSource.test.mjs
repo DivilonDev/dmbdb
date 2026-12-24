@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { frontendBuildDisplay, frontendInstalledSource } from '../helper/frontendSource.js'
 
-const source = { schema_version: 1, repository: 'nicocapalbo/dmbdb', source_kind: 'branch', requested_ref: 'dev', commit_sha: 'a'.repeat(40), package_version: '1.91.0' }
+const source = { schema_version: 1, repository: 'divicioso/dmbdb', source_kind: 'branch', requested_ref: 'dev', commit_sha: 'a'.repeat(40), package_version: '1.91.0' }
 const frontend = installed_source => [{ config_key: 'dumb_frontend', installed_source }]
 const release = { label: 'v1.91.0', title: '' }
 

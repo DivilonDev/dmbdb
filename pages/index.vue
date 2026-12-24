@@ -1,22 +1,22 @@
 <script setup>
-import { nextTick } from 'vue'
-import SetupStatusPanel from '~/components/SetupStatusPanel.vue'
-import StartupReadinessAction from '~/components/StartupReadinessAction.vue'
+import { defineAsyncComponent, nextTick } from 'vue'
+import ExternalArrServicesPanel from '~/components/ExternalArrServicesPanel.vue'
 import { useConfigStore } from '~/stores/config.js'
 import { useUiStore } from '~/stores/ui.js'
 import { useStatusStore } from '~/stores/status.js'
+import { cardProtection } from '~/helper/cardPolicies.js'
 import { useGeekMetricsStore } from '~/stores/geekMetrics.js'
 import { useAuthStore } from '~/stores/auth.js'
 import { authRepository } from '~/services/auth.js'
-import MediaProtectionDecisionModal from '~/components/MediaProtectionDecisionModal.vue'
 import { useLocalStorage } from '@vueuse/core'
+import { useDashboardPreferences } from '~/composables/useDashboardPreferences.js'
 import {
   mergeServiceOrder,
   moveServiceInOrder,
   orderServicesByPreference,
   saveServiceOrderWithRollback,
 } from '~/helper/serviceOrder.js'
-import { dashboardInventoryViewState, summarizeDashboardServices } from '~/helper/dashboardStatus.js'
+import { dashboardInventoryViewState } from '~/helper/dashboardStatus.js'
 import {
   dashboardInstallableNames,
   dashboardProcessSourceIdentity,
@@ -39,6 +39,15 @@ import {
 } from '~/helper/dashboardUpdates.js'
 import useService from '~/services/useService.js'
 import { localServiceUiLaunchUrl, serviceUiMetadataSupported } from '~/helper/serviceUiLaunch.js'
+import { serviceBrandUrl, serviceSymbol } from '~/helper/serviceBrands.js'
+
+const SetupStatusPanel = defineAsyncComponent(() => import('~/components/SetupStatusPanel.vue'))
+const StartupReadinessAction = defineAsyncComponent(() => import('~/components/StartupReadinessAction.vue'))
+const MediaProtectionDecisionModal = defineAsyncComponent(() => import('~/components/MediaProtectionDecisionModal.vue'))
+const StackOverview = defineAsyncComponent(() => import('~/components/StackOverview.vue'))
+const ServiceCard = defineAsyncComponent(() => import('~/components/ServiceCard.vue'))
+const BridgeSignal = defineAsyncComponent(() => import('~/components/BridgeSignal.vue'))
+const InfoBar = defineAsyncComponent(() => import('~/components/InfoBar.vue'))
 
 const processesStore = useProcessesStore()
 const configStore = useConfigStore()
@@ -46,6 +55,7 @@ const uiStore = useUiStore()
 const statusStore = useStatusStore()
 const geekMetricsStore = useGeekMetricsStore()
 const minimalMode = useLocalStorage('dumb.minimalMode', false)
+const { showHealth, showMap, expandedCards } = useDashboardPreferences()
 const authStore = useAuthStore()
 const authService = authRepository()
 const { processService, configService } = useService()
@@ -68,7 +78,8 @@ const serviceUiMetadata = ref(null)
 // the existing API request continues in the background.
 const dashboardUpdateRows = useState('dashboardUpdateRows', () => [])
 const selectedUpdateNames = useState('dashboardSelectedUpdateNames', () => [])
-const updatesPanelOpen = ref(false)
+const updatesPanelOpen = useState('dashboardUpdatesPanelOpen', () => false)
+const updatesDialog = ref(null)
 const updateInventoryLoading = ref(false)
 const checkingAllUpdates = useState('dashboardCheckingAllUpdates', () => false)
 const installingUpdates = useState('dashboardInstallingUpdates', () => false)
@@ -100,19 +111,6 @@ const inventoryViewState = computed(() => dashboardInventoryViewState({
   error: processesStore.processesLoadError,
   enabledCount: enabledProcesses.value.length,
 }))
-const summaryItems = [
-  { key: 'attention', icon: 'warning', label: 'requiring attention' },
-  { key: 'stopped', icon: 'stop_circle', label: 'stopped' },
-  { key: 'starting', icon: 'autorenew', label: 'starting' },
-  { key: 'unknown', icon: 'schedule', label: 'pending' },
-]
-const stackSummary = computed(() => {
-  // Use the same backup and restore overrides as the cards.
-  const statuses = new Map(displayedProcesses.value.map(service => [
-    service.process_name, statusStore.statusForService(service),
-  ]))
-  return summarizeDashboardServices(displayedProcesses.value, statuses)
-})
 const dashboardLiveStatus = computed(() => {
   const connection = statusStore.status || 'disconnected'
   const fallback = statusStore.fallbackStatus || 'idle'
@@ -153,6 +151,25 @@ const serviceLaunchUrls = computed(() => new Map(displayedProcesses.value.map(se
   service.process_name,
   localServiceUiLaunchUrl(service, serviceUiMetadata.value, import.meta.client ? window.location : null),
 ])))
+const minimalServiceStatus = (service) => {
+  const snapshot = statusStore.statusForService(service) || {}
+  const health = String(snapshot.health_status || '').toLowerCase()
+  const status = String(snapshot.status || '').toLowerCase()
+  const unhealthy = health === 'unhealthy' || (!health && snapshot.healthy === false)
+  const labels = {
+    running: 'Running', stopped: 'Stopped', starting: 'Starting', idle: 'Idle',
+    degraded: 'Degraded', unhealthy: 'Unhealthy', disabled: 'Disabled', unknown: 'Waiting for status',
+  }
+  const state = unhealthy ? 'unhealthy'
+    : ['degraded', 'starting'].includes(health) ? health
+      : ['running', 'stopped', 'starting', 'idle', 'disabled'].includes(status) ? status : 'unknown'
+  const healthLabel = health === 'healthy' && state === 'running' ? ' · Healthy' : ''
+  return { state, label: `${labels[state]}${healthLabel}` }
+}
+const dashboardServiceHref = (service) => ({
+  name: 'services-serviceId',
+  params: { serviceId: service.process_name },
+})
 const geekModeEnabled = computed(() => !!uiStore.sidebarPreferences?.geek_mode)
 const dashboardUpdatesSupported = computed(() => backendCapabilities.value?.dashboard_bulk_updates === true)
 const updateTimingSupported = computed(() => backendCapabilities.value?.update_timing_metrics === true)
@@ -390,13 +407,23 @@ const setDashboardUpdateResult = (processName, payload, operation = 'idle', erro
   )
 }
 
-const openUpdatesPanel = async () => {
-  updatesPanelOpen.value = true
-  await Promise.all([
-    refreshDashboardUpdateInventory(false),
-    refreshInstallCacheStatus(),
-  ])
-}
+const openUpdatesPanel = () => { updatesPanelOpen.value = true }
+
+// Native dialogs keep focus inside the topmost prompt, including when a
+// protection decision interrupts an install or outlives the updates panel.
+watch(updatesDialog, dialog => {
+  if (!dialog || dialog.open) return
+  dialog.showModal()
+  if (minimalMode.value && !backendCapabilities.value) void initializeDashboardUpdates()
+  else void refreshDashboardUpdateInventory(false)
+  void refreshInstallCacheStatus()
+}, { flush: 'post' })
+watch(updatesPanelOpen, open => {
+  if (!open) updatesDialog.value?.close()
+}, { flush: 'sync' })
+watch(mediaProtectionDialog, dialog => {
+  if (dialog && !dialog.open) dialog.showModal()
+}, { flush: 'post' })
 
 const closeUpdatesPanel = () => {
   if (
@@ -644,6 +671,7 @@ const dashboardAuthContext = () => JSON.stringify([
 const closeDashboardProtectionDecision = (choice = null) => {
   const resolve = resolveProtectionDecision
   resolveProtectionDecision = null
+  mediaProtectionDialog.value?.close()
   mediaProtectionDecision.value = null
   resolve?.(choice)
   if (protectionReturnFocus?.isConnected) protectionReturnFocus.focus()
@@ -719,10 +747,14 @@ watch(() => [
   updateProgress.value = ''
   backendCapabilities.value = null
   serviceUiMetadata.value = null
-  if (dashboardPageActive && (!authStore.isAuthEnabled || authStore.isAuthenticated)) initializeDashboardUpdates()
+  if (!minimalMode.value && dashboardPageActive && (!authStore.isAuthEnabled || authStore.isAuthenticated)) initializeDashboardUpdates()
 }, { deep: true })
 watch(() => dashboardUpdateRows.value.map(dashboardUpdateIdentity).join('\n'), () => {
   if (mediaProtectionDecision.value && !mediaProtectionDecision.value.isCurrent()) closeDashboardProtectionDecision()
+})
+
+watch(minimalMode, enabled => {
+  if (enabled) updatesPanelOpen.value = false
 })
 watch(() => processesStore.getProcessesList.map(service => [
   service.process_name, service.config?.enabled, service.supports_manual_update,
@@ -985,6 +1017,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   dashboardPageActive = false
+  updatesPanelOpen.value = false
   closeDashboardProtectionDecision()
   geekMetricsStore.stopPolling()
   if (dashboardUpdateRefreshTimer) clearInterval(dashboardUpdateRefreshTimer)
@@ -993,16 +1026,47 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="dashboard-page relative min-h-full flex flex-col gap-5 px-4 py-5 md:gap-6 md:px-8 md:py-7">
-    <header class="dashboard-header">
-      <h1 ref="dashboardTitleRef" class="dashboard-title" tabindex="-1">Service Dashboard</h1>
-      <InfoBar class="dashboard-tools" />
+  <div class="dashboard-page relative min-h-full flex flex-col gap-5 px-4 py-5 md:gap-6 md:px-8 md:py-7" :class="{ 'dashboard-page--minimal': minimalMode }">
+    <header v-if="!minimalMode" class="dashboard-command-hero" aria-labelledby="dashboard-command-title">
+      <BridgeSignal />
+      <div class="dashboard-caption">
+        <h1 id="dashboard-command-title" ref="dashboardTitleRef" class="dashboard-title" tabindex="-1">Service Dashboard</h1>
+        <p v-if="!showHealth || inventoryViewState !== 'ready' || !displayedProcesses.length" role="status" aria-live="polite">
+          <span class="dashboard-command-telemetry__pulse" :data-state="dashboardLiveStatus.state" aria-hidden="true" />
+          {{ dashboardLiveStatus.label }}
+        </p>
+      </div>
+      <div class="dashboard-shortcuts">
+        <NuxtLink v-if="showMap" to="/process-map" class="dashboard-map-link">
+          <span class="material-symbols-rounded" aria-hidden="true">account_tree</span>
+          Open live map
+        </NuxtLink>
+        <InfoBar class="dashboard-tools" />
+      </div>
+      <StackOverview
+        v-if="showHealth && inventoryViewState === 'ready' && displayedProcesses.length"
+        :services="displayedProcesses"
+        :show-map="false"
+        v-model:expanded="expandedCards"
+      />
     </header>
-    <SetupStatusPanel />
-    <div
+    <header v-else class="minimal-dashboard-heading" aria-labelledby="minimal-dashboard-title">
+      <div>
+        <p class="minimal-dashboard-heading__eyebrow">Low-resource interface</p>
+        <h1 id="minimal-dashboard-title" ref="dashboardTitleRef" tabindex="-1">Services</h1>
+        <p>Compact service list · status refresh every 30 seconds</p>
+      </div>
+      <NuxtLink v-if="showMap" to="/process-map" class="minimal-dashboard-map-link">
+        <span class="material-symbols-rounded" aria-hidden="true">account_tree</span>
+        Service map
+      </NuxtLink>
+    </header>
+    <SetupStatusPanel v-if="!minimalMode" />
+    <dialog
       v-if="mediaProtectionDecision"
+      @cancel.prevent="closeDashboardProtectionDecision()"
       ref="mediaProtectionDialog"
-      class="fixed inset-0 z-[70]"
+      class="dashboard-protection-dialog fixed inset-0 z-[70] w-screen h-dvh max-w-none max-h-none m-0 p-0 border-0"
       role="dialog"
       aria-modal="true"
       :aria-label="'Media protection for ' + mediaProtectionDecision.processName"
@@ -1014,37 +1078,11 @@ onUnmounted(() => {
         @choose="chooseDashboardProtectionDecision"
         @cancel="closeDashboardProtectionDecision()"
       />
-    </div>
+    </dialog>
 
-    <section v-if="inventoryViewState === 'ready'" class="dashboard-glance" aria-label="Stack overview">
-      <BridgeSignal />
-      <div
-        class="dashboard-live-label"
-        :data-live="dashboardLiveStatus.state === 'connected'"
-        :data-state="dashboardLiveStatus.state"
-        role="status"
-        aria-live="polite"
-      >
-        <span class="dashboard-live-label__dot" aria-hidden="true" />
-        {{ dashboardLiveStatus.label }}
-      </div>
-      <p v-if="stackSummary.unknown === stackSummary.total" class="dashboard-running">
-        <strong>{{ stackSummary.total }}</strong> enabled · Waiting for status
-      </p>
-      <p v-else class="dashboard-running">
-        <strong>{{ stackSummary.running }}</strong> of {{ stackSummary.total }} services running
-      </p>
-      <div class="dashboard-breakdown">
-        <span v-for="item in summaryItems" :key="item.key" :data-attention="item.key === 'attention' && stackSummary.attention > 0">
-          <span class="material-symbols-rounded" aria-hidden="true">{{ item.icon }}</span>
-          <b>{{ stackSummary[item.key] }}</b> {{ item.label }}
-        </span>
-      </div>
-    </section>
-
-    <div v-if="inventoryViewState === 'ready' || dashboardUpdatesSupported" class="dashboard-toolbar">
+    <div v-if="!minimalMode && (inventoryViewState === 'ready' || dashboardUpdatesSupported)" class="dashboard-toolbar">
       <div>
-        <h2 class="text-xl font-semibold">Your media stack</h2>
+        <h2 class="text-xl font-semibold">Services · {{ displayedProcesses.length }}</h2>
         <p v-if="inventoryViewState === 'ready'" class="dashboard-reorder-hint">
           <span class="hidden md:inline">Use the arrows to reorder services.</span>
           <span class="md:hidden">{{ touchReorderUnlocked ? 'Touch reorder is on. Drag a handle to move a service.' : 'Touch reorder is locked. Use the arrows to move services.' }}</span>
@@ -1055,6 +1093,7 @@ onUnmounted(() => {
         <button
           v-if="dashboardUpdatesSupported"
           class="dashboard-action dashboard-action--updates"
+          aria-haspopup="dialog"
           title="Check, review, and install updates for enabled services."
           @click="openUpdatesPanel"
         >
@@ -1070,31 +1109,23 @@ onUnmounted(() => {
             {{ availableUpdateCount }}
           </span>
         </button>
-        <details class="dashboard-secondary-actions">
-          <summary class="dashboard-action" aria-label="More dashboard actions">
-            <span aria-hidden="true" class="material-symbols-rounded !text-[18px]">more_horiz</span>
-            <span>More</span>
-          </summary>
-          <div class="dashboard-secondary-actions__menu">
-            <button
-              class="dashboard-action md:hidden" :aria-pressed="touchReorderUnlocked"
-              :title="touchReorderUnlocked ? 'Lock touch reordering' : 'Unlock touch reordering'"
-              @click="toggleTouchReorderLock"
-            >
-              <span aria-hidden="true" class="material-symbols-rounded !text-[18px]">{{ touchReorderUnlocked ? 'lock_open' : 'lock' }}</span>
-              <span>{{ touchReorderUnlocked ? 'Lock touch reorder' : 'Enable touch reorder' }}</span>
-            </button>
-            <button class="dashboard-action" :aria-pressed="splitViewEnabled" @click="toggleSplitView">
-              <span aria-hidden="true" class="material-symbols-rounded !text-[18px]">{{ splitViewEnabled ? 'splitscreen' : 'splitscreen_right' }}</span>
-              <span>{{ splitViewEnabled ? 'Exit Split' : 'Split View' }}</span>
-            </button>
-          </div>
-        </details>
+        <button
+          class="dashboard-action md:hidden" :aria-pressed="touchReorderUnlocked"
+          :title="touchReorderUnlocked ? 'Lock touch reordering' : 'Unlock touch reordering'"
+          @click="toggleTouchReorderLock"
+        >
+          <span aria-hidden="true" class="material-symbols-rounded !text-[18px]">{{ touchReorderUnlocked ? 'lock_open' : 'lock' }}</span>
+          <span>{{ touchReorderUnlocked ? 'Lock touch reorder' : 'Enable touch reorder' }}</span>
+        </button>
+        <button class="dashboard-action" :aria-pressed="splitViewEnabled" @click="toggleSplitView">
+          <span aria-hidden="true" class="material-symbols-rounded !text-[18px]">{{ splitViewEnabled ? 'splitscreen' : 'splitscreen_right' }}</span>
+          <span>{{ splitViewEnabled ? 'Exit Split' : 'Split View' }}</span>
+        </button>
       </div>
     </div>
 
     <button
-      v-if="dashboardUpdateBusy && !updatesPanelOpen"
+      v-if="!minimalMode && dashboardUpdateBusy && !updatesPanelOpen"
       type="button"
       class="flex w-full items-center gap-3 rounded-lg border border-sky-700/60 bg-sky-950/35 px-4 py-3 text-left text-sm text-sky-100 hover:bg-sky-950/55"
       @click="openUpdatesPanel"
@@ -1106,6 +1137,10 @@ onUnmounted(() => {
       </span>
       <span class="text-xs font-medium">Open progress</span>
     </button>
+    <p v-if="minimalMode && dashboardUpdateBusy" class="minimal-update-status" role="status" aria-live="polite">
+      <span class="material-symbols-rounded" aria-hidden="true">sync</span>
+      Service updates continue in the background{{ updateProgress ? ` · ${updateProgress}` : '' }}.
+    </p>
 
     <section
       v-if="inventoryViewState === 'loading'"
@@ -1166,9 +1201,37 @@ onUnmounted(() => {
         Retry
       </button>
     </section>
+    <section
+      v-if="minimalMode && inventoryViewState === 'ready' && displayedProcesses?.length"
+      class="minimal-service-list"
+      aria-labelledby="minimal-service-list-title"
+    >
+      <header class="minimal-service-list__header">
+        <h2 id="minimal-service-list-title">Enabled services</h2>
+        <span>{{ displayedProcesses.length }}</span>
+      </header>
+      <ul>
+        <li v-for="service in displayedProcesses" :key="`minimal-${service.process_name}`">
+          <NuxtLink :to="dashboardServiceHref(service)" class="minimal-service-row">
+            <span class="minimal-service-row__logo" aria-hidden="true">
+              <img v-if="serviceBrandUrl(service)" :src="serviceBrandUrl(service)" alt="" loading="lazy" decoding="async" />
+              <span v-else class="material-symbols-rounded">{{ serviceSymbol(service) }}</span>
+            </span>
+            <span class="minimal-service-row__name">
+              <strong>{{ service.process_name || service.name }}</strong>
+              <small>{{ service.config_key || 'Managed service' }}</small>
+            </span>
+            <span class="minimal-service-row__status" :data-state="minimalServiceStatus(service).state">
+              <i aria-hidden="true"></i>{{ minimalServiceStatus(service).label }}
+            </span>
+            <span class="material-symbols-rounded minimal-service-row__open" aria-hidden="true">arrow_forward</span>
+          </NuxtLink>
+        </li>
+      </ul>
+    </section>
     <div
-      v-if="inventoryViewState === 'ready' && displayedProcesses?.length"
-      class="dashboard-service-grid grid gap-4"
+      v-else-if="!minimalMode && inventoryViewState === 'ready' && displayedProcesses?.length"
+      class="dashboard-service-grid grid gap-4" :data-density="expandedCards ? 'expanded' : 'compact'"
       @touchmove="onTileTouchMove"
       @touchend="onTileTouchEnd"
       @touchcancel="onTileTouchEnd"
@@ -1187,6 +1250,8 @@ onUnmounted(() => {
       >
         <ServiceCard
           :process="service"
+          :expanded="expandedCards"
+          :protection-label="expandedCards ? cardProtection(service, backendCapabilities, configStore.protectionSettings, updateRowsByProcessName.get(service.process_name)) : null"
           :ui-launch-url="serviceLaunchUrls.get(service.process_name) || ''"
           :geek-metrics="geekModeEnabled ? geekMetricsStore.metricsByProcessName[service.process_name] : null"
           :database-health="geekModeEnabled ? geekMetricsStore.databaseHealthByProcessName[service.process_name] : null"
@@ -1215,34 +1280,42 @@ onUnmounted(() => {
       <NuxtLink :to="{ name: 'onboarding' }" class="dashboard-empty__link">Open setup guide</NuxtLink>
     </section>
 
-    <div
+    <ExternalArrServicesPanel />
+
+    <dialog
       v-if="updatesPanelOpen"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-3"
+      ref="updatesDialog"
+      @cancel.prevent="closeUpdatesPanel"
       @click.self="closeUpdatesPanel"
+      id="dashboard-updates"
+      class="dashboard-updates-panel w-full"
+      aria-labelledby="dashboard-updates-title"
     >
-      <section class="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-lg border border-slate-700 bg-slate-900 shadow-2xl">
-        <header class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-700 p-4">
+      <div class="dashboard-updates-content dumb-panel w-full">
+        <header class="dashboard-updates-header flex flex-wrap items-start justify-between gap-3 p-4">
           <div>
-            <h2 class="text-lg font-semibold text-white">Service updates</h2>
-            <p class="mt-1 text-xs text-slate-400">
+            <h2 id="dashboard-updates-title" class="dashboard-updates-title text-lg font-semibold">Service updates</h2>
+            <p class="dashboard-update-muted mt-1 text-xs">
               Check enabled services, select ordinary available updates, and install them sequentially.
               Scheduled check-only results remain visible here and in the Updates badge.
               Pinned or custom source targets require review on the service page.
             </p>
           </div>
           <button
-            class="material-symbols-rounded rounded p-1 text-slate-300 hover:bg-white/10 hover:text-white"
+            class="dumb-button dashboard-updates-close material-symbols-rounded"
             title="Close service updates."
+            aria-label="Close service updates"
+            autofocus
             @click="closeUpdatesPanel"
           >
             close
           </button>
         </header>
 
-        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-700/70 p-3">
+        <div class="dashboard-updates-toolbar flex flex-wrap items-center justify-between gap-2 p-3">
           <div class="flex flex-wrap items-center gap-2">
             <button
-              class="button-small border border-slate-500/40 hover:apply !px-3 !py-2 !gap-1"
+              class="dumb-button !px-3 !py-2 !gap-1"
               :disabled="dashboardUpdateBusy || updateInventoryLoading || !dashboardUpdateRows.length"
               @click="checkAllDashboardUpdates"
             >
@@ -1250,14 +1323,14 @@ onUnmounted(() => {
               <span>{{ checkingAllUpdates ? 'Checking...' : 'Check all' }}</span>
             </button>
             <button
-              class="button-small border border-slate-500/40 hover:apply !px-3 !py-2 !gap-1"
+              class="dumb-button !px-3 !py-2 !gap-1"
               :disabled="dashboardUpdateBusy || !availableUpdateCount"
               @click="selectAllAvailableUpdates"
             >
               Select available
             </button>
             <button
-              class="button-small border border-emerald-500/40 hover:start !px-3 !py-2 !gap-1"
+              class="dumb-button dumb-button--primary !px-3 !py-2 !gap-1"
               :disabled="dashboardUpdateBusy || !selectedInstallableNames.length"
               @click="installSelectedDashboardUpdates"
             >
@@ -1267,7 +1340,7 @@ onUnmounted(() => {
               <span>{{ installingUpdates ? 'Installation running' : `Install selected (${selectedInstallableNames.length})` }}</span>
             </button>
           </div>
-          <div class="text-xs text-slate-400">
+          <div class="dashboard-update-muted text-xs">
             {{ availableUpdateCount }} available · {{ dashboardUpdateRows.length }} update-capable
           </div>
         </div>
@@ -1432,7 +1505,7 @@ onUnmounted(() => {
           </div>
         </details>
 
-        <div class="min-h-0 flex-1 overflow-y-auto p-3">
+        <div class="p-3">
           <div v-if="updateInventoryLoading" class="p-8 text-center text-sm text-slate-400">
             Loading service update status...
           </div>
@@ -1445,7 +1518,7 @@ onUnmounted(() => {
               :key="row.process_name"
               :data-update-process="row.process_name"
               class="grid grid-cols-[auto_minmax(0,1fr)] gap-3 rounded-lg border border-slate-700 bg-slate-800/70 p-3 md:grid-cols-[auto_minmax(0,1fr)_auto] md:items-center"
-              style="background-color: var(--app-bg-soft); border-color: var(--app-border); color: var(--app-text)"
+              style="background-color: var(--app-surface); border-color: var(--app-border); color: var(--app-text)"
             >
               <input
                 v-model="selectedUpdateNames"
@@ -1514,8 +1587,197 @@ onUnmounted(() => {
         <footer class="border-t border-slate-700 px-4 py-3 text-xs text-slate-400">
           Checking does not restart services. Installing does; DUMB Frontend and DUMB API are ordered last so the dashboard can keep reporting progress as long as possible.
         </footer>
-      </section>
-    </div>
+      </div>
+    </dialog>
 
   </div>
 </template>
+
+<style scoped>
+.dashboard-page--minimal { gap: .75rem; padding: 1rem clamp(.8rem, 2vw, 1.5rem); }
+.minimal-dashboard-heading { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .8rem 1rem; border: 1px solid var(--app-border-soft); border-radius: .75rem; background: var(--app-surface); }
+.minimal-dashboard-heading h1 { margin: 0; color: var(--app-text); font-size: 1.4rem; font-weight: 720; letter-spacing: -.035em; }
+.minimal-dashboard-heading p { margin: .2rem 0 0; color: var(--app-text-muted); font-size: .72rem; }
+.minimal-dashboard-heading .minimal-dashboard-heading__eyebrow { margin: 0 0 .1rem; color: var(--dashboard-signal, var(--app-accent)); font-size: .6rem; font-weight: 750; letter-spacing: .12em; text-transform: uppercase; }
+.minimal-dashboard-map-link { display: inline-flex; min-height: 2.2rem; flex: none; align-items: center; gap: .35rem; padding: .35rem .65rem; border: 1px solid var(--app-border); border-radius: .55rem; color: var(--app-text); font-size: .72rem; text-decoration: none; }
+.minimal-dashboard-map-link:hover { border-color: var(--dashboard-signal, var(--app-accent)); }
+.minimal-dashboard-map-link .material-symbols-rounded { color: var(--dashboard-signal, var(--app-accent)); font-size: 1rem; }
+.minimal-service-list { overflow: hidden; border: 1px solid var(--app-border-soft); border-radius: .8rem; background: var(--app-surface); contain: content; }
+.minimal-service-list__header { display: flex; align-items: center; justify-content: space-between; padding: .65rem .85rem; border-bottom: 1px solid var(--app-border-soft); }
+.minimal-service-list__header h2 { margin: 0; color: var(--app-text); font-size: .82rem; font-weight: 680; }
+.minimal-service-list__header > span { min-width: 1.7rem; padding: .1rem .42rem; border-radius: 999px; background: var(--app-bg-soft); color: var(--app-text-muted); text-align: center; font-size: .65rem; font-variant-numeric: tabular-nums; }
+.minimal-service-list ul { display: grid; margin: 0; padding: 0; list-style: none; }
+.minimal-service-list li + li { border-top: 1px solid color-mix(in srgb, var(--app-border-soft) 72%, transparent); }
+.minimal-service-row { display: grid; grid-template-columns: 2rem minmax(0, 1fr) auto 1rem; align-items: center; gap: .65rem; min-height: 3.05rem; padding: .42rem .8rem; color: var(--app-text); text-decoration: none; }
+.minimal-service-row:hover, .minimal-service-row:focus-visible { background: color-mix(in srgb, var(--dashboard-signal, var(--app-accent)) 5%, var(--app-surface)); }
+.minimal-service-row:focus-visible { outline: 2px solid var(--dashboard-signal, var(--app-accent)); outline-offset: -2px; }
+.minimal-service-row__logo { display: grid; width: 1.8rem; height: 1.8rem; place-items: center; overflow: hidden; border: 1px solid var(--app-border-soft); border-radius: .5rem; background: var(--app-bg-soft); color: var(--dashboard-signal, var(--app-accent)); }
+.minimal-service-row__logo img { width: 1.1rem; height: 1.1rem; object-fit: contain; }
+.minimal-service-row__logo .material-symbols-rounded { font-size: 1rem; }
+.minimal-service-row__name { display: grid; min-width: 0; gap: .05rem; }
+.minimal-service-row__name strong { overflow: hidden; font-size: .77rem; font-weight: 620; text-overflow: ellipsis; white-space: nowrap; }
+.minimal-service-row__name small { overflow: hidden; color: var(--app-text-faint); font-size: .62rem; text-overflow: ellipsis; white-space: nowrap; }
+.minimal-service-row__status { display: inline-flex; align-items: center; gap: .35rem; color: var(--app-text-muted); font-size: .65rem; white-space: nowrap; }
+.minimal-service-row__status i { width: .43rem; height: .43rem; flex: none; border-radius: 50%; background: var(--app-text-faint); }
+.minimal-service-row__status[data-state='running'] i { background: var(--app-success); }
+.minimal-service-row__status[data-state='unhealthy'], .minimal-service-row__status[data-state='degraded'] { color: var(--app-danger); }
+.minimal-service-row__status[data-state='unhealthy'] i, .minimal-service-row__status[data-state='degraded'] i { background: var(--app-danger); }
+.minimal-service-row__status[data-state='starting'] i { background: var(--app-warning); }
+.minimal-service-row__status[data-state='stopped'], .minimal-service-row__status[data-state='disabled'] { color: var(--app-text-faint); }
+.minimal-service-row__status[data-state='stopped'] i, .minimal-service-row__status[data-state='disabled'] i { background: var(--app-text-faint); }
+.minimal-service-row__open { color: var(--app-text-faint); font-size: .95rem; }
+.minimal-update-status { display: flex; align-items: center; gap: .4rem; margin: 0; padding: .55rem .7rem; border: 1px solid var(--app-border-soft); border-radius: .6rem; color: var(--app-text-muted); font-size: .68rem; }
+.minimal-update-status .material-symbols-rounded { color: var(--dashboard-signal, var(--app-accent)); font-size: 1rem; }
+@media (max-width: 35rem) {
+  .minimal-dashboard-heading { align-items: flex-start; }
+  .minimal-dashboard-heading h1 { font-size: 1.15rem; }
+  .minimal-dashboard-map-link { padding-inline: .5rem; font-size: 0; }
+  .minimal-dashboard-map-link .material-symbols-rounded { font-size: 1.05rem; }
+  .minimal-service-row { grid-template-columns: 1.8rem minmax(0, 1fr) auto; gap: .5rem; padding-inline: .6rem; }
+  .minimal-service-row__open { display: none; }
+  .minimal-service-row__status { font-size: .6rem; }
+}
+.dashboard-updates-panel, .dashboard-protection-dialog { position: fixed; inset: 0; margin: auto; padding: 0; border: none; background: transparent; color: var(--app-text); }
+.dashboard-protection-dialog { width: 100vw; height: 100dvh; max-width: none; max-height: none; }
+.dashboard-protection-dialog::backdrop { background: transparent; }
+.dashboard-updates-panel { width: min(68rem, 100vw - 1.5rem); max-width: none; max-height: none; overflow: visible; }
+.dashboard-updates-panel::backdrop { background: rgb(3 9 23 / 68%); }
+.dashboard-updates-header { position: sticky; top: 0; z-index: 2; }
+.dashboard-updates-header > div { flex: 1; min-width: 0; }
+:global(html:has(#dashboard-updates[open])) { overflow: hidden; }
+.dashboard-updates-content { overflow: auto; overscroll-behavior: contain; max-height: min(86dvh, 58rem); border-color: var(--app-border-soft); border-radius: 1.15rem; background: var(--app-surface); color: var(--app-text); box-shadow: 0 18px 50px rgb(0 0 0 / 26%), inset 0 1px color-mix(in srgb, var(--app-text) 5%, transparent); }
+.dashboard-updates-header { border-bottom: 1px solid var(--app-border-soft); background: radial-gradient(ellipse at 2% 0%, color-mix(in srgb, var(--dashboard-signal, var(--app-accent)) 9%, transparent), transparent 72%), var(--app-surface); }
+.dashboard-updates-title { margin: 0; color: var(--app-text); letter-spacing: -.02em; }
+.dashboard-update-muted { color: var(--app-text-muted); }
+.dashboard-updates-close { min-width: 2.45rem; min-height: 2.45rem; padding: .35rem; border-radius: .65rem; font-size: 1.25rem; }
+.dashboard-updates-toolbar { border-bottom: 1px solid var(--app-border-soft); background: color-mix(in srgb, var(--app-bg) 34%, var(--app-surface)); }
+.dashboard-updates-content [class*='bg-slate-'] { background-color: var(--app-bg-soft); }
+.dashboard-updates-content [class*='border-slate-'] { border-color: var(--app-border-soft); }
+.dashboard-updates-content [class*='text-slate-100'], .dashboard-updates-content [class*='text-slate-200'] { color: var(--app-text); }
+.dashboard-updates-content [class*='text-slate-300'], .dashboard-updates-content [class*='text-slate-400'] { color: var(--app-text-muted); }
+.dashboard-updates-content [class*='text-slate-500'] { color: var(--app-text-faint); }
+.dashboard-updates-content [class*='bg-sky-'] { background-color: color-mix(in srgb, var(--app-accent) 9%, var(--app-surface)); }
+.dashboard-updates-content [class*='bg-emerald-'] { background-color: color-mix(in srgb, var(--app-success) 9%, var(--app-surface)); }
+.dashboard-updates-content [class*='bg-amber-'] { background-color: color-mix(in srgb, var(--app-warning) 10%, var(--app-surface)); }
+.dashboard-updates-content [class*='bg-rose-'] { background-color: color-mix(in srgb, var(--app-danger) 9%, var(--app-surface)); }
+.dashboard-updates-content [class*='border-sky-'] { border-color: color-mix(in srgb, var(--app-accent) 40%, var(--app-border)); }
+.dashboard-updates-content [class*='border-emerald-'] { border-color: color-mix(in srgb, var(--app-success) 42%, var(--app-border)); }
+.dashboard-updates-content [class*='border-amber-'] { border-color: color-mix(in srgb, var(--app-warning) 45%, var(--app-border)); }
+.dashboard-updates-content [class*='border-rose-'] { border-color: color-mix(in srgb, var(--app-danger) 45%, var(--app-border)); }
+.dashboard-updates-content [class*='text-sky-'] { color: var(--dashboard-signal, var(--app-accent)); }
+.dashboard-updates-content [class*='text-emerald-'] { color: var(--app-success); }
+.dashboard-updates-content [class*='text-amber-'] { color: var(--app-warning); }
+.dashboard-updates-content [class*='text-rose-'] { color: var(--app-danger); }
+.dashboard-updates-content [class*='hover:bg-slate-']:hover { background-color: var(--app-bg-soft); }
+.dashboard-updates-content [class*='hover:bg-sky-']:hover { background-color: color-mix(in srgb, var(--app-accent) 13%, var(--app-surface)); }
+.dashboard-updates-content .button-small { border-radius: .7rem; transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease, transform 150ms ease; }
+.dashboard-updates-content :is(button, a, input, summary):focus-visible { outline: 2px solid color-mix(in srgb, var(--dashboard-signal, var(--app-accent)) 68%, transparent); outline-offset: 2px; }
+.dashboard-updates-content details > summary { padding-block: .2rem; color: var(--app-text); }
+.dashboard-updates-content footer { border-color: var(--app-border-soft); color: var(--app-text-muted); }
+@media (max-width: 48rem) {
+  .dashboard-updates-content { max-height: calc(100dvh - 1.5rem); border-radius: .9rem; }
+  .dashboard-updates-header { gap: .75rem; padding: 1rem; }
+  .dashboard-updates-toolbar { align-items: flex-start; }
+  .dashboard-updates-toolbar > div:first-child { width: 100%; }
+}
+@media (max-height: 32rem) { .dashboard-updates-header { position: static; } }
+@media (prefers-reduced-motion: reduce) { .dashboard-updates-content .button-small { transition: none; } }
+
+.dashboard-command-hero {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  gap: clamp(1.5rem, 3cqi, 2.25rem);
+  overflow: hidden;
+  padding: clamp(1.25rem, 3.2cqi, 2.25rem);
+  border: 1px solid color-mix(in srgb, #58dff4 23%, var(--app-border-soft));
+  border-radius: 1.35rem;
+  background:
+    radial-gradient(ellipse at 82% 13%, rgb(126 99 255 / 16%), transparent 34%),
+    radial-gradient(ellipse at 4% 100%, rgb(33 215 204 / 11%), transparent 33%),
+    linear-gradient(128deg, color-mix(in srgb, var(--app-surface) 96%, #102439), var(--app-surface));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 6%), 0 20px 55px rgb(0 0 0 / 12%);
+}
+.dashboard-command-hero::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background-image: linear-gradient(rgb(132 169 214 / 4%) 1px, transparent 1px), linear-gradient(90deg, rgb(132 169 214 / 4%) 1px, transparent 1px);
+  background-size: 2.3rem 2.3rem;
+  content: '';
+  mask-image: linear-gradient(115deg, transparent 7%, #000 65%);
+  pointer-events: none;
+}
+.dashboard-command-hero .dashboard-title {
+  max-width: 16ch;
+  font-size: clamp(2.1rem, 4.7cqi, 3.8rem);
+  font-weight: 720;
+  letter-spacing: -.065em;
+  line-height: .98;
+  text-wrap: balance;
+}
+.dashboard-map-link {
+  display: inline-flex;
+  min-height: 2.9rem;
+  align-items: center;
+  justify-content: center;
+  gap: .55rem;
+  padding: .68rem 1rem;
+  border: 1px solid rgb(255 255 255 / 34%);
+  border-radius: .75rem;
+  background: linear-gradient(110deg, #51e4df, #76cfff 57%, #b4a1ff);
+  box-shadow: 0 8px 26px rgb(78 190 255 / 18%);
+  color: #071321;
+  font-size: .88rem;
+  font-weight: 760;
+  text-decoration: none;
+  transition: box-shadow 160ms ease, transform 160ms ease, filter 160ms ease;
+}
+.dashboard-map-link:hover { filter: brightness(1.06); transform: translateY(-1px); box-shadow: 0 12px 30px rgb(78 190 255 / 28%); }
+.dashboard-map-link:focus-visible { outline: 3px solid #e7faff; outline-offset: 3px; }
+.dashboard-map-link .material-symbols-rounded { font-size: 1.2rem; }
+.dashboard-command-telemetry__pulse {
+  width: .68rem;
+  height: .68rem;
+  flex: none;
+  border: 2px solid color-mix(in srgb, var(--app-text-faint) 35%, transparent);
+  border-radius: 50%;
+  background: var(--app-text-faint);
+  box-shadow: 0 0 0 .3rem color-mix(in srgb, var(--app-text-faint) 10%, transparent);
+}
+.dashboard-command-telemetry__pulse[data-state='connected'] { border-color: #9af4de; background: #49e5b6; box-shadow: 0 0 0 .3rem rgb(73 229 182 / 13%), 0 0 1rem rgb(73 229 182 / 55%); }
+.dashboard-command-telemetry__pulse[data-state='connecting'] { border-color: #ffe3a2; background: #ffbf5d; box-shadow: 0 0 0 .3rem rgb(255 191 93 / 12%); }
+@media (prefers-reduced-motion: reduce) {
+  .dashboard-map-link { transition: none; }
+  .dashboard-map-link:hover { transform: none; }
+}
+
+.dashboard-command-hero { flex-direction: row; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 1.15rem 1.35rem; gap: 1rem; border-radius: 1rem; }
+.dashboard-command-hero .dashboard-title { font-size: clamp(1.5rem, 3cqi, 2rem); line-height: 1.2; }
+.dashboard-caption p, .dashboard-shortcuts { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; }
+.dashboard-caption p { margin-top: .4rem; font-size: .8rem; color: var(--app-text-muted); }
+.dashboard-command-hero :deep(.bridge-signal) { z-index: 0; left: 37%; right: auto; top: 0; width: 30%; max-height: 100%; opacity: .25; }
+.dashboard-shortcuts .dashboard-map-link { min-height: 2.5rem; padding: .5rem .8rem; font-size: .82rem; }
+@container (max-width: 54rem) { .dashboard-command-hero :deep(.bridge-signal) { display: none; } }
+
+.dashboard-command-hero :deep([aria-label="Stack health"]) {
+  flex: 1 0 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .65rem 1.2rem;
+  padding: 1rem 0 0;
+  border: 0;
+  border-top: 1px solid var(--app-border);
+  border-radius: 0;
+  background: transparent;
+}
+.dashboard-command-hero :deep([aria-label="Stack health"] > div) { display: contents; }
+.dashboard-command-hero :deep([aria-label="Stack health"] > div > div) { order: 2; }
+.dashboard-command-hero :deep([aria-label="Stack health"] dl) { display: flex; flex-wrap: wrap; margin: 0; gap: .5rem 1.3rem; }
+.dashboard-command-hero :deep([aria-label="Stack health"] dd) { font-size: 1rem; }
+.dashboard-command-hero :deep([aria-label="Stack health"] [data-feed]) { font-size: .78rem; }
+.dashboard-command-hero :deep(.bridge-signal) { height: 4.3rem; }
+</style>

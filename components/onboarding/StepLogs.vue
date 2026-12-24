@@ -8,6 +8,7 @@ import { logsParser } from '~/helper/logsParser.js'
 import { useOnboardingStore } from '~/stores/onboarding.js'
 import { useUiStore } from '~/stores/ui.js'
 import { formatTimestamp } from '~/helper/formatTimestamp.js'
+import { serviceDisplayName } from '~/helper/cliDebridIdentity.js'
 
 const processesStore = useProcessesStore()
 const logsStore = useLogsStore()
@@ -40,7 +41,10 @@ const levelItems = [
 
 const processItems = computed(() => {
     const processes = [...new Set(parsedLogs.value.map(log => log.process).filter(Boolean))]
-    return [{ value: '', label: 'All Processes' }, ...processes.map(p => ({ value: p, label: p }))]
+    return [{ value: '', label: 'All Processes' }, ...processes.map(process => ({
+        value: process,
+        label: serviceDisplayName(process)
+    }))]
 })
 
 function flushLogs() {
@@ -101,7 +105,7 @@ onBeforeUnmount(() => {
 
 function downloadOnboardingLog() {
   const blob = new Blob(
-    [parsedLogs.value.map(log => `${formatLogTimestamp(log.timestamp)} [${log.level}] ${log.process}: ${log.message}`).join('\n')],
+    [parsedLogs.value.map(log => `${formatLogTimestamp(log.timestamp)} [${log.level}] ${serviceDisplayName(log.process)}: ${log.message}`).join('\n')],
     { type: 'text/plain' }
   )
   const url = URL.createObjectURL(blob)
@@ -143,34 +147,34 @@ watch(() => store.step, (newStep) => {
         v-model="filterText"
         type="text"
         placeholder="Search logs..."
-        class="input input-bordered w-full"
+        class="dumb-control input input-bordered w-full"
       />
-      <button class="btn" @click="isPaused = !isPaused">
+      <button class="dumb-button" @click="isPaused = !isPaused">
         {{ isPaused ? 'Resume' : 'Pause' }}
       </button>
     </div>
 
     <!-- Download Logs Toggle -->
     <div class="mt-4 flex items-center space-x-2">
-      <input type="checkbox" id="downloadLogs" v-model="downloadLogs" class="h-4 w-4 text-blue-600" />
-      <label for="downloadLogs" class="text-sm text-gray-300">Automatically download onboarding log?</label>
+      <input type="checkbox" id="downloadLogs" v-model="downloadLogs" class="h-4 w-4 text-[var(--app-accent)] accent-[var(--app-accent)]" />
+      <label for="downloadLogs" class="text-sm text-[var(--app-text-muted)]">Automatically download onboarding log?</label>
     </div>
 
     <!-- Scrollable log area -->
     <div class="flex-1 min-h-0 overflow-hidden">
       <div
         ref="logContainer"
-        class="bg-black text-white p-2 rounded h-full overflow-y-auto text-sm font-mono leading-snug"
+        class="bg-black text-[var(--app-text)] p-2 rounded h-full overflow-y-auto text-sm font-mono leading-snug"
       >
         <div v-for="log in filteredLogs" :key="log.id">
-          <span class="text-gray-500">{{ formatLogTimestamp(log.timestamp) }}</span>
+          <span class="text-[var(--app-text-faint)]">{{ formatLogTimestamp(log.timestamp) }}</span>
           <span class="mx-1 font-bold" :class="{
-            'text-green-400': log.level === 'INFO',
-            'text-yellow-400': log.level === 'WARNING',
-            'text-red-400': log.level === 'ERROR',
-            'text-gray-400': log.level === 'DEBUG'
+            'text-[var(--app-success)]': log.level === 'INFO',
+            'text-[var(--app-warning)]': log.level === 'WARNING',
+            'text-[var(--app-danger)]': log.level === 'ERROR',
+            'text-[var(--app-text-faint)]': log.level === 'DEBUG'
           }">[{{ log.level }}]</span>
-          <span class="text-purple-300">{{ log.process }}</span>:
+          <span class="text-[var(--app-accent)]">{{ serviceDisplayName(log.process) }}</span>:
           <span>{{ log.message }}</span>
         </div>
       </div>

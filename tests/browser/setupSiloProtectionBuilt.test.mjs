@@ -106,7 +106,7 @@ for (const [name, browserType] of [['chromium', chromium], ['firefox', firefox]]
       await current.getByRole('button', { name: 'Recheck this step', exact: true }).click()
       await page.waitForFunction(() => !document.querySelector('[data-setup-apply]')?.disabled)
       assert.match(await current.locator('[data-setup-settings-restart]').innerText(), /playback has finished.*restart.*Recheck this step/s)
-      assert.match(await page.locator('[data-setup-walkthrough-count]').innerText(), /0 checked.*1 still need attention/)
+      assert.match(await page.locator('[data-setup-walkthrough-count]').innerText(), /0 checked[\s\S]*1 still need attention/)
       await page.reload()
       current = page.locator('[data-setup-walkthrough-action]')
       await current.locator('[data-setup-settings-restart]').waitFor()

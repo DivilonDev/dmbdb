@@ -1,4 +1,9 @@
 <script setup>
+import { useStorage } from '@vueuse/core'
+const minimalMode = useStorage('dumb.minimalMode', false, undefined, { writeDefaults: false, onError: () => {} })
+import SettingsWorkspace from '~/components/SettingsWorkspace.vue'
+import { useDashboardPreferences } from '~/composables/useDashboardPreferences.js'
+const { expandedCards, showHealth, showMap, defaultView } = useDashboardPreferences()
 import { useProcessesStore } from "~/stores/processes.js";
 import { useStatusStore } from "~/stores/status.js";
 import { useAuthStore } from "~/stores/auth.js";
@@ -49,7 +54,8 @@ const projectUpdateNoticesStore = useProjectUpdateNoticesStore()
 const { availableNotices: projectAvailableNotices } = storeToRefs(projectUpdateNoticesStore)
 const {
   selectedTheme: selectedAppearanceTheme,
-  setAppearanceTheme,
+  browserOnly, sharedTheme, savingTheme, themeError,
+  receiveSharedTheme, setBrowserOnly, saveSharedTheme,
   initAppearance,
 } = useAppearance()
 const uiEmbedEnabled = ref(false)
@@ -173,8 +179,10 @@ const systemAppearanceTheme = computed(() => (
   appearanceThemes.find((theme) => theme.id === SYSTEM_APPEARANCE_THEME) || appearanceThemes[0]
 ))
 
-const selectAppearanceTheme = (themeId) => {
-  setAppearanceTheme(themeId)
+const publishTheme = theme => saveSharedTheme(theme, updates => configService.updateGlobalConfig(updates))
+const selectAppearanceTheme = theme => {
+  if (browserOnly.value || !sharedTheme.value) setBrowserOnly(true, theme)
+  else publishTheme(theme)
 }
 
 const loadGeekMode = async () => {
@@ -231,6 +239,7 @@ const loadTokens = async () => {
     const config = await configService.getConfig()
     const projectKey = projectName.value.toLowerCase()
     const projectConfig = config?.[projectKey] || {}
+    if (!sharedTheme?.value) receiveSharedTheme?.(projectConfig.ui?.appearance_theme)
     // Keep only saved policy evidence here; service secrets are not part of the utility catalog.
     const protectionServices = projectConfig.media_protection?.services
     utilityGlobalConfig.value = { media_protection: { services: Array.isArray(protectionServices)
@@ -274,19 +283,26 @@ const saveTokens = async () => {
   }
 }
 
+const contributorsLoading = ref(false)
+const contributorsFailed = ref(false)
 const getContributors = async () => {
+  if (contributorsLoading.value || contributorsList.value !== null) return
+  contributorsLoading.value = true
+  contributorsFailed.value = false
   try {
     const repoUrl = githubRepo.value.replace('https://github.com/', '')
     const [repo1, repo2] = await Promise.all([
       axios.get(`https://api.github.com/repos/${repoUrl}/contributors`),
-      axios.get('https://api.github.com/repos/nicocapalbo/dmbdb/contributors'),
+      axios.get('https://api.github.com/repos/divicioso/dmbdb/contributors'),
     ])
     const merged = [...repo1.data, ...repo2.data]
     contributorsList.value = Array.from(
       new Map(merged.map(c => [c.id, c])).values()
     ).filter(c => c.id !== 41898282)
-  } catch (e) {
-    throw new Error(e)
+  } catch {
+    contributorsFailed.value = true
+  } finally {
+    contributorsLoading.value = false
   }
 }
 
@@ -508,7 +524,6 @@ const handleDisableAuth = async () => {
   }
 }
 
-getContributors()
 onMounted(() => {
   initAppearance()
   loadAuthCapabilities()
@@ -524,7 +539,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="settings-page relative min-h-full flex flex-col gap-7 px-4 py-4 md:px-8 pb-16">
+  <main class="dumb-page settings-page relative min-h-full flex flex-col gap-7 px-4 py-4 md:px-8 pb-16">
     <InfoBar />
     <MediaProtectionPanel
       v-if="selectedProtectionService"
@@ -535,11 +550,51 @@ onMounted(() => {
       @close="selectedProtectionService = null"
     />
 
+    <SettingsWorkspace :auth-supported="authStore.authSupported">
+    <SettingsSection section-id="dashboard" title="Dashboard" description="Customize the dashboard and service map for this browser.">
+      <div class="grid gap-4 md:grid-cols-2">
+        <label class="flex items-center gap-3"><input v-model="showHealth" type="checkbox" class="h-4 w-4" /> Show stack health</label>
+        <label class="flex items-center gap-3"><input v-model="showMap" type="checkbox" class="h-4 w-4" /> Show service map</label>
+        <label class="flex flex-col gap-2">Service cards
+          <select v-model="expandedCards" class="bg-gray-800 rounded-lg border border-slate-500/40 p-3">
+            <option :value="false">Compact</option><option :value="true">Expanded</option>
+          </select>
+        </label>
+        <label class="flex flex-col gap-2">Default service map view
+          <select v-model="defaultView" :disabled="!showMap" class="bg-gray-800 rounded-lg border border-slate-500/40 p-3 disabled:opacity-50">
+            <option value="graph">Graph</option><option value="list">List</option>
+          </select>
+        </label>
+      </div>
+    </SettingsSection>
+
     <SettingsSection section-id="appearance" title="Appearance">
+      <label class="flex items-center gap-3 mb-4">
+        <input v-model="minimalMode" type="checkbox" class="h-4 w-4" />
+        <span>Minimal mode <small class="block">Reduce motion and background checks on this browser. Load map links on demand.</small></span>
+      </label>
+      <div class="mb-5 px-2 flex flex-wrap gap-3 items-center">
+        <label class="flex flex-wrap items-center gap-3 font-medium">Apply theme to
+          <select class="rounded-lg border border-slate-500/40 bg-gray-800 px-3 py-2" :disabled="savingTheme || !sharedTheme"
+            :value="browserOnly || !sharedTheme ? 'browser' : 'shared'"
+            @change="setBrowserOnly($event.target.value === 'browser'); $event.target.value = browserOnly ? 'browser' : 'shared'">
+            <option value="shared">All browsers</option>
+            <option value="browser">This browser only</option>
+          </select>
+        </label>
+        <button v-if="browserOnly && sharedTheme" type="button" class="rounded-lg px-3 py-2 bg-blue-600 text-white" :disabled="savingTheme"
+          @click="publishTheme(selectedAppearanceTheme)">Use this theme for all browsers</button>
+        <p class="w-full text-sm text-slate-400" role="status">
+          {{ savingTheme ? 'Saving shared theme…' : !sharedTheme ? 'Shared appearance is unavailable. Changes apply only to this browser.' :
+            browserOnly ? 'This browser ignores shared changes. Select All browsers to follow the shared theme again.' :
+            'Changes apply to everyone using this DUMB installation, except browsers with their own theme.' }}
+        </p>
+        <p v-if="themeError" role="alert" class="text-amber-400">{{ themeError }}</p>
+      </div>
       <div class="px-2 flex flex-col gap-6">
         <button
           type="button"
-          class="group flex w-full items-center justify-between gap-4 rounded-lg border border-slate-700 bg-slate-800 px-4 py-4 text-left transition hover:border-blue-400"
+          class="group flex w-full items-center justify-between gap-4 rounded-lg border border-slate-700 bg-slate-800 px-4 py-4 text-left transition hover:border-blue-400 dumb-button"
           :class="selectedAppearanceTheme === SYSTEM_APPEARANCE_THEME ? 'ring-2 ring-blue-500 border-blue-400' : ''"
           @click="selectAppearanceTheme(SYSTEM_APPEARANCE_THEME)"
         >
@@ -563,7 +618,7 @@ onMounted(() => {
               v-for="theme in lightAppearanceThemes"
               :key="theme.id"
               type="button"
-              class="appearance-theme-card group overflow-hidden rounded-md border border-slate-700 bg-slate-800 text-left transition hover:border-blue-400"
+              class="appearance-theme-card group overflow-hidden rounded-md border border-slate-700 bg-slate-800 text-left transition hover:border-blue-400 dumb-panel"
               :class="selectedAppearanceTheme === theme.id ? 'ring-2 ring-blue-500 border-blue-400' : ''"
               :aria-pressed="selectedAppearanceTheme === theme.id"
               @click="selectAppearanceTheme(theme.id)"
@@ -594,7 +649,7 @@ onMounted(() => {
               v-for="theme in darkAppearanceThemes"
               :key="theme.id"
               type="button"
-              class="appearance-theme-card group overflow-hidden rounded-md border border-slate-700 bg-slate-800 text-left transition hover:border-blue-400"
+              class="appearance-theme-card group overflow-hidden rounded-md border border-slate-700 bg-slate-800 text-left transition hover:border-blue-400 dumb-panel"
               :class="selectedAppearanceTheme === theme.id ? 'ring-2 ring-blue-500 border-blue-400' : ''"
               :aria-pressed="selectedAppearanceTheme === theme.id"
               @click="selectAppearanceTheme(theme.id)"
@@ -620,37 +675,65 @@ onMounted(() => {
       </div>
     </SettingsSection>
 
-    <SettingsSection section-id="about" title="About">
+    <SettingsSection section-id="log-timestamp" title="Log Timestamp Format">
       <div class="px-2 flex flex-col gap-4">
-        <div v-for="(service, index) in services" :key="index" class="flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:gap-4">
-          <p class="font-semibold sm:min-w-48">{{ service.process_name }}</p>
-          <AboutServiceVersion :service="service" />
+        <div class="flex flex-col gap-3 md:flex-row md:items-center md:gap-6">
+          <label class="text-sm text-slate-200 flex flex-col gap-1">
+            <span>Date order</span>
+            <select
+              v-model="logTimestampDraft.dateOrder"
+              class="h-[34px] text-sm bg-slate-900 text-slate-200 rounded px-2 py-1 border border-slate-600 focus:border-blue-500 outline-none dumb-control"
+            >
+              <option value="MDY">Month / Day / Year</option>
+              <option value="DMY">Day / Month / Year</option>
+            </select>
+          </label>
+          <label class="text-sm text-slate-200 flex flex-col gap-1">
+            <span>Time format</span>
+            <select
+              v-model="logTimestampDraft.hourFormat"
+              class="h-[34px] text-sm bg-slate-900 text-slate-200 rounded px-2 py-1 border border-slate-600 focus:border-blue-500 outline-none dumb-control"
+            >
+              <option value="12">12-hour</option>
+              <option value="24">24-hour</option>
+            </select>
+          </label>
+          <label class="flex items-center gap-2 text-sm text-slate-200">
+            <input
+              type="checkbox"
+              class="accent-emerald-400 h-4 w-4"
+              v-model="logTimestampDraft.zeroPad"
+            />
+            <span>Zero-pad day/time</span>
+          </label>
+        </div>
+        <div class="text-xs text-slate-400">Preview: {{ logTimestampPreview }}</div>
+        <div class="flex flex-wrap items-center gap-3">
           <button
-            v-if="projectUpdateNotice(service)"
-            type="button"
-            class="rounded-md border border-amber-400/30 bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-100 transition hover:border-amber-300/60 hover:bg-amber-500/20"
-            :title="projectUpdateTitle(service)"
-            @click="openProjectUpdates"
+            class="px-4 py-2 bg-blue-600 hover:bg-blue-500 rounded text-white font-medium disabled:opacity-60 dumb-button dumb-button--primary"
+            :disabled="logTimestampSaving"
+            @click="saveLogTimestampFormat"
           >
-            {{ projectUpdateBadge(service) }}
+            Save
           </button>
-          <a
-            v-if="sponsorUrl(service)"
-            :href="sponsorUrl(service)"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="flex items-center gap-1.5 px-3 py-2 rounded-md bg-pink-500/10 text-xs font-medium px-2 py-1 text-pink-300 border border-pink-500/30 hover:bg-pink-500/20 hover:text-pink-200 transition"
-            aria-label="Sponsor this project"
-            title="Sponsor this project"
+          <button
+            class="px-4 py-2 bg-slate-800 hover:bg-slate-700 rounded text-white font-medium disabled:opacity-60 dumb-button"
+            :disabled="logTimestampSaving"
+            @click="resetLogTimestampDraft"
           >
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"
-                class="h-3.5 w-3.5 fill-current" aria-hidden="true">
-              <path d="M12 21s-6.716-4.324-9.193-7.04C1.02 11.972 1 9.558 2.64 7.918a5.01 5.01 0 0 1 7.09 0L12 10.187l2.27-2.27a5.01 5.01 0 0 1 7.09 0c1.64 1.64 1.62 4.054-.167 6.042C18.716 16.676 12 21 12 21z"/>
-            </svg>
-            <span>Sponsor</span>
-          </a>
+            Reset
+          </button>
+          <span v-if="logTimestampSaving" class="text-xs text-slate-400">Saving...</span>
+          <span v-else-if="logTimestampSaved" class="text-xs text-emerald-300">Saved</span>
+          <span v-else-if="logTimestampError" class="text-xs text-amber-300">{{ logTimestampError }}</span>
         </div>
       </div>
+    </SettingsSection>
+
+    <NotificationSettings />
+
+    <SettingsSection section-id="service-policies" title="Service Policies" description="Manage update, restart and logging policies without starting or stopping services." lazy v-slot="{ open }">
+      <ServicePoliciesPanel :active="open" :processes="processesStore.getProcessesList" />
     </SettingsSection>
 
     <SettingsSection
@@ -693,7 +776,226 @@ onMounted(() => {
       </div>
     </SettingsSection>
 
-    <NotificationSettings />
+    <SettingsSection section-id="advanced" title="Advanced" description="Service utilities and optional diagnostic information.">
+      <SettingsUtilitiesPanel :processes="utilityProcesses" :capabilities="settingsCapabilities" :global-config="utilityGlobalConfig" @open="openSettingsUtility" />
+      <div class="px-2 flex flex-col gap-3">
+        <label class="flex items-center gap-3 text-sm text-slate-200">
+          <input
+            type="checkbox"
+            class="accent-emerald-400 h-4 w-4"
+            :checked="geekModeEnabled"
+            :disabled="geekModeLoading"
+            @change="toggleGeekMode"
+          />
+          <span>Enable Geek Mode</span>
+        </label>
+        <p class="text-xs text-slate-400">
+          Reveals power-user information across the UI: process and Database Health metrics on supported service pages; CPU, memory, disk I/O, and port details; resource badges on dashboard cards; dependency graph JSON export and API latency badges. Database Health collection remains opt-in per service.
+          <a
+            href="https://dumbarr.com/frontend/settings/#geek-mode"
+            target="_blank"
+            rel="noopener"
+            class="text-sky-400 hover:text-sky-300 underline"
+          >Learn more</a>
+        </p>
+        <p v-if="geekModeLoading" class="text-xs text-slate-400">Updating...</p>
+        <p v-else-if="geekModeError" class="text-xs text-amber-300">{{ geekModeError }}</p>
+      </div>
+    </SettingsSection>
+
+    <SettingsSection v-if="authStore.authSupported" section-id="authentication" title="Authentication">
+      <div class="px-2 flex flex-col gap-6">
+        <!-- Authentication Toggle -->
+        <div class="bg-slate-800 rounded-lg p-6 border border-slate-700 dumb-panel">
+          <div class="flex items-start justify-between">
+            <div class="flex-1">
+              <h3 class="text-lg font-semibold mb-2 flex items-center gap-2">
+                <span class="material-symbols-rounded !text-[20px]">{{ authStore.isAuthEnabled ? 'lock' : 'lock_open' }}</span>
+                <span>Authentication</span>
+              </h3>
+              <p class="text-sm text-slate-400 mb-4">
+                {{ authStore.isAuthEnabled
+                  ? 'Authentication is enabled. API access requires a valid token.'
+                  : 'Authentication is disabled. API access is unrestricted.'
+                }}
+              </p>
+              <div v-if="authActionError && !showDisableAuthWarning" class="workflow-inline-issue mb-4" role="alert" aria-live="polite">
+                <span class="material-symbols-rounded" aria-hidden="true">error</span>
+                <span class="min-w-0 flex-1">{{ authActionError }}</span>
+                <button type="button" class="text-sm underline dumb-button" @click="authStore.isAuthEnabled ? handleDisableAuth() : handleEnableAuth()">Retry</button>
+              </div>
+              <div v-if="!authStore.isAuthEnabled && !authStore.hasUsers" class="bg-blue-900/30 border border-blue-700/50 rounded-lg p-4 mb-4">
+                <div class="flex items-start gap-3">
+                  <span class="material-symbols-rounded text-blue-400 text-xl">info</span>
+                  <div class="text-sm text-blue-200 flex-1">
+                    <p class="font-semibold mb-1">No users configured</p>
+                    <p class="text-blue-300 mb-3">
+                      Create your first user account to enable authentication and secure your dashboard.
+                    </p>
+                    <button
+                      @click="openAddUserModal"
+                      class="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 rounded text-white font-medium transition-colors dumb-button dumb-button--primary"
+                    >
+                      <span class="material-symbols-rounded !text-[18px]">person_add</span>
+                      <span>Create First User</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="ml-4">
+              <button
+                v-if="authStore.isAuthEnabled"
+                @click="showDisableAuthWarning = true"
+                class="flex items-center gap-2 px-4 py-2 bg-amber-600 hover:bg-amber-500 rounded text-white font-medium transition-colors dumb-button"
+              >
+                <span class="material-symbols-rounded !text-[18px]">lock_open</span>
+                <span>Disable Auth</span>
+              </button>
+              <button
+                v-else
+                @click="handleEnableAuth"
+                :disabled="!authStore.hasUsers && !authStore.oidcLoginEnabled"
+                :title="!authStore.hasUsers && !authStore.oidcLoginEnabled ? 'Create a local user or configure SSO first' : 'Enable authentication'"
+                class="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 rounded text-white font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed dumb-button dumb-button--primary"
+              >
+                <span class="material-symbols-rounded !text-[18px]">lock</span>
+                <span>Enable Auth</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <AuthProviderSettings
+          v-if="authOidcSupported"
+          :hybrid-supported="authHybridSupported"
+          :managed-authelia-supported="managedAutheliaSupported"
+        />
+        <div
+          v-else-if="authCapabilitiesLoaded"
+          class="rounded-lg border border-slate-700 bg-slate-800 p-4 text-sm text-slate-300 dumb-panel"
+        >
+          <p class="font-semibold text-slate-100">Single sign-on is unavailable on this DUMB backend</p>
+          <p class="mt-1 text-slate-400">
+            Local authentication remains available. Upgrade DUMB to a version that
+            advertises the <code>auth_oidc</code> capability to configure Authelia
+            or another OIDC provider here.
+          </p>
+        </div>
+        <div
+          v-else
+          class="rounded-lg border border-slate-700 bg-slate-800 p-4 text-sm text-slate-400 dumb-panel"
+        >
+          Checking single sign-on support…
+        </div>
+
+        <!-- Logged in user info -->
+        <div v-if="authStore.isAuthEnabled" class="flex flex-col items-start gap-3">
+          <div class="flex items-center gap-2 text-sm text-slate-300">
+            <span class="material-symbols-rounded !text-[18px] text-emerald-400">check_circle</span>
+            <span>Logged in as <strong class="text-white">{{ authStore.user?.username }}</strong></span>
+          </div>
+          <button
+            @click="handleLogout"
+            class="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-500 rounded text-white font-medium transition-colors dumb-button dumb-button--danger"
+          >
+            <span class="material-symbols-rounded !text-[18px]">logout</span>
+            <span>Logout</span>
+          </button>
+        </div>
+
+        <!-- User Management -->
+        <div v-if="authStore.hasUsers" class="mt-4">
+          <div class="flex items-center justify-between mb-4">
+            <h3 class="text-xl font-semibold">User Management</h3>
+            <button
+              v-if="authStore.isAuthEnabled"
+              @click="openAddUserModal"
+              class="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 rounded text-white font-medium transition-colors dumb-button dumb-button--primary"
+            >
+              <span class="material-symbols-rounded !text-[18px]">add</span>
+              <span>Add User</span>
+            </button>
+          </div>
+
+          <p v-if="usersLoading" class="text-sm text-slate-400 mb-4">Loading users...</p>
+          <div v-if="usersError" class="bg-red-900/30 border border-red-700/50 rounded-lg p-4 mb-4">
+            <div class="flex items-start gap-3">
+              <span class="material-symbols-rounded text-red-400 text-xl">error</span>
+              <p class="text-sm text-red-200">{{ usersError }}</p>
+            </div>
+          </div>
+          <div v-if="!usersLoading" class="bg-slate-800 rounded-lg overflow-hidden">
+            <table class="w-full">
+              <thead class="bg-slate-700">
+                <tr>
+                  <th class="px-4 py-3 text-left text-sm font-semibold">Username</th>
+                  <th class="px-4 py-3 text-left text-sm font-semibold">Status</th>
+                  <th class="px-4 py-3 text-right text-sm font-semibold">Actions</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-700">
+                <tr v-for="user in usersList" :key="user.username" class="hover:bg-slate-750">
+                  <td class="px-4 py-3 text-sm">{{ user.username }}</td>
+                  <td class="px-4 py-3 text-sm">
+                    <span
+                      :class="user.disabled ? 'text-red-400 bg-red-900/20 border-red-700/50' : 'text-emerald-400 bg-emerald-900/20 border-emerald-700/50'"
+                      class="inline-flex items-center gap-1 px-2 py-1 rounded text-xs border"
+                    >
+                      <span class="material-symbols-rounded !text-[14px]">
+                        {{ user.disabled ? 'block' : 'check_circle' }}
+                      </span>
+                      <span>{{ user.disabled ? 'Disabled' : 'Active' }}</span>
+                    </span>
+                  </td>
+                  <td class="px-4 py-3 text-sm text-right">
+                    <div class="flex items-center justify-end gap-2">
+                      <button
+                        @click="toggleUserStatus(user.username, user.disabled)"
+                        :disabled="!!userActionLoading[user.username]"
+                        class="flex items-center gap-1 px-3 py-1.5 bg-blue-600 hover:bg-blue-500 rounded text-xs font-medium transition-colors disabled:opacity-50 dumb-button dumb-button--primary"
+                      >
+                        <span class="material-symbols-rounded !text-[14px]">
+                          {{ user.disabled ? 'check' : 'block' }}
+                        </span>
+                        <span>{{ user.disabled ? 'Enable' : 'Disable' }}</span>
+                      </button>
+                      <button
+                        v-if="showDeleteConfirm === user.username"
+                        @click="handleDeleteUser(user.username)"
+                        :disabled="!!userActionLoading[user.username] || user.username === authStore.user?.username"
+                        class="flex items-center gap-1 px-3 py-1.5 bg-red-700 hover:bg-red-600 rounded text-xs font-medium transition-colors disabled:opacity-50 dumb-button dumb-button--danger"
+                      >
+                        <span class="material-symbols-rounded !text-[14px]">check</span>
+                        <span>Confirm</span>
+                      </button>
+                      <button
+                        v-else
+                        @click="confirmDeleteUser(user.username)"
+                        :disabled="!!userActionLoading[user.username] || user.username === authStore.user?.username"
+                        :title="user.username === authStore.user?.username ? 'Cannot delete your own account' : 'Delete user'"
+                        class="flex items-center gap-1 px-3 py-1.5 bg-red-600 hover:bg-red-500 rounded text-xs font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed dumb-button dumb-button--danger"
+                      >
+                        <span class="material-symbols-rounded !text-[14px]">delete</span>
+                        <span>Delete</span>
+                      </button>
+                      <button
+                        v-if="showDeleteConfirm === user.username"
+                        @click="cancelDelete"
+                        class="flex items-center gap-1 px-3 py-1.5 bg-slate-600 hover:bg-slate-500 rounded text-xs font-medium transition-colors dumb-button"
+                      >
+                        <span class="material-symbols-rounded !text-[14px]">close</span>
+                        <span>Cancel</span>
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </SettingsSection>
 
     <SettingsSection section-id="tokens" title="Tokens">
       <div class="px-2 flex flex-col gap-4">
@@ -798,395 +1100,60 @@ onMounted(() => {
       </div>
     </SettingsSection>
 
-    <SettingsSection section-id="log-timestamp" title="Log Timestamp Format">
-      <div class="px-2 flex flex-col gap-4">
-        <div class="flex flex-col gap-3 md:flex-row md:items-center md:gap-6">
-          <label class="text-sm text-slate-200 flex flex-col gap-1">
-            <span>Date order</span>
-            <select
-              v-model="logTimestampDraft.dateOrder"
-              class="h-[34px] text-sm bg-slate-900 text-slate-200 rounded px-2 py-1 border border-slate-600 focus:border-blue-500 outline-none"
-            >
-              <option value="MDY">Month / Day / Year</option>
-              <option value="DMY">Day / Month / Year</option>
-            </select>
-          </label>
-          <label class="text-sm text-slate-200 flex flex-col gap-1">
-            <span>Time format</span>
-            <select
-              v-model="logTimestampDraft.hourFormat"
-              class="h-[34px] text-sm bg-slate-900 text-slate-200 rounded px-2 py-1 border border-slate-600 focus:border-blue-500 outline-none"
-            >
-              <option value="12">12-hour</option>
-              <option value="24">24-hour</option>
-            </select>
-          </label>
-          <label class="flex items-center gap-2 text-sm text-slate-200">
-            <input
-              type="checkbox"
-              class="accent-emerald-400 h-4 w-4"
-              v-model="logTimestampDraft.zeroPad"
-            />
-            <span>Zero-pad day/time</span>
-          </label>
-        </div>
-        <div class="text-xs text-slate-400">Preview: {{ logTimestampPreview }}</div>
-        <div class="flex flex-wrap items-center gap-3">
-          <button
-            class="px-4 py-2 bg-blue-600 hover:bg-blue-500 rounded text-white font-medium disabled:opacity-60"
-            :disabled="logTimestampSaving"
-            @click="saveLogTimestampFormat"
-          >
-            Save
-          </button>
-          <button
-            class="px-4 py-2 bg-slate-800 hover:bg-slate-700 rounded text-white font-medium disabled:opacity-60"
-            :disabled="logTimestampSaving"
-            @click="resetLogTimestampDraft"
-          >
-            Reset
-          </button>
-          <span v-if="logTimestampSaving" class="text-xs text-slate-400">Saving...</span>
-          <span v-else-if="logTimestampSaved" class="text-xs text-emerald-300">Saved</span>
-          <span v-else-if="logTimestampError" class="text-xs text-amber-300">{{ logTimestampError }}</span>
-        </div>
-      </div>
-    </SettingsSection>
-
-    <SettingsSection section-id="service-policies" title="Service Policies" description="Manage update, restart and logging policies without starting or stopping services." lazy v-slot="{ open }">
-      <ServicePoliciesPanel :active="open" :processes="processesStore.getProcessesList" />
-    </SettingsSection>
-
-    <SettingsSection section-id="advanced" title="Advanced" description="Service utilities and optional diagnostic information.">
-      <SettingsUtilitiesPanel :processes="utilityProcesses" :capabilities="settingsCapabilities" :global-config="utilityGlobalConfig" @open="openSettingsUtility" />
-      <div class="px-2 flex flex-col gap-3">
-        <label class="flex items-center gap-3 text-sm text-slate-200">
-          <input
-            type="checkbox"
-            class="accent-emerald-400 h-4 w-4"
-            :checked="geekModeEnabled"
-            :disabled="geekModeLoading"
-            @change="toggleGeekMode"
-          />
-          <span>Enable Geek Mode</span>
-        </label>
-        <p class="text-xs text-slate-400">
-          Reveals power-user information across the UI: process and Database Health metrics on supported service pages; CPU, memory, disk I/O, and port details; resource badges on dashboard cards; dependency graph JSON export and API latency badges. Database Health collection remains opt-in per service.
-          <a
-            href="https://dumbarr.com/frontend/settings/#geek-mode"
-            target="_blank"
-            rel="noopener"
-            class="text-sky-400 hover:text-sky-300 underline"
-          >Learn more</a>
-        </p>
-        <p v-if="geekModeLoading" class="text-xs text-slate-400">Updating...</p>
-        <p v-else-if="geekModeError" class="text-xs text-amber-300">{{ geekModeError }}</p>
-      </div>
-    </SettingsSection>
-
-    <!-- Authentication Section -->
-    <SettingsSection v-if="authStore.authSupported" section-id="authentication" title="Authentication">
-      <div class="px-2 flex flex-col gap-6">
-        <!-- Authentication Toggle -->
-        <div class="bg-slate-800 rounded-lg p-6 border border-slate-700">
-          <div class="flex items-start justify-between">
-            <div class="flex-1">
-              <h3 class="text-lg font-semibold mb-2 flex items-center gap-2">
-                <span class="material-symbols-rounded !text-[20px]">{{ authStore.isAuthEnabled ? 'lock' : 'lock_open' }}</span>
-                <span>Authentication</span>
-              </h3>
-              <p class="text-sm text-slate-400 mb-4">
-                {{ authStore.isAuthEnabled
-                  ? 'Authentication is enabled. API access requires a valid token.'
-                  : 'Authentication is disabled. API access is unrestricted.'
-                }}
-              </p>
-              <div v-if="authActionError && !showDisableAuthWarning" class="workflow-inline-issue mb-4" role="alert" aria-live="polite">
-                <span class="material-symbols-rounded" aria-hidden="true">error</span>
-                <span class="min-w-0 flex-1">{{ authActionError }}</span>
-                <button type="button" class="text-sm underline" @click="authStore.isAuthEnabled ? handleDisableAuth() : handleEnableAuth()">Retry</button>
-              </div>
-              <div v-if="!authStore.isAuthEnabled && !authStore.hasUsers" class="bg-blue-900/30 border border-blue-700/50 rounded-lg p-4 mb-4">
-                <div class="flex items-start gap-3">
-                  <span class="material-symbols-rounded text-blue-400 text-xl">info</span>
-                  <div class="text-sm text-blue-200 flex-1">
-                    <p class="font-semibold mb-1">No users configured</p>
-                    <p class="text-blue-300 mb-3">
-                      Create your first user account to enable authentication and secure your dashboard.
-                    </p>
-                    <button
-                      @click="openAddUserModal"
-                      class="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 rounded text-white font-medium transition-colors"
-                    >
-                      <span class="material-symbols-rounded !text-[18px]">person_add</span>
-                      <span>Create First User</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-            <div class="ml-4">
-              <button
-                v-if="authStore.isAuthEnabled"
-                @click="showDisableAuthWarning = true"
-                class="flex items-center gap-2 px-4 py-2 bg-amber-600 hover:bg-amber-500 rounded text-white font-medium transition-colors"
-              >
-                <span class="material-symbols-rounded !text-[18px]">lock_open</span>
-                <span>Disable Auth</span>
-              </button>
-              <button
-                v-else
-                @click="handleEnableAuth"
-                :disabled="!authStore.hasUsers && !authStore.oidcLoginEnabled"
-                :title="!authStore.hasUsers && !authStore.oidcLoginEnabled ? 'Create a local user or configure SSO first' : 'Enable authentication'"
-                class="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 rounded text-white font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <span class="material-symbols-rounded !text-[18px]">lock</span>
-                <span>Enable Auth</span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <AuthProviderSettings
-          v-if="authOidcSupported"
-          :hybrid-supported="authHybridSupported"
-          :managed-authelia-supported="managedAutheliaSupported"
-        />
-        <div
-          v-else-if="authCapabilitiesLoaded"
-          class="rounded-lg border border-slate-700 bg-slate-800 p-4 text-sm text-slate-300"
-        >
-          <p class="font-semibold text-slate-100">Single sign-on is unavailable on this DUMB backend</p>
-          <p class="mt-1 text-slate-400">
-            Local authentication remains available. Upgrade DUMB to a version that
-            advertises the <code>auth_oidc</code> capability to configure Authelia
-            or another OIDC provider here.
-          </p>
-        </div>
-        <div
-          v-else
-          class="rounded-lg border border-slate-700 bg-slate-800 p-4 text-sm text-slate-400"
-        >
-          Checking single sign-on support…
-        </div>
-
-        <!-- Logged in user info -->
-        <div v-if="authStore.isAuthEnabled" class="flex flex-col items-start gap-3">
-          <div class="flex items-center gap-2 text-sm text-slate-300">
-            <span class="material-symbols-rounded !text-[18px] text-emerald-400">check_circle</span>
-            <span>Logged in as <strong class="text-white">{{ authStore.user?.username }}</strong></span>
-          </div>
-          <button
-            @click="handleLogout"
-            class="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-500 rounded text-white font-medium transition-colors"
-          >
-            <span class="material-symbols-rounded !text-[18px]">logout</span>
-            <span>Logout</span>
-          </button>
-        </div>
-
-        <!-- User Management -->
-        <div v-if="authStore.hasUsers" class="mt-4">
-          <div class="flex items-center justify-between mb-4">
-            <h3 class="text-xl font-semibold">User Management</h3>
-            <button
-              v-if="authStore.isAuthEnabled"
-              @click="openAddUserModal"
-              class="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 rounded text-white font-medium transition-colors"
-            >
-              <span class="material-symbols-rounded !text-[18px]">add</span>
-              <span>Add User</span>
-            </button>
-          </div>
-
-          <p v-if="usersLoading" class="text-sm text-slate-400 mb-4">Loading users...</p>
-          <div v-if="usersError" class="bg-red-900/30 border border-red-700/50 rounded-lg p-4 mb-4">
-            <div class="flex items-start gap-3">
-              <span class="material-symbols-rounded text-red-400 text-xl">error</span>
-              <p class="text-sm text-red-200">{{ usersError }}</p>
-            </div>
-          </div>
-          <div v-if="!usersLoading" class="bg-slate-800 rounded-lg overflow-hidden">
-            <table class="w-full">
-              <thead class="bg-slate-700">
-                <tr>
-                  <th class="px-4 py-3 text-left text-sm font-semibold">Username</th>
-                  <th class="px-4 py-3 text-left text-sm font-semibold">Status</th>
-                  <th class="px-4 py-3 text-right text-sm font-semibold">Actions</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-slate-700">
-                <tr v-for="user in usersList" :key="user.username" class="hover:bg-slate-750">
-                  <td class="px-4 py-3 text-sm">{{ user.username }}</td>
-                  <td class="px-4 py-3 text-sm">
-                    <span
-                      :class="user.disabled ? 'text-red-400 bg-red-900/20 border-red-700/50' : 'text-emerald-400 bg-emerald-900/20 border-emerald-700/50'"
-                      class="inline-flex items-center gap-1 px-2 py-1 rounded text-xs border"
-                    >
-                      <span class="material-symbols-rounded !text-[14px]">
-                        {{ user.disabled ? 'block' : 'check_circle' }}
-                      </span>
-                      <span>{{ user.disabled ? 'Disabled' : 'Active' }}</span>
-                    </span>
-                  </td>
-                  <td class="px-4 py-3 text-sm text-right">
-                    <div class="flex items-center justify-end gap-2">
-                      <button
-                        @click="toggleUserStatus(user.username, user.disabled)"
-                        :disabled="!!userActionLoading[user.username]"
-                        class="flex items-center gap-1 px-3 py-1.5 bg-blue-600 hover:bg-blue-500 rounded text-xs font-medium transition-colors disabled:opacity-50"
-                      >
-                        <span class="material-symbols-rounded !text-[14px]">
-                          {{ user.disabled ? 'check' : 'block' }}
-                        </span>
-                        <span>{{ user.disabled ? 'Enable' : 'Disable' }}</span>
-                      </button>
-                      <button
-                        v-if="showDeleteConfirm === user.username"
-                        @click="handleDeleteUser(user.username)"
-                        :disabled="!!userActionLoading[user.username] || user.username === authStore.user?.username"
-                        class="flex items-center gap-1 px-3 py-1.5 bg-red-700 hover:bg-red-600 rounded text-xs font-medium transition-colors disabled:opacity-50"
-                      >
-                        <span class="material-symbols-rounded !text-[14px]">check</span>
-                        <span>Confirm</span>
-                      </button>
-                      <button
-                        v-else
-                        @click="confirmDeleteUser(user.username)"
-                        :disabled="!!userActionLoading[user.username] || user.username === authStore.user?.username"
-                        :title="user.username === authStore.user?.username ? 'Cannot delete your own account' : 'Delete user'"
-                        class="flex items-center gap-1 px-3 py-1.5 bg-red-600 hover:bg-red-500 rounded text-xs font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                      >
-                        <span class="material-symbols-rounded !text-[14px]">delete</span>
-                        <span>Delete</span>
-                      </button>
-                      <button
-                        v-if="showDeleteConfirm === user.username"
-                        @click="cancelDelete"
-                        class="flex items-center gap-1 px-3 py-1.5 bg-slate-600 hover:bg-slate-500 rounded text-xs font-medium transition-colors"
-                      >
-                        <span class="material-symbols-rounded !text-[14px]">close</span>
-                        <span>Cancel</span>
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-    </SettingsSection>
-
-    <!-- Add User Modal -->
-    <div
-      v-if="showAddUserModal"
-      class="fixed inset-0 bg-black/50 flex items-center justify-center z-50 px-4"
-      @click.self="closeAddUserModal"
-    >
-      <div class="bg-slate-800 rounded-lg p-6 max-w-md w-full">
-        <div class="flex items-center justify-between mb-4">
-          <h3 class="text-xl font-semibold">Add New User</h3>
-          <button
-            @click="closeAddUserModal"
-            class="text-slate-400 hover:text-white transition-colors"
-          >
-            <span class="material-symbols-rounded">close</span>
-          </button>
-        </div>
-
-        <form @submit.prevent="handleAddUser" class="flex flex-col gap-4">
-          <div>
-            <label for="new-username" class="block text-sm font-medium mb-1">Username</label>
-            <input
-              id="new-username"
-              v-model="newUserForm.username"
-              type="text"
-              minlength="3"
-              required
-              class="w-full px-3 py-2 bg-slate-900 border border-slate-600 rounded text-white focus:border-blue-500 outline-none"
-              placeholder="Enter username (min 3 characters)"
-            />
-          </div>
-
-          <div>
-            <label for="new-password" class="block text-sm font-medium mb-1">Password</label>
-            <div class="flex items-center gap-2">
-              <input
-                id="new-password"
-                v-model="newUserForm.password"
-                :type="showNewUserPassword ? 'text' : 'password'"
-                minlength="8"
-                maxlength="72"
-                required
-                class="flex-1 px-3 py-2 bg-slate-900 border border-slate-600 rounded text-white focus:border-blue-500 outline-none"
-                placeholder="Enter password (8-72 characters)"
-              />
-              <button
-                type="button"
-                class="px-3 py-2 bg-slate-700 border border-slate-600 rounded text-slate-200 hover:bg-slate-600"
-                :aria-label="showNewUserPassword ? 'Hide password' : 'Show password'"
-                @click="showNewUserPassword = !showNewUserPassword"
-              >
-                <span class="material-symbols-rounded !text-[18px]">
-                  {{ showNewUserPassword ? 'visibility_off' : 'visibility' }}
-                </span>
-              </button>
-            </div>
-          </div>
-
-          <div>
-            <label for="confirm-password" class="block text-sm font-medium mb-1">Confirm Password</label>
-            <div class="flex items-center gap-2">
-              <input
-                id="confirm-password"
-                v-model="newUserForm.confirmPassword"
-                :type="showNewUserConfirmPassword ? 'text' : 'password'"
-                minlength="8"
-                maxlength="72"
-                required
-                class="flex-1 px-3 py-2 bg-slate-900 border border-slate-600 rounded text-white focus:border-blue-500 outline-none"
-                placeholder="Confirm password"
-              />
-              <button
-                type="button"
-                class="px-3 py-2 bg-slate-700 border border-slate-600 rounded text-slate-200 hover:bg-slate-600"
-                :aria-label="showNewUserConfirmPassword ? 'Hide confirm password' : 'Show confirm password'"
-                @click="showNewUserConfirmPassword = !showNewUserConfirmPassword"
-              >
-                <span class="material-symbols-rounded !text-[18px]">
-                  {{ showNewUserConfirmPassword ? 'visibility_off' : 'visibility' }}
-                </span>
-              </button>
-            </div>
-          </div>
-
-          <p v-if="newUserError" class="text-sm text-red-400">{{ newUserError }}</p>
-
-          <div class="flex gap-3 mt-2">
-            <button
-              type="submit"
-              :disabled="newUserLoading"
-              class="flex-1 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 rounded text-white font-medium transition-colors disabled:opacity-50"
-            >
-              {{ newUserLoading ? 'Creating...' : 'Create User' }}
-            </button>
-            <button
-              type="button"
-              @click="closeAddUserModal"
-              :disabled="newUserLoading"
-              class="px-4 py-2 bg-slate-600 hover:bg-slate-500 rounded text-white font-medium transition-colors disabled:opacity-50"
-            >
-              Cancel
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
-
     <SettingsSection v-slot="{ open }" section-id="backups" title="Backups and restore" description="Manage backup destinations, review installation coverage, schedule backups and restore retained archives." lazy>
       <InstallationBackupPanel :enabled="open" />
+    </SettingsSection>
+
+    <SettingsSection section-id="about" title="About">
+      <div class="px-2 flex flex-col gap-4">
+        <div v-for="(service, index) in services" :key="index" class="flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:gap-4">
+          <p class="font-semibold sm:min-w-48">{{ service.process_name }}</p>
+          <AboutServiceVersion :service="service" />
+          <button
+            v-if="projectUpdateNotice(service)"
+            type="button"
+            class="rounded-md border border-amber-400/30 bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-100 transition hover:border-amber-300/60 hover:bg-amber-500/20"
+            :title="projectUpdateTitle(service)"
+            @click="openProjectUpdates"
+          >
+            {{ projectUpdateBadge(service) }}
+          </button>
+          <a
+            v-if="sponsorUrl(service)"
+            :href="sponsorUrl(service)"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="flex items-center gap-1.5 px-3 py-2 rounded-md bg-pink-500/10 text-xs font-medium px-2 py-1 text-pink-300 border border-pink-500/30 hover:bg-pink-500/20 hover:text-pink-200 transition"
+            aria-label="Sponsor this project"
+            title="Sponsor this project"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"
+                class="h-3.5 w-3.5 fill-current" aria-hidden="true">
+              <path d="M12 21s-6.716-4.324-9.193-7.04C1.02 11.972 1 9.558 2.64 7.918a5.01 5.01 0 0 1 7.09 0L12 10.187l2.27-2.27a5.01 5.01 0 0 1 7.09 0c1.64 1.64 1.62 4.054-.167 6.042C18.716 16.676 12 21 12 21z"/>
+            </svg>
+            <span>Sponsor</span>
+          </a>
+        </div>
+      </div>
+    </SettingsSection>
+
+    <SettingsSection section-id="service-artwork" title="Service artwork and licenses">
+      <div class="mt-2 space-y-2 [&_a]:underline">
+        <p>Unmodified icons identify supported services. No affiliation or endorsement is implied.</p>
+        <p>Plex, the Plex Play logo and Plex Media Server are trademarks of Plex and used under a license.</p>
+        <p>Silo and the Silo logo are trademarks of Silo Media L.L.C. Icon © 2026 Silo Media L.L.C.</p>
+        <p>Sonarr, Radarr, Lidarr, Readarr, Sportarr, Whisparr and Bazarr contributors · <a href="/licenses/GPL-3.0.txt">GPL v3</a> · <a href="/licenses/sonarr-copyright.md">Sonarr credits</a></p>
+        <p>Cleanuparr, Chaptarr, Navidrome, Kavita, NeutArr, Audiobookshelf, Riven and Tautulli · GPL v3. AIOStreams, Profilarr and Pulsarr · <a href="/licenses/AGPL-3.0.txt">AGPL v3</a>.</p>
+        <p>Prowlarr · <a href="https://www.freepik.com/vectors/box" target="_blank" rel="noopener noreferrer">Box vector created by Freepik</a>.</p>
+        <p>Traefik Proxy Admin · <a href="/licenses/tpa-notice.txt">Contributor notice</a> · <a href="/licenses/AGPL-3.0.txt">AGPL 3.0 or later</a>.</p>
+        <p>InfiniDysk, Seerr, Traefik, pgAdmin, Kometa, AltMount, Decypharr, FlareSolverr, Maintainerr, rclone, SABnzbd and Transmission · <a href="/licenses/service-artwork.txt">Project credits and license notices</a>.</p>
+        <p>MediaStorm, Zilean and Zurg · project icons for identification; separate artwork permissions unconfirmed.</p>
+        <p>Jellyfin Project · <a href="/licenses/jellyfin-artwork.txt">CC BY-SA 4.0</a></p>
+        <p>© 2026 Authelia · <a href="/licenses/authelia-artwork.txt">Apache 2.0</a></p>
+        <p>Deluge · Jakub Steiner and Tuomas Kuosmanen · <a href="https://creativecommons.org/licenses/by-sa/2.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 2.0</a></p>
+        <p>qBittorrent contributors · <a href="/licenses/GPL-3.0.txt">GPL 3.0 or later</a></p>
+        <a href="/images/service-logos/SOURCES.md" target="_blank" rel="noopener noreferrer">Artwork sources and notices</a>
+      </div>
     </SettingsSection>
 
     <SettingsSection section-id="support" title="Support">
@@ -1213,7 +1180,9 @@ onMounted(() => {
       </div>
     </SettingsSection>
 
-    <SettingsSection section-id="contributors" title="Contributors">
+    <SettingsSection section-id="contributors" title="Contributors" lazy @opened="getContributors">
+      <p v-if="contributorsLoading" role="status">Loading contributors…</p>
+      <button v-else-if="contributorsFailed" class="underline" @click="getContributors">Could not load contributors. Retry</button>
       <div class="px-2 flex flex-wrap gap-2 items-center">
         <button v-for="contributor in contributorsList" :key="contributor.id"
           class="rounded-full h-16 w-16 bg-slate-800 border border-slate-500"
@@ -1222,6 +1191,113 @@ onMounted(() => {
         </button>
       </div>
     </SettingsSection>
+    </SettingsWorkspace>
+
+    <!-- Add User Modal -->
+    <div
+      v-if="showAddUserModal"
+      class="fixed inset-0 bg-black/50 flex items-center justify-center z-50 px-4"
+      @click.self="closeAddUserModal"
+    >
+      <div class="bg-slate-800 rounded-lg p-6 max-w-md w-full">
+        <div class="flex items-center justify-between mb-4">
+          <h3 class="text-xl font-semibold">Add New User</h3>
+          <button
+            @click="closeAddUserModal"
+            class="text-slate-400 hover:text-white transition-colors dumb-button"
+          >
+            <span class="material-symbols-rounded">close</span>
+          </button>
+        </div>
+
+        <form @submit.prevent="handleAddUser" class="flex flex-col gap-4">
+          <div>
+            <label for="new-username" class="block text-sm font-medium mb-1">Username</label>
+            <input
+              id="new-username"
+              v-model="newUserForm.username"
+              type="text"
+              minlength="3"
+              required
+              class="w-full px-3 py-2 bg-slate-900 border border-slate-600 rounded text-white focus:border-blue-500 outline-none dumb-control"
+              placeholder="Enter username (min 3 characters)"
+            />
+          </div>
+
+          <div>
+            <label for="new-password" class="block text-sm font-medium mb-1">Password</label>
+            <div class="flex items-center gap-2">
+              <input
+                id="new-password"
+                v-model="newUserForm.password"
+                :type="showNewUserPassword ? 'text' : 'password'"
+                minlength="8"
+                maxlength="72"
+                required
+                class="flex-1 px-3 py-2 bg-slate-900 border border-slate-600 rounded text-white focus:border-blue-500 outline-none dumb-control"
+                placeholder="Enter password (8-72 characters)"
+              />
+              <button
+                type="button"
+                class="px-3 py-2 bg-slate-700 border border-slate-600 rounded text-slate-200 hover:bg-slate-600 dumb-button"
+                :aria-label="showNewUserPassword ? 'Hide password' : 'Show password'"
+                @click="showNewUserPassword = !showNewUserPassword"
+              >
+                <span class="material-symbols-rounded !text-[18px]">
+                  {{ showNewUserPassword ? 'visibility_off' : 'visibility' }}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label for="confirm-password" class="block text-sm font-medium mb-1">Confirm Password</label>
+            <div class="flex items-center gap-2">
+              <input
+                id="confirm-password"
+                v-model="newUserForm.confirmPassword"
+                :type="showNewUserConfirmPassword ? 'text' : 'password'"
+                minlength="8"
+                maxlength="72"
+                required
+                class="flex-1 px-3 py-2 bg-slate-900 border border-slate-600 rounded text-white focus:border-blue-500 outline-none dumb-control"
+                placeholder="Confirm password"
+              />
+              <button
+                type="button"
+                class="px-3 py-2 bg-slate-700 border border-slate-600 rounded text-slate-200 hover:bg-slate-600 dumb-button"
+                :aria-label="showNewUserConfirmPassword ? 'Hide confirm password' : 'Show confirm password'"
+                @click="showNewUserConfirmPassword = !showNewUserConfirmPassword"
+              >
+                <span class="material-symbols-rounded !text-[18px]">
+                  {{ showNewUserConfirmPassword ? 'visibility_off' : 'visibility' }}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <p v-if="newUserError" class="text-sm text-red-400">{{ newUserError }}</p>
+
+          <div class="flex gap-3 mt-2">
+            <button
+              type="submit"
+              :disabled="newUserLoading"
+              class="flex-1 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 rounded text-white font-medium transition-colors disabled:opacity-50 dumb-button dumb-button--primary"
+            >
+              {{ newUserLoading ? 'Creating...' : 'Create User' }}
+            </button>
+            <button
+              type="button"
+              @click="closeAddUserModal"
+              :disabled="newUserLoading"
+              class="px-4 py-2 bg-slate-600 hover:bg-slate-500 rounded text-white font-medium transition-colors disabled:opacity-50 dumb-button"
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
 
     <!-- Disable Auth Warning Modal -->
     <div
@@ -1229,7 +1305,7 @@ onMounted(() => {
       class="fixed inset-0 bg-black/50 flex items-center justify-center z-50 px-4"
       @click.self="showDisableAuthWarning = false"
     >
-      <div class="bg-slate-800 rounded-lg p-6 max-w-md w-full border-2 border-amber-600">
+      <div class="bg-slate-800 rounded-lg p-6 max-w-md w-full border-2 border-amber-600 dumb-panel">
         <div class="flex items-start gap-4 mb-4">
           <span class="material-symbols-rounded text-amber-500 text-3xl">warning</span>
           <div class="flex-1">
@@ -1252,14 +1328,14 @@ onMounted(() => {
         <div v-if="authActionError" class="workflow-inline-issue mb-4" role="alert" aria-live="polite">
           <span class="material-symbols-rounded" aria-hidden="true">error</span>
           <span class="min-w-0 flex-1">Disable authentication failed: {{ authActionError }}</span>
-          <button type="button" class="text-sm underline" :disabled="disableAuthLoading" @click="handleDisableAuth">Retry</button>
+          <button type="button" class="text-sm underline dumb-button" :disabled="disableAuthLoading" @click="handleDisableAuth">Retry</button>
         </div>
 
         <div class="flex gap-3 mt-6">
           <button
             @click="handleDisableAuth"
             :disabled="disableAuthLoading"
-            class="flex-1 px-4 py-2 bg-amber-600 hover:bg-amber-500 rounded text-white font-medium transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
+            class="flex-1 px-4 py-2 bg-amber-600 hover:bg-amber-500 rounded text-white font-medium transition-colors disabled:opacity-50 flex items-center justify-center gap-2 dumb-button"
           >
             <span v-if="!disableAuthLoading" class="material-symbols-rounded !text-[18px]">lock_open</span>
             <span>{{ disableAuthLoading ? 'Disabling...' : 'Yes, Disable Authentication' }}</span>
@@ -1267,14 +1343,14 @@ onMounted(() => {
           <button
             @click="showDisableAuthWarning = false"
             :disabled="disableAuthLoading"
-            class="px-4 py-2 bg-slate-600 hover:bg-slate-500 rounded text-white font-medium transition-colors disabled:opacity-50"
+            class="px-4 py-2 bg-slate-600 hover:bg-slate-500 rounded text-white font-medium transition-colors disabled:opacity-50 dumb-button"
           >
             Cancel
           </button>
         </div>
       </div>
     </div>
-  </div>
+  </main>
 </template>
 
 <style scoped>

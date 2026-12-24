@@ -18,32 +18,34 @@ const open = async (type, { hash = '', storage = {}, denyStorage = false } = {})
     if (denyStorage) await page.addInitScript(() => { Object.defineProperty(window,'localStorage',{get(){throw new DOMException('Storage denied','SecurityError')}}) })
     await page.goto(fixture.origin + '/settings' + hash)
     await page.waitForFunction(() => globalThis.settingsFixture?.ready)
-    await page.getByTestId('settings-section-about').waitFor()
+    await page.getByRole('navigation', { name: 'Settings categories' }).waitFor()
     return { browser, page, errors }
   } catch(error) { await browser.close(); throw error }
 }
 const section = (page,id) => page.getByTestId('settings-section-'+id)
-const expanded = async (page,id) => section(page,id).getByRole('button').first().getAttribute('aria-expanded')
+const expanded = async (page,id) => section(page,id).locator('.settings-section-toggle').getAttribute('aria-expanded')
 for (const [name,type] of [['Chromium',chromium],['Firefox',firefox]]) {
-  test(name+': Settings defaults collapsed, backups sit below account controls and only user choices persist', {timeout:60000}, async () => {
+  test(name+': Settings groups controls, supports search and preserves explicit choices', {timeout:60000}, async () => {
     const {browser,page,errors}=await open(type,{storage:{'dmbdb.settings.section.about.open':'true','dmbdb.settings.section.backups.open':'false'}})
     try {
-      const headings=page.locator('[data-testid^="settings-section-"] > .settings-section-heading button')
-      for (const open of await headings.evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-expanded')))) assert.equal(open,'false')
+      assert.equal(await expanded(page,'dashboard'),'true')
+      assert.equal(await section(page,'about').isVisible(),false)
+      await page.getByRole('searchbox').fill('sponsor')
+      await page.getByRole('searchbox').press('Enter')
+      await section(page,'about').waitFor()
+      assert.equal(await expanded(page,'about'),'true')
       assert.equal(await page.getByRole('heading',{name:'About',exact:true}).count(),1)
       assert.equal(await page.getByRole('region',{name:'About',exact:true}).count(),1)
-      assert.equal(await page.getByRole('region',{name:'Backups and restore',exact:true}).count(),1)
       const ids=await page.locator('[data-testid^="settings-section-"]').evaluateAll(nodes=>nodes.map(node=>node.id))
       assert.ok(ids.indexOf('backups')>ids.indexOf('advanced'))
       assert.ok(ids.indexOf('backups')>ids.indexOf('authentication'))
       assert.equal(await page.evaluate(()=>Object.keys(localStorage).some(key=>key.endsWith('.user-choice'))),false)
-      await section(page,'about').getByRole('button').first().click()
-      assert.equal(await expanded(page,'about'),'true')
+      await section(page,'support').getByRole('button').first().click()
       await page.reload();await page.waitForFunction(()=>globalThis.settingsFixture?.ready)
-      assert.equal(await expanded(page,'about'),'true')
-      await section(page,'about').getByRole('button').first().click()
+      assert.equal(await expanded(page,'support'),'true')
+      await section(page,'support').getByRole('button').first().click()
       await page.reload();await page.waitForFunction(()=>globalThis.settingsFixture?.ready)
-      assert.equal(await expanded(page,'about'),'false')
+      assert.equal(await expanded(page,'support'),'false')
       assert.deepEqual(errors,[])
     } finally { await browser.close() }
   })
@@ -51,10 +53,15 @@ for (const [name,type] of [['Chromium',chromium],['Firefox',firefox]]) {
     const {browser,page,errors}=await open(type,{denyStorage:true})
     try {
       assert.equal(await expanded(page,'about'),'false')
-      await section(page,'about').getByRole('button').first().click()
+      await page.getByRole('button',{name:'About & support'}).click()
       assert.equal(await expanded(page,'about'),'true')
       await section(page,'about').getByRole('button').first().click()
       assert.equal(await expanded(page,'about'),'false')
+      await page.getByRole('button',{name:'Display',exact:true}).click()
+      const map = page.getByLabel('Show service map')
+      await map.uncheck()
+      assert.equal(await map.isChecked(), false)
+      assert.equal(await page.getByLabel('Default service map view').isDisabled(), true)
       assert.deepEqual(errors,[])
     } finally { await browser.close() }
   })
@@ -135,3 +142,26 @@ for (const [name,type] of [['Chromium',chromium],['Firefox',firefox]]) {
     } finally { await browser.close() }
   })
 }
+
+test('contributors load only on demand and reuse a successful response', async () => {
+  const { browser, page, errors } = await open(chromium)
+  try {
+    const requests = []
+    await page.route('**/contributors', route => {
+      requests.push(route.request().url())
+      return route.fulfill({json: [{id: 1, login: 'example'}]})
+    })
+    await page.reload()
+    await page.waitForFunction(() => globalThis.settingsFixture?.ready)
+    assert.equal(requests.length, 0)
+    await page.getByRole('button',{name:'About & support'}).click()
+    const panel = section(page, 'contributors')
+    const toggle = panel.getByRole('button').first()
+    await toggle.click()
+    await panel.locator('img').waitFor({timeout: 5000})
+    await toggle.click()
+    await toggle.click()
+    assert.equal(requests.length, 2)
+    assert.deepEqual(errors, [])
+  } finally { await browser.close() }
+})

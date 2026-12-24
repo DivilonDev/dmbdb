@@ -1,4 +1,5 @@
 <script setup>
+import { shallowRef, triggerRef, toRaw } from 'vue'
 import { useLocalStorage, useSessionStorage } from '@vueuse/core'
 import { configRepository } from '~/services/config.js'
 import axios from 'axios'
@@ -13,12 +14,14 @@ import {
 const metricsStore = useMetricsStore()
 const minimalMode = useLocalStorage('dumb.minimalMode', false)
 const metrics = ref(null)
-const history = ref([])
+const history = shallowRef([])
 const historyTruncated = ref(false)
+import { useStatusStore } from '~/stores/status.js'
+const liveServices = useStatusStore()
+const managedStatus = name => liveServices.statusForService({ process_name: name })
 const connectionStatus = ref('disconnected')
 const errorMessage = ref(null)
 const lastUpdated = ref(null)
-const reconnectAttempts = ref(0)
 const intervalSeconds = 2
 const historyEnabled = useLocalStorage('metrics.historyEnabled', true)
 const historyHours = useLocalStorage('metrics.historyHours', 6)
@@ -126,13 +129,12 @@ const selectedProcessKind = ref('managed')
 const cpuMode = useLocalStorage('metrics.cpuMode', 'total')
 const historyPresets = [1, 6, 12, 24, 72]
 const historyPreset = useLocalStorage('metrics.historyPreset', '6')
-const historySeriesOverride = ref(null)
-const historyTimestampsOverride = ref([])
+const historySeriesOverride = shallowRef(null)
+const historyTimestampsOverride = shallowRef([])
 const historyStatsOverride = ref(null)
 const historyBucketEffective = ref(null)
 const effectiveBucketSeconds = computed(() => (
   historyBucketEffective.value
-  || metricsStore.historyBucketSeconds
   || historyBucketSeconds.value
 ))
 const headerTooltip = ref(null)
@@ -171,7 +173,7 @@ const visibleRowCount = 12
 const overscanRows = 5
 
 let isUnmounted = false
-let pendingHistoryRefresh = false
+let historyRequest = 0
 let headerPressTimer = null
 let headerTooltipTimer = null
 let suppressHeaderClickOnce = false
@@ -671,8 +673,9 @@ const rangeLabel = computed(() => {
   return `${formatTooltipTime(start)} → ${formatTooltipTime(end)}`
 })
 
+let metricsPageActive = false
 const connect = () => {
-  if (minimalMode.value) {
+  if (minimalMode.value || !metricsPageActive || document.visibilityState === 'hidden') {
     metricsStore.disconnect()
     connectionStatus.value = 'disconnected'
     return
@@ -683,6 +686,7 @@ const connect = () => {
 }
 
 const disconnect = () => {
+  historyRequest++
   metricsStore.disconnect()
   connectionStatus.value = 'disconnected'
 }
@@ -733,8 +737,8 @@ const applyHistoryPayload = (payload, source) => {
     : history.value.map((item) => item.timestamp)
   historyStatsOverride.value = normalizeStatsPayload(payload.stats)
   historyBucketEffective.value = payload.bucket_seconds ?? null
-  if (history.value.length) {
-    metrics.value = history.value[history.value.length - 1]
+  if (history.value.length && (!metrics.value || history.value.at(-1)?.timestamp > metrics.value.timestamp)) {
+    metrics.value = history.value.at(-1)
     lastUpdated.value = metrics.value?.timestamp ? metrics.value.timestamp * 1000 : Date.now()
   }
 }
@@ -743,7 +747,8 @@ const manualReconnect = () => {
   if (minimalMode.value) return
   pendingHistoryRefresh = false
   reconnectAttempts.value = 0
-  metricsStore.resume()
+  disconnect()
+  connect()
 }
 
 const loadSnapshot = async () => {
@@ -760,7 +765,8 @@ const loadSnapshot = async () => {
 }
 
 const loadHistory = async (force = false) => {
-  if (minimalMode.value) return
+  const request = ++historyRequest
+  if (minimalMode.value || !metricsPageActive || document.visibilityState === 'hidden') return
   if (!historyEnabled.value) {
     history.value = []
     historyTruncated.value = false
@@ -770,27 +776,13 @@ const loadHistory = async (force = false) => {
     historyBucketEffective.value = null
     return
   }
-  if (!force && metricsStore.historyItems?.length) {
-    applyHistoryPayload(
-      {
-        items: metricsStore.historyItems,
-        series: metricsStore.historySeries,
-        timestamps: metricsStore.historyTimestamps,
-        truncated: metricsStore.historyTruncated,
-        stats: metricsStore.historyStats,
-        bucket_seconds: metricsStore.historyBucketSeconds,
-      },
-      'bootstrap'
-    )
-    return
-  }
   const params = new URLSearchParams()
   const since = Date.now() / 1000 - historyHours.value * 60 * 60
   params.set('since', `${since}`)
   params.set('limit', `${historyLimit.value}`)
   params.set('max_points', `${historyMaxPoints.value}`)
   params.set('bucket_seconds', `${historyBucketSeconds.value}`)
-  const cacheIsValid = historyCache.value
+  const cacheIsValid = !force && historyCache.value
     && historyCache.value.hours === historyHours.value
     && historyCache.value.limit === historyLimit.value
     && historyCache.value.bucket_seconds === historyBucketSeconds.value
@@ -815,6 +807,7 @@ const loadHistory = async (force = false) => {
   }
   try {
     const response = await axios.get(`/api/metrics/history_series?${params.toString()}`)
+    if (isUnmounted || request !== historyRequest) return
     const payload = response.data
     applyHistoryPayload(payload, 'server')
     try {
@@ -842,7 +835,7 @@ const loadHistory = async (force = false) => {
       }
     }
   } catch (error) {
-    errorMessage.value = 'Failed to load history.'
+    if (request === historyRequest) errorMessage.value = 'Failed to load history.'
   }
 }
 
@@ -1202,13 +1195,7 @@ const databaseHealthAriaSort = (key) => {
   return databaseHealthSortDir.value === 'asc' ? 'ascending' : 'descending'
 }
 
-const applyHistorySettings = () => {
-  if (connectionStatus.value === 'connecting') {
-    pendingHistoryRefresh = true
-    return
-  }
-  loadHistory(true)
-}
+const applyHistorySettings = () => loadHistory(true)
 
 const handleTableScroll = (kind, event) => {
   const value = event.target.scrollTop || 0
@@ -1387,19 +1374,6 @@ const compactHistoryItems = (items, limit = 600) => {
         }))
       : [],
   }))
-}
-
-const scheduleHistoryReload = () => {
-  if (historyReloadTimer) clearTimeout(historyReloadTimer)
-  historyReloadTimer = setTimeout(() => {
-    historyReloadTimer = null
-    if (isUnmounted) return
-    if (connectionStatus.value === 'connecting') {
-      pendingHistoryRefresh = true
-      return
-    }
-    manualReconnect()
-  }, 800)
 }
 
 const updateSelectedProcess = (name) => {
@@ -1894,22 +1868,43 @@ const padSeriesPairToRange = (seriesA, seriesB, timestamps, start, end, fillValu
   }
 }
 
+const syncMetricsVisibility = () => {
+  if (document.visibilityState === 'hidden') disconnect()
+  else {
+    connect()
+    if (!history.value.length) loadHistory()
+  }
+}
+
+const activateMetrics = () => {
+  if (metricsPageActive) return
+  metricsPageActive = true
+  document.addEventListener('visibilitychange', syncMetricsVisibility)
+  connect()
+}
+
+const deactivateMetrics = () => {
+  if (!metricsPageActive) return
+  metricsPageActive = false
+  document.removeEventListener('visibilitychange', syncMetricsVisibility)
+  disconnect()
+}
+
 onMounted(() => {
   if (!metrics.value && metricsStore.latestSnapshot) {
     metrics.value = metricsStore.latestSnapshot
   } else if (!metrics.value && !minimalMode.value) {
     loadSnapshot()
   }
-  connect()
-  if (!minimalMode.value) loadHistory()
+  activateMetrics()
+  if (!minimalMode.value && document.visibilityState !== 'hidden') loadHistory()
   loadMetricsConfig()
   detectMetricsStorageSupport()
 })
 
 watch(minimalMode, enabled => {
   if (enabled) {
-    metricsStore.disconnect()
-    connectionStatus.value = 'disconnected'
+    disconnect()
   } else {
     connect()
     loadHistory()
@@ -1917,16 +1912,21 @@ watch(minimalMode, enabled => {
 })
 
 onActivated(() => {
-  connect()
+  activateMetrics()
 })
 
+onDeactivated(deactivateMetrics)
 onBeforeUnmount(() => {
   isUnmounted = true
+  deactivateMetrics()
 })
 
-onDeactivated(() => {
-  // Keep metrics websocket alive across page navigation.
-})
+// History rows are immutable. Avoid proxying every process and copying all
+// chart arrays twice per tick; notify shallow refs once per complete sample.
+const appendSample = (rows, value, limit) => {
+  rows.push(value)
+  if (limit > 0 && rows.length > limit) rows.splice(0, rows.length - limit)
+}
 
 watch(
   () => metricsStore.latestSnapshot,
@@ -1934,27 +1934,20 @@ watch(
     if (snapshot) {
       metrics.value = snapshot
       lastUpdated.value = snapshot?.timestamp ? snapshot.timestamp * 1000 : Date.now()
-      if (historyEnabled.value) {
-        history.value = [...history.value, snapshot].slice(-historyLimit.value)
+      if (historyEnabled.value && snapshot.timestamp > (history.value.at(-1)?.timestamp ?? 0)) {
+        const limit = historyLimit.value || 5000
+        appendSample(history.value, toRaw(snapshot), limit)
+        triggerRef(history)
         if (historySeriesOverride.value && historyTimestampsOverride.value) {
-          const limit = historyLimit.value || 0
           const prev = history.value.length > 1 ? history.value[history.value.length - 2] : null
           const ts = snapshot?.timestamp ?? null
-          historyTimestampsOverride.value = [...historyTimestampsOverride.value, ts]
-          if (limit > 0) {
-            historyTimestampsOverride.value = historyTimestampsOverride.value.slice(-limit)
-          }
+          appendSample(historyTimestampsOverride.value, ts, limit)
+          triggerRef(historyTimestampsOverride)
           const series = historySeriesOverride.value
-          series.cpu = [...(series.cpu || []), snapshot?.system?.cpu_percent ?? null]
-          series.mem = [...(series.mem || []), snapshot?.system?.mem?.percent ?? null]
-          series.disk = [...(series.disk || []), snapshot?.system?.disk?.percent ?? null]
-          series.inode = [...(series.inode || []), snapshot?.system?.inode?.percent ?? null]
-          if (limit > 0) {
-            series.cpu = series.cpu.slice(-limit)
-            series.mem = series.mem.slice(-limit)
-            series.disk = series.disk.slice(-limit)
-            series.inode = series.inode.slice(-limit)
-          }
+          appendSample(series.cpu, snapshot?.system?.cpu_percent ?? null, limit)
+          appendSample(series.mem, snapshot?.system?.mem?.percent ?? null, limit)
+          appendSample(series.disk, snapshot?.system?.disk?.percent ?? null, limit)
+          appendSample(series.inode, snapshot?.system?.inode?.percent ?? null, limit)
           const prevTs = prev?.timestamp ?? null
           const diskReadPrev = prev?.system?.disk_io?.read_bytes ?? null
           const diskWritePrev = prev?.system?.disk_io?.write_bytes ?? null
@@ -1971,17 +1964,11 @@ watch(
             if (dt <= 0 || delta < 0) return null
             return delta / dt
           }
-          series.diskReadRate = [...(series.diskReadRate || []), rateFor(diskRead, diskReadPrev)]
-          series.diskWriteRate = [...(series.diskWriteRate || []), rateFor(diskWrite, diskWritePrev)]
-          series.netSentRate = [...(series.netSentRate || []), rateFor(netSent, netSentPrev)]
-          series.netRecvRate = [...(series.netRecvRate || []), rateFor(netRecv, netRecvPrev)]
-          if (limit > 0) {
-            series.diskReadRate = series.diskReadRate.slice(-limit)
-            series.diskWriteRate = series.diskWriteRate.slice(-limit)
-            series.netSentRate = series.netSentRate.slice(-limit)
-            series.netRecvRate = series.netRecvRate.slice(-limit)
-          }
-          historySeriesOverride.value = { ...series }
+          appendSample(series.diskReadRate, rateFor(diskRead, diskReadPrev), limit)
+          appendSample(series.diskWriteRate, rateFor(diskWrite, diskWritePrev), limit)
+          appendSample(series.netSentRate, rateFor(netSent, netSentPrev), limit)
+          appendSample(series.netRecvRate, rateFor(netRecv, netRecvPrev), limit)
+          triggerRef(historySeriesOverride)
         }
       }
     }
@@ -2015,21 +2002,22 @@ watch(historyHours, (value) => {
 </script>
 
 <template>
-  <div class="relative h-full text-white bg-gray-900 flex flex-col gap-6 px-4 py-4 md:px-8 pb-12">
+  <div class="dumb-page relative min-h-full flex flex-col gap-6 px-4 py-4 md:px-8 pb-12">
     <InfoBar />
-    <div v-if="minimalMode" class="rounded-xl border border-sky-400/25 bg-sky-950/25 px-4 py-3 text-sm text-sky-100" role="status">
+    <div v-if="minimalMode" class="dumb-panel dumb-panel--quiet px-4 py-3 text-sm" role="status">
       Minimal mode is active. Live metrics and history requests are paused to reduce resource use.
     </div>
 
-    <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-      <div class="flex flex-wrap items-center gap-3">
-        <h1 class="text-4xl font-bold">Metrics</h1>
+    <header class="dumb-page-head">
+      <div class="dumb-page-head__copy">
+        <div class="flex flex-wrap items-center gap-3">
+        <h1 class="dumb-page-title">Metrics</h1>
         <span class="px-2.5 py-1 rounded-full border text-xs uppercase tracking-wide" :class="statusClass">
           {{ connectionStatus }}
         </span>
         <span
           v-if="system?.scope"
-          class="px-2 py-1 rounded-full border border-slate-700 text-[10px] uppercase tracking-wide text-slate-300"
+          class="dumb-badge uppercase tracking-wide"
           title="Metrics scope (set in dumb.metrics.system_scope). host=host totals, cgroup=container limits, auto=use cgroup if available."
           @touchstart.prevent="onHeaderTouchStart($event, 'Metrics scope (set in dumb.metrics.system_scope). host=host totals, cgroup=container limits, auto=use cgroup if available.')"
           @touchend="onHeaderTouchEnd"
@@ -2037,11 +2025,13 @@ watch(historyHours, (value) => {
         >
           {{ system.scope }}
         </span>
-        <span class="text-xs text-slate-300" v-if="lastUpdated">
+        <span class="dumb-badge" v-if="lastUpdated">
           Updated {{ formatTimestamp(lastUpdated) }}
         </span>
+        </div>
+        <p class="dumb-page-description">Live resource usage, system health, and retained service metrics.</p>
       </div>
-      <div class="flex flex-wrap items-center gap-1.5 w-full lg:w-auto lg:justify-end">
+      <div class="dumb-page-actions w-full lg:w-auto lg:justify-end">
         <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-300">
           <label class="flex items-center gap-1" title="Toggle history usage (historical range for charts)">
             <input type="checkbox" v-model="historyEnabled" class="accent-emerald-400" />
@@ -2052,7 +2042,7 @@ watch(historyHours, (value) => {
           </span>
           <label class="flex items-center gap-1" title="CPU display mode for process percentages">
             <span>CPU</span>
-            <select v-model="cpuMode" class="rounded bg-slate-800 border border-slate-700 px-2 py-0.5 text-[11px]">
+            <select v-model="cpuMode" class="rounded bg-slate-800 border border-slate-700 px-2 py-0.5 text-[11px] dumb-control !min-h-8 !px-2 !py-1">
               <option value="total">Total</option>
               <option value="per-core">Per-core</option>
             </select>
@@ -2077,7 +2067,7 @@ watch(historyHours, (value) => {
             <span>DB warn</span>
             <select
               v-model="databaseHealthAlertLevel"
-              class="rounded bg-slate-800 border border-slate-700 px-2 py-0.5 text-[11px]"
+              class="rounded bg-slate-800 border border-slate-700 px-2 py-0.5 text-[11px] dumb-control !min-h-8 !px-2 !py-1"
               aria-label="Database Health alert threshold"
             >
               <option value="moderate">Moderate</option>
@@ -2092,7 +2082,7 @@ watch(historyHours, (value) => {
               min="1"
               max="100"
               v-model.number="cpuWarnThreshold"
-              class="w-11 rounded bg-slate-800 border border-slate-700 px-1.5 py-0.5 text-[11px]"
+              class="w-11 rounded bg-slate-800 border border-slate-700 px-1.5 py-0.5 text-[11px] dumb-control !min-h-8 !px-1.5 !py-1"
               title="CPU warning threshold (%)"
               aria-label="CPU warning threshold"
               placeholder="CPU"
@@ -2102,7 +2092,7 @@ watch(historyHours, (value) => {
               min="1"
               max="100"
               v-model.number="memWarnThreshold"
-              class="w-11 rounded bg-slate-800 border border-slate-700 px-1.5 py-0.5 text-[11px]"
+              class="w-11 rounded bg-slate-800 border border-slate-700 px-1.5 py-0.5 text-[11px] dumb-control !min-h-8 !px-1.5 !py-1"
               title="Memory warning threshold (%)"
               aria-label="Memory warning threshold"
               placeholder="Mem"
@@ -2112,7 +2102,7 @@ watch(historyHours, (value) => {
               min="1"
               max="100"
               v-model.number="diskWarnThreshold"
-              class="w-11 rounded bg-slate-800 border border-slate-700 px-1.5 py-0.5 text-[11px]"
+              class="w-11 rounded bg-slate-800 border border-slate-700 px-1.5 py-0.5 text-[11px] dumb-control !min-h-8 !px-1.5 !py-1"
               title="Disk warning threshold (%)"
               aria-label="Disk warning threshold"
               placeholder="Disk"
@@ -2122,7 +2112,7 @@ watch(historyHours, (value) => {
               min="1"
               max="100"
               v-model.number="inodeWarnThreshold"
-              class="w-11 rounded bg-slate-800 border border-slate-700 px-1.5 py-0.5 text-[11px]"
+              class="w-11 rounded bg-slate-800 border border-slate-700 px-1.5 py-0.5 text-[11px] dumb-control !min-h-8 !px-1.5 !py-1"
               title="Inode usage warning threshold (%)"
               aria-label="Inode warning threshold"
               placeholder="Inode"
@@ -2133,7 +2123,7 @@ watch(historyHours, (value) => {
             <select
               v-model="historyPreset"
               :disabled="!historyEnabled"
-              class="rounded bg-slate-800 border border-slate-700 px-2 py-0.5 text-[11px] disabled:opacity-60"
+              class="rounded bg-slate-800 border border-slate-700 px-2 py-0.5 text-[11px] disabled:opacity-60 dumb-control !min-h-8 !px-2 !py-1"
             >
               <option v-for="preset in historyPresets" :key="preset" :value="`${preset}`">
                 {{ preset }}h
@@ -2149,7 +2139,7 @@ watch(historyHours, (value) => {
               step="0.5"
               v-model.lazy.number="historyHours"
               :disabled="!historyEnabled"
-              class="w-16 rounded bg-slate-800 border border-slate-700 px-1.5 py-0.5 text-[11px] disabled:opacity-60"
+              class="w-16 rounded bg-slate-800 border border-slate-700 px-1.5 py-0.5 text-[11px] disabled:opacity-60 dumb-control !min-h-8 !px-1.5 !py-1"
             />
           </label>
           <label class="flex items-center gap-1" title="History resolution (bucket size in seconds)">
@@ -2157,7 +2147,7 @@ watch(historyHours, (value) => {
             <select
               v-model.number="historyBucketSeconds"
               :disabled="!historyEnabled"
-              class="w-20 rounded bg-slate-800 border border-slate-700 px-2 py-0.5 text-[11px] disabled:opacity-60"
+              class="w-20 rounded bg-slate-800 border border-slate-700 px-2 py-0.5 text-[11px] disabled:opacity-60 dumb-control !min-h-8 !px-2 !py-1"
             >
               <option :value="1">1s</option>
               <option :value="2">2s</option>
@@ -2173,49 +2163,49 @@ watch(historyHours, (value) => {
         </div>
         <span v-if="errorMessage" class="text-xs text-rose-300 basis-full lg:basis-auto">{{ errorMessage }}</span>
         <button
-          class="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-[11px] font-medium"
+          class="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-[11px] font-medium dumb-button !min-h-8 !px-2 !py-1"
           title="Apply history range and limit"
           @click="applyHistorySettings"
         >
           Apply
         </button>
         <button
-          class="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-[11px] font-medium"
+          class="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-[11px] font-medium dumb-button !min-h-8 !px-2 !py-1"
           title="Export history as JSON"
           @click="exportHistory('json')"
         >
           Export JSON
         </button>
         <button
-          class="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-[11px] font-medium"
+          class="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-[11px] font-medium dumb-button !min-h-8 !px-2 !py-1"
           title="Export history as CSV"
           @click="exportHistory('csv')"
         >
           Export CSV
         </button>
         <button
-          class="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-[11px] font-medium"
+          class="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-[11px] font-medium dumb-button !min-h-8 !px-2 !py-1"
           title="Reconnect metrics websocket"
           @click="manualReconnect"
         >
           Reconnect
         </button>
         <button
-          class="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-[11px] font-medium"
+          class="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-[11px] font-medium dumb-button dumb-button--primary !min-h-8 !px-2 !py-1"
           title="Configure backend metrics retention and history settings"
           @click="metricsSettingsOpen = true"
         >
           Settings
         </button>
       </div>
-    </div>
+    </header>
 
     <div v-if="metricsSettingsOpen" class="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/80">
-      <div class="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 p-5 shadow-xl">
+      <div class="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 p-5 shadow-xl dumb-panel">
         <div class="flex items-center justify-between">
           <h2 class="text-lg font-semibold">Metrics Settings</h2>
           <button
-            class="text-slate-400 hover:text-slate-200"
+            class="text-slate-400 hover:text-slate-200 dumb-button"
             title="Close"
             @click="metricsSettingsOpen = false"
           >
@@ -2223,7 +2213,7 @@ watch(historyHours, (value) => {
           </button>
         </div>
         <div class="mt-4 grid gap-3 text-sm">
-          <div v-if="metricsFilesystemSelectionSupported" class="rounded-lg border border-slate-700 bg-slate-800/30 p-4 space-y-3">
+          <div v-if="metricsFilesystemSelectionSupported" class="rounded-lg border border-slate-700 bg-slate-800/30 p-4 space-y-3 dumb-panel">
             <div class="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h3 class="font-semibold">Monitored Filesystems</h3>
@@ -2233,7 +2223,7 @@ watch(historyHours, (value) => {
               </div>
               <button
                 type="button"
-                class="rounded bg-slate-700 px-2 py-1 text-[11px] hover:bg-slate-600 disabled:opacity-50"
+                class="rounded bg-slate-700 px-2 py-1 text-[11px] hover:bg-slate-600 disabled:opacity-50 dumb-button !min-h-8 !px-2 !py-1"
                 :disabled="filesystemCandidatesLoading"
                 @click="loadFilesystemCandidates"
               >
@@ -2244,13 +2234,13 @@ watch(historyHours, (value) => {
               <div
                 v-for="(path, index) in metricsConfigDraft.filesystem_paths"
                 :key="path"
-                class="flex items-center gap-2 rounded border border-slate-700/70 bg-slate-900/40 px-2 py-1.5"
+                class="flex items-center gap-2 rounded border border-slate-700/70 bg-slate-900/40 px-2 py-1.5 dumb-panel"
               >
                 <span v-if="index === 0" class="rounded bg-sky-900/50 px-1.5 py-0.5 text-[10px] uppercase text-sky-200">Primary</span>
                 <code class="min-w-0 flex-1 break-all text-xs">{{ path }}</code>
-                <button type="button" class="rounded px-1.5 py-0.5 text-xs hover:bg-slate-700 disabled:opacity-30" title="Move up" :disabled="index === 0" @click="moveFilesystemPath(index, -1)">↑</button>
-                <button type="button" class="rounded px-1.5 py-0.5 text-xs hover:bg-slate-700 disabled:opacity-30" title="Move down" :disabled="index === metricsConfigDraft.filesystem_paths.length - 1" @click="moveFilesystemPath(index, 1)">↓</button>
-                <button type="button" class="rounded px-1.5 py-0.5 text-xs text-rose-300 hover:bg-rose-900/30 disabled:opacity-30" title="Stop monitoring this path" :disabled="metricsConfigDraft.filesystem_paths.length <= 1" @click="removeFilesystemPath(index)">Remove</button>
+                <button type="button" class="rounded px-1.5 py-0.5 text-xs hover:bg-slate-700 disabled:opacity-30 dumb-button" title="Move up" :disabled="index === 0" @click="moveFilesystemPath(index, -1)">↑</button>
+                <button type="button" class="rounded px-1.5 py-0.5 text-xs hover:bg-slate-700 disabled:opacity-30 dumb-button" title="Move down" :disabled="index === metricsConfigDraft.filesystem_paths.length - 1" @click="moveFilesystemPath(index, 1)">↓</button>
+                <button type="button" class="rounded px-1.5 py-0.5 text-xs text-rose-300 hover:bg-rose-900/30 disabled:opacity-30 dumb-button dumb-button--danger" title="Stop monitoring this path" :disabled="metricsConfigDraft.filesystem_paths.length <= 1" @click="removeFilesystemPath(index)">Remove</button>
               </div>
             </div>
             <div v-if="filesystemCandidates.length" class="space-y-1">
@@ -2260,7 +2250,7 @@ watch(historyHours, (value) => {
                   v-for="candidate in filesystemCandidates"
                   :key="candidate.path"
                   type="button"
-                  class="flex w-full items-center justify-between gap-3 rounded border border-slate-700/70 px-2 py-1.5 text-left text-xs hover:bg-slate-700/50 disabled:cursor-default disabled:opacity-60"
+                  class="flex w-full items-center justify-between gap-3 rounded border border-slate-700/70 px-2 py-1.5 text-left text-xs hover:bg-slate-700/50 disabled:cursor-default disabled:opacity-60 dumb-button"
                   :disabled="filesystemPathSelected(candidate.path)"
                   @click="addFilesystemPath(candidate.path)"
                 >
@@ -2274,14 +2264,14 @@ watch(historyHours, (value) => {
                 v-model="customFilesystemPath"
                 type="text"
                 placeholder="Custom container path, e.g. /mnt/storage"
-                class="min-w-0 flex-1 rounded bg-slate-800 border border-slate-700 px-2 py-1 text-xs"
+                class="min-w-0 flex-1 rounded bg-slate-800 border border-slate-700 px-2 py-1 text-xs dumb-control"
                 @keydown.enter.prevent="addFilesystemPath(customFilesystemPath)"
               />
-              <button type="button" class="rounded bg-slate-700 px-3 py-1 text-xs hover:bg-slate-600" @click="addFilesystemPath(customFilesystemPath)">Add path</button>
+              <button type="button" class="rounded bg-slate-700 px-3 py-1 text-xs hover:bg-slate-600 dumb-button" @click="addFilesystemPath(customFilesystemPath)">Add path</button>
             </div>
             <p v-if="filesystemCandidatesError" class="text-[11px] text-amber-300">{{ filesystemCandidatesError }}</p>
           </div>
-          <div v-if="metricsNetworkInterfaceSelectionSupported" class="rounded-lg border border-slate-700 bg-slate-800/30 p-4 space-y-3">
+          <div v-if="metricsNetworkInterfaceSelectionSupported" class="rounded-lg border border-slate-700 bg-slate-800/30 p-4 space-y-3 dumb-panel">
             <div class="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h3 class="font-semibold">Monitored Network Interfaces</h3>
@@ -2291,7 +2281,7 @@ watch(historyHours, (value) => {
               </div>
               <button
                 type="button"
-                class="rounded bg-slate-700 px-2 py-1 text-[11px] hover:bg-slate-600 disabled:opacity-50"
+                class="rounded bg-slate-700 px-2 py-1 text-[11px] hover:bg-slate-600 disabled:opacity-50 dumb-button !min-h-8 !px-2 !py-1"
                 :disabled="networkInterfaceCandidatesLoading"
                 @click="loadNetworkInterfaceCandidates"
               >
@@ -2300,7 +2290,7 @@ watch(historyHours, (value) => {
             </div>
             <button
               type="button"
-              class="flex w-full items-center justify-between rounded border px-2 py-1.5 text-left text-xs"
+              class="flex w-full items-center justify-between rounded border px-2 py-1.5 text-left text-xs dumb-button"
               :class="networkInterfaceSelected('all') ? 'border-sky-500/60 bg-sky-900/30 text-sky-100' : 'border-slate-700 hover:bg-slate-700/50'"
               @click="selectAllNetworkInterfaces"
             >
@@ -2312,7 +2302,7 @@ watch(historyHours, (value) => {
                 v-for="candidate in networkInterfaceCandidates"
                 :key="candidate.name"
                 type="button"
-                class="flex w-full items-center justify-between gap-3 rounded border px-2 py-1.5 text-left text-xs"
+                class="flex w-full items-center justify-between gap-3 rounded border px-2 py-1.5 text-left text-xs dumb-button"
                 :class="networkInterfaceSelected(candidate.name) ? 'border-sky-500/60 bg-sky-900/30 text-sky-100' : 'border-slate-700 hover:bg-slate-700/50'"
                 @click="toggleNetworkInterface(candidate.name)"
               >
@@ -3238,7 +3228,9 @@ watch(historyHours, (value) => {
                     {{ isPinned(managedPinned, proc.name) ? '★' : '☆' }}
                   </button>
                 </td>
-                <td class="py-2 pr-2 font-medium">{{ proc.name }}</td>
+                <td class="py-2 pr-2 font-medium">{{ proc.name }}
+                  <small class="block opacity-80">{{ managedStatus(proc.name).status || 'unknown' }} {{ managedStatus(proc.name).health_status }}</small>
+                </td>
                 <td class="py-2 pr-2">{{ proc.pid ?? '-' }}</td>
                 <td class="py-2 pr-2">
                   <div>{{ formatPercent(normalizeProcessCpu(proc.cpu_percent)) }}</div>
