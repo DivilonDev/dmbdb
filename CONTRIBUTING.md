@@ -73,6 +73,12 @@ DUMB_TEST_REQUIRE_BUILT_ASSETS=1 node --test tests/serviceBrands.test.mjs
 pnpm test:embedded-built
 ```
 
+The two browser commands cap test files at
+`min(4, max(1, availableParallelism() - 1))`: one worker on hosts reporting one
+or two CPUs, and up to four on larger hosts. This reduces this 24-thread host
+from 23 workers to four while preserving Node's default concurrency on small
+CI runners.
+
 The embedded browser suites use fixture applications and do not prove real app
 logins. For login changes, also start disposable, initialized InfiniDysk and
 Seerr instances with temporary accounts and run:
