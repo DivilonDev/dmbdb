@@ -1,6 +1,9 @@
 import { setupTaskAdvice } from './setupTaskAdvice.js'
 import { setupWalkthroughOutcome } from './setupWalkthrough.js'
 
+export const SETUP_TIP_SNOOZE_MS = 24 * 60 * 60 * 1000
+const tipTokenPattern = /^[a-f0-9]{64}$/
+
 // Only use public checklist metadata. Never copy input values, URLs, backend
 // errors or raw check evidence into a tip or a browser preference.
 function advice(action, state) {
@@ -61,9 +64,17 @@ export function readSetupTipPreference(value) {
   try {
     const saved = JSON.parse(value)
     if (typeof saved?.disabled === 'boolean' && Array.isArray(saved.hidden)) {
-      const hidden = saved.hidden.filter(id => typeof id === 'string' && /^[a-f0-9]{64}$/.test(id))
-      return { disabled: saved.disabled, hidden: [...new Set(hidden)] }
+      const hidden = saved.hidden.filter(id => typeof id === 'string' && tipTokenPattern.test(id))
+      const snoozed = Object.fromEntries(Object.entries(saved.snoozed || {}).filter(([id, until]) =>
+        tipTokenPattern.test(id) && Number.isSafeInteger(until) && until > 0))
+      return { disabled: saved.disabled, hidden: [...new Set(hidden)], snoozed }
     }
   } catch { /* Corrupt preferences must not suppress guidance. */ }
-  return { disabled: false, hidden: [] }
+  return { disabled: false, hidden: [], snoozed: {} }
+}
+
+export function setupTipIsSnoozed(preference, token, now = Date.now()) {
+  if (typeof token !== 'string' || !tipTokenPattern.test(token)) return false
+  const until = preference?.snoozed?.[token]
+  return Number.isSafeInteger(until) && until > now
 }
