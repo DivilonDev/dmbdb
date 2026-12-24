@@ -1,6 +1,6 @@
 # DUMB frontend project continuity
 
-Last reviewed: 2026-12-21
+Last reviewed: 2026-12-24
 
 Read this file when resuming work. Preserve every open item, append new explicit
 requests before changing scope, and change an item to `verified` only when its
@@ -31,6 +31,15 @@ only from reported edges. The updated frontend is deployed in WSL at commit
 `a6a5b60`; direct HTTP checks for the dashboard and map return 200. Visual
 review is still pending because local browser interaction is unavailable in
 this Work session.
+
+Current `main` contains the full system map from PR #9 and the accessible
+map/list and freshness work from PR #10. Chromium browser fixtures cover
+hover/focus previews for nodes and directed connections, connection reasons,
+and click-through to service controls (`tests/browser/processMap.test.mjs`).
+The code gives runtime, configured, and optional links distinct animated
+color traces and disables directional motion under reduced-motion settings.
+These are code and fixture results; a live visual review of the deployed map
+remains open.
 
 ### Minimal mode for low-resource machines — in progress
 
@@ -64,11 +73,19 @@ return HTTP 200. Service updates can take up to 30 seconds. Rendered toggle,
 reload persistence, and browser traffic review remain open; the browser is not
 available for interaction in this Work session.
 
+PR #19 (`8fa44c5`, merged to `main`) adds regression coverage for switching the
+status stream between 2-second health-check polling and 30-second polling
+without health checks, and for closing the previous socket on each change.
+Node 24 CI passed. This verifies the stream contract; the visible toggle,
+reload persistence, live traffic effect, and requested GIF still need a live
+UI review.
+
 ### Remaining UI requests — open, verify individually
 
 - Bring every remaining menu/page into the redesigned DUMB visual system.
-- Give service cards distinctive service-related animation/backgrounds and use
-  each service's authentic creator-provided logo/icon where available.
+- Per-service card motifs and local brand icons were delivered in dev PRs #5
+  and #6 and included in main through PR #13. Verify their appearance in the
+  live UI; fixture/code delivery is not visual sign-off.
 - Place the bridge mark at the bottom right of the login screen and ensure
   floating UI does not cover the bridge logo elsewhere.
 - Produce a short demo GIF of the finished interface and link it to the user.
@@ -81,6 +98,17 @@ available for interaction in this Work session.
   applicable optional setup tasks, refreshing current counts before acting.
   Inspect service configuration and workflow gaps, including import lists,
   sources/scrapers, dependencies, and end-to-end integrations.
+
+Saved checklist synchronization is now delivered in PR #20 (squash
+`b7dbb1683db5e00332706a30a7f0453ddfafdcb9`, merged to `main` on 2026-12-24).
+It compares selected managed service identities with `/api/process/processes`,
+shows changed/unknown historical state, and uses the backend's read-only
+`/recheck` response as the only source for task status changes. It never
+infers task completion from service health or counts. Node 24 and the built
+Chromium/Firefox browser gate passed. No deployment was performed. The wider
+service audit and safe-step automation remain open. This sync is read-only and
+does not start services or apply settings; approved setup actions remain
+separate from status detection.
 
 ## Verified recent delivery
 
@@ -118,6 +146,11 @@ available for interaction in this Work session.
   configuration was changed. Batch execution requires a reviewed list,
   excludes actions requiring individual approval and checks results in order.
 
+Tip snooze is also delivered: PR #18 (`2f759079df3a6b192d2dbe3a0ee80bdea0762ee3`,
+merged to `main`) adds the account-scoped 24-hour snooze, expiry/reappearance,
+and preserves hide, turn-off and restore behavior. Node 24, JavaScript/TypeScript,
+and browser CI passed. Live account verification and deployment remain separate.
+
 ## Resume protocol
 
 1. Read the newest user message and this record before selecting the next task.
@@ -133,20 +166,22 @@ available for interaction in this Work session.
 - Offer per-service recommendations for manual actions and additional checks, using catalog keys only. Keep failures, restarts, prerequisite issues and permission gates ahead of general advice.
 - Let operators prepare repeated path checks from one local directory. Keep an individual empty draft per selected app and require separate preview and approval. Never transfer an authorization, sample file or private value.
 - Keep runtime verification and deployment separate from unit and browser fixture results.
-- Treat backend `execution: not_applicable` as resolved in the initial setup
-  review while keeping later re-enabled `planned` or `waiting_input` actions
-  pending. Verify this with the focused setup review test.
+- Backend `execution: not_applicable` is resolved in the initial setup review;
+  later re-enabled `planned` or `waiting_input` actions remain pending. PR #15
+  (`fc3475b2931c9b1f539b81d372911a0ebf6bf923`) merged this behavior, with its
+  focused Node 24 setup review, checklist and walkthrough tests passing 20/20.
+- PR #20 reconciles saved checklist status against current selected services,
+  but does not apply or start services. Per-service recommendations and
+  repeated path checks still need implementation and review.
 
-### Setup tip snooze · in progress
+### Setup tip snooze · merged and CI verified
 
 - Add a per-tip 24-hour snooze stored in the account-scoped browser preference
   using the existing opaque per-run token. Expired tips should reappear while
   the page is open or when the user returns; hide, turn-off and restore remain
   available.
-- Focused Node 24 verification: `node --test tests/setupTips.test.mjs` passed
-  4/4. The browser test was added but not run locally because another browser
-  suite is active on the host. GitHub Actions is the isolated browser gate;
-  no deployment was performed.
+- PR #18 is merged to `main`; Node 24 and browser CI passed. The focused Node
+  test had passed 4/4 before merge. No deployment was performed.
 
 ### External Arr health summary · code verified; deployment open
 
