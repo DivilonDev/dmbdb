@@ -70,6 +70,11 @@ const initialRows = [
   {
     id: 'external_arr.movies', label: 'Local Radarr', service_key: 'radarr', external: true,
     status: 'connected', version: '5.0.0.9000', checked_at: '2026-10-18T12:00:00Z', freshness: 'fresh',
+    health: {
+      status: 'issues', checked_at: '2026-10-18T12:01:00Z', total: 3,
+      errors: 1, warnings: 1, notices: 1, other: 0, truncated: false,
+      checks: [{ message: 'private upstream detail must not be shown' }],
+    },
   },
   {
     id: 'external_arr.series', label: 'Remote Sonarr', service_key: 'sonarr', external: true,
@@ -121,10 +126,18 @@ test(name + ': loads external service cards separately from local service counts
     assert.equal(await radarr.getByRole('heading', { name: 'Local Radarr', exact: true }).count(), 1)
     assert.equal(await radarr.getByText('Radarr', { exact: true }).count(), 1)
     assert.equal(await radarr.getByText('Connected', { exact: true }).count(), 1)
+    assert.equal(await radarr.getByText('Issues reported', { exact: true }).count(), 1)
+    assert.equal(await radarr.getByText('1 error', { exact: true }).count(), 1)
+    assert.equal(await radarr.getByText('1 warning', { exact: true }).count(), 1)
+    assert.equal(await radarr.getByText('1 notice', { exact: true }).count(), 1)
+    assert.equal(await page.getByText('private upstream detail must not be shown', { exact: true }).count(), 0)
+    assert.match(await radarr.innerText(), /Arr health[\s\S]*Last checked/)
     assert.equal(await radarr.getByText('5.0.0.9000', { exact: true }).count(), 1)
     assert.match(await radarr.innerText(), /Last checked/)
     assert.equal(await sonarr.getByText('Authentication rejected', { exact: true }).count(), 1)
     assert.equal(await sonarr.getByText('Unavailable', { exact: true }).count(), 1)
+    assert.equal(await sonarr.getByText('Health unavailable', { exact: true }).count(), 1)
+    assert.match(await sonarr.innerText(), /did not provide health details/)
     assert.equal(await page.getByTestId('local-stack-summary').innerText(), '1 of 2 local services running')
     assert.equal(await radarr.getByRole('button', { name: 'Disconnect Local Radarr', exact: true }).count(), 1)
     assert.equal(await radarr.getByRole('button').count(), 1)
@@ -132,6 +145,38 @@ test(name + ': loads external service cards separately from local service counts
       assert.equal(await card.getByRole('button', { name: /start|stop|restart|install|update/i }).count(), 0)
     }
     assert.deepEqual(await page.evaluate(() => window.externalArrIntervals), [60_000])
+    assert.deepEqual(errors, [])
+  } finally { await browser.close() }
+})
+
+test(name + ': keeps healthy and capped health summaries understandable', { timeout: 60000 }, async () => {
+  const rows = [
+    {
+      id: 'external_arr.healthy', label: 'Healthy Radarr', service_key: 'radarr', external: true,
+      status: 'connected', health: {
+        status: 'healthy', checked_at: '2026-10-18T12:01:00Z', total: 0,
+        errors: 0, warnings: 0, notices: 0, other: 0, truncated: false,
+      },
+    },
+    {
+      id: 'external_arr.capped', label: 'Busy Sonarr', service_key: 'sonarr', external: true,
+      status: 'connected', health: {
+        status: 'issues', checked_at: '2026-10-18T12:02:00Z', total: 100,
+        errors: 80, warnings: 20, notices: 0, other: 0, truncated: true,
+      },
+    },
+  ]
+  const { browser, page, errors } = await open(browserType, { rows })
+  try {
+    const healthy = page.getByTestId('external-arr-health-healthy')
+    const capped = page.getByTestId('external-arr-health-capped')
+    await healthy.waitFor()
+    await capped.waitFor()
+    assert.equal(await healthy.getByText('Healthy', { exact: true }).count(), 1)
+    assert.equal(await healthy.getByText('No health alerts reported.', { exact: true }).count(), 1)
+    assert.equal(await capped.getByText('80 errors', { exact: true }).count(), 1)
+    assert.equal(await capped.getByText('20 warnings', { exact: true }).count(), 1)
+    assert.equal(await capped.getByText('At least 100 checks; summary capped at 100.', { exact: true }).count(), 1)
     assert.deepEqual(errors, [])
   } finally { await browser.close() }
 })

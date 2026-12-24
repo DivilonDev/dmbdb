@@ -136,3 +136,17 @@ available for interaction in this Work session.
 - Treat backend `execution: not_applicable` as resolved in the initial setup
   review while keeping later re-enabled `planned` or `waiting_input` actions
   pending. Verify this with the focused setup review test.
+
+### External Arr health summary · code verified; deployment open
+
+- Display the bounded, read-only Arr health summary returned by current DUMB
+  backends while retaining a clear fallback for older backends without it.
+- Keep Arr health distinct from connection status and keep the API's capped
+  issue summary and last health check readable in each external service card.
+- Store normalization, old-backend fallback, issue counts, healthy state, and
+  capped summaries are covered by the existing Chromium/Firefox browser fixture
+  (14/14 passed). Node 24 production build and the built asset branding test
+  passed.
+- The full `pnpm verify` was attempted but exited before its build because the
+  repository-wide browser suite hit unrelated Firefox timeouts on this host.
+  DUMB WSL deployment and live Arr verification remain open.
