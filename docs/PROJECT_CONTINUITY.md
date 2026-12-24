@@ -50,6 +50,9 @@ this Work session.
   unless requested or manually refreshed.
 - Verify both directions of the toggle, persistence across navigation/reload,
   and the visible/traffic effect before marking this complete.
+- After the stack and browser are free, record a short live GIF from the
+  currently deployed UI showing the mode being enabled and remaining active.
+  Link it to the user; a static screenshot does not satisfy this request.
 
 Code is pushed to `divicioso/dmbdb:dev` as `a6a5b60` on 2026-12-21 and deployed
 to the DUMB WSL image. It lazy-loads heavy dashboard widgets, switches to
@@ -130,6 +133,9 @@ available for interaction in this Work session.
 - Offer per-service recommendations for manual actions and additional checks, using catalog keys only. Keep failures, restarts, prerequisite issues and permission gates ahead of general advice.
 - Let operators prepare repeated path checks from one local directory. Keep an individual empty draft per selected app and require separate preview and approval. Never transfer an authorization, sample file or private value.
 - Keep runtime verification and deployment separate from unit and browser fixture results.
+- Treat backend `execution: not_applicable` as resolved in the initial setup
+  review while keeping later re-enabled `planned` or `waiting_input` actions
+  pending. Verify this with the focused setup review test.
 
 ### External Arr health summary · code verified; deployment open
 
