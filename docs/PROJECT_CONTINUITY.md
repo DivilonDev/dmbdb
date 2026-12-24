@@ -41,6 +41,35 @@ color traces and disables directional motion under reduced-motion settings.
 These are code and fixture results; a live visual review of the deployed map
 remains open.
 
+### Family-map visual direction — 2026-12-24 follow-up
+
+- The user confirmed the original family-map structure from
+  `I-am-PUID-0/dmbdb:dev` at `9f7458425e4c6e64856032e05688ade4840e0787`, then
+  selected concept 10, Cosmic Observatory (cobalt/cyan), from the ten-design
+  preview. Preserve the service-family groups around the DUMB core.
+- Local implementation is in worktree
+  `C:\Users\jhon_\Documents\Codex\dmbdb-map-family-restore-20261224`, branch
+  `codex/restore-live-map-families-20261224`, based on fork `main` at
+  `45a7d0d46b4d17aef6cd55ce445fa8835906aa8c`. It adds the cobalt/cyan cosmic
+  treatment, restrained live route/orbit motion, reduced-motion handling, and
+  accessible connection previews showing DUMB-reported signals, endpoint
+  states, and graph snapshot time. The tooltip explicitly says endpoint state
+  is not a traffic probe. No extra polling was added.
+- Local Chromium map suite: 17/17 passed after the change, including the
+  connection tooltip and `aria-describedby` coverage. `git diff --check`
+  passed. `pnpm test:log-parsers` passed 963 tests, with 1 skipped. The
+  production build passed on Node 24.15.0 and pnpm 10.11.0. The embedded
+  browser suite ran 728 tests: 592 passed, 130 were skipped, and 6 could not
+  start because Windows PATH did not include `openssl`. With Git's OpenSSL
+  directory temporarily added to PATH, the affected InfiniDysk proxy file
+  passed 6/6 runnable tests (6 opt-in tests skipped); the complete suite was
+  not rerun with that environment adjustment. Rendered fixture screenshots
+  were inspected locally. No deployment or publication has happened yet.
+- Fork issue #25 tracks the map follow-up. Next: check the latest target head
+  and overlapping fork changes, commit the focused implementation, and open a
+  PR to the user's chosen dmbdb target branch. Keep visual implementation,
+  GitHub checks, and deployment sign-off separate.
+
 ### Minimal mode for low-resource machines — in progress
 
 - The sidebar toggle must visibly activate a genuinely lighter UI for Raspberry

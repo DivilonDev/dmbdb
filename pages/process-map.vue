@@ -325,29 +325,37 @@ const previewNode = computed(() => preview.value?.type === 'node'
 const touchesNode = (edge, name) => edge.source === name || edge.target === name
 const previewLinks = computed(() => previewNode.value
   ? dependencyEdges.value.filter(edge => touchesNode(edge, previewNode.value.processName)) : [])
+const endpointStates = edge => {
+  const provider = nodesByName.value.get(edge.source)
+  const consumer = nodesByName.value.get(edge.target)
+  return `${stateLabel(provider?.state)} → ${stateLabel(consumer?.state)}`
+}
 const previewDetails = computed(() => {
   const edge = previewEdge.value
-  if (edge) return {
-    accent: `edge-${edge.strength}`,
-    kind: edgeKindLabel(edge),
-    title: `${linkEnd(edge.source)} → ${linkEnd(edge.target)}`,
-    detail: edgeSignals(edge).join(' · ') || 'DUMB-reported link',
-    hint: 'Provider → Consumer',
+  if (edge) {
+    const signals = edgeSignals(edge)
+    return {
+      accent: `edge-${edge.strength}`,
+      kind: edgeKindLabel(edge),
+      title: `${serviceDisplayName(edge.source)} → ${serviceDisplayName(edge.target)}`,
+      detail: signals.length ? `DUMB signals · ${signals.join(' · ')}` : 'DUMB-reported relationship',
+      status: `Endpoint states · ${endpointStates(edge)}`,
+      snapshot: graphCheckedAt.value ? `Snapshot · ${graphCheckedAt.value}` : 'Snapshot time unavailable',
+      hint: 'Provider → Consumer · endpoint state is not a traffic probe',
+    }
   }
   const node = previewNode.value
   if (node) {
     const family = familyForNode(node)
     const incoming = previewLinks.value.filter(edge => edge.target === node.id).length
     const outgoing = previewLinks.value.length - incoming
-    const startup = startupStatus.value?.services?.[node.id]
     return {
       accent: `family-${family.id}`,
       kind: family.label,
-      title: linkEnd(node.id),
-      detail: [node.healthReason || node.healthStatus, startup?.reason,
-        graph.value ? `Visible links · ${incoming} in / ${outgoing} out`
-          : graphLoading.value ? graphLoadingMessage.value : 'Relationships not loaded',
-      ].filter(Boolean).join(' · '),
+      title: serviceDisplayName(node.id),
+      detail: `${stateLabel(node.state)} · ${incoming} incoming / ${outgoing} outgoing links`,
+      status: node.healthStatus ? `Health · ${node.healthStatus}` : 'Health detail unavailable',
+      snapshot: graphCheckedAt.value ? `Snapshot · ${graphCheckedAt.value}` : 'Snapshot time unavailable',
       hint: !node.configured ? 'External dependency · Inspect only'
         : inspectOnly.value ? 'Select to inspect' : 'Open controls · Space to inspect',
     }
@@ -358,7 +366,8 @@ const previewDetails = computed(() => {
       accent: `family-${group.id}`,
       kind: 'Service family',
       title: group.label,
-      detail: `${group.nodes.filter(item => item.state === 'running').length} running / ${group.count} visible`,
+      detail: `${group.nodes.filter(item => item.state === 'running').length} running · ${group.count} visible services`,
+      status: graph.value ? 'Grouping from the current DUMB inventory' : 'Waiting for the DUMB inventory',
       hint: 'Grouping guide · No dependency implied',
     }
   }
@@ -895,15 +904,38 @@ onBeforeUnmount(() => {
             <title id="map-svg-title">DUMB live service network</title>
             <desc id="map-svg-description">Dotted rays group service families. Arrows point from provider to consumer. Focus a link for its reason. Enter opens service controls. Space inspects connections.</desc>
             <defs>
+              <linearGradient id="cosmic-map-base" x1="0" y1="0" x2="0.92" y2="1">
+                <stop stop-color="#0a1d43" />
+                <stop offset=".54" stop-color="#08152f" />
+                <stop offset="1" stop-color="#050d21" />
+              </linearGradient>
+              <radialGradient id="cosmic-nebula" cx="50%" cy="46%" r="68%">
+                <stop stop-color="#315bd8" stop-opacity=".2" />
+                <stop offset=".58" stop-color="#183b91" stop-opacity=".09" />
+                <stop offset="1" stop-color="#061128" stop-opacity="0" />
+              </radialGradient>
+              <radialGradient id="cosmic-core-aura" cx="50%" cy="50%" r="50%">
+                <stop stop-color="#62dfff" stop-opacity=".24" />
+                <stop offset=".52" stop-color="#4279ff" stop-opacity=".13" />
+                <stop offset="1" stop-color="#4279ff" stop-opacity="0" />
+              </radialGradient>
               <linearGradient id="runtime-spectrum" gradientUnits="userSpaceOnUse" x2="165" y2="95" spreadMethod="reflect">
-                <stop stop-color="var(--orbital-cyan)" /><stop offset="1" stop-color="var(--orbital-violet)" />
+                <stop stop-color="#57dfff" /><stop offset="1" stop-color="#6688ff" />
               </linearGradient>
               <linearGradient id="configured-spectrum" gradientUnits="userSpaceOnUse" x2="165" y2="95" spreadMethod="reflect">
-                <stop stop-color="var(--map-rose)" /><stop offset="1" stop-color="var(--orbital-amber)" />
+                <stop stop-color="#ff8eaa" /><stop offset="1" stop-color="#ffc56b" />
               </linearGradient>
               <linearGradient id="optional-spectrum" gradientUnits="userSpaceOnUse" x2="165" y2="95" spreadMethod="reflect">
-                <stop stop-color="var(--orbital-cyan)" /><stop offset="1" stop-color="var(--orbital-green)" />
+                <stop stop-color="#7deaff" /><stop offset="1" stop-color="#55e5c4" />
               </linearGradient>
+              <pattern id="cosmic-stars" width="156" height="142" patternUnits="userSpaceOnUse">
+                <circle cx="13" cy="22" r=".75" class="cosmic-star cosmic-star--soft" />
+                <circle cx="51" cy="78" r="1" class="cosmic-star cosmic-star--bright" />
+                <circle cx="104" cy="34" r=".65" class="cosmic-star cosmic-star--soft" />
+                <circle cx="139" cy="119" r=".8" class="cosmic-star cosmic-star--bright" />
+                <circle cx="76" cy="128" r=".55" class="cosmic-star cosmic-star--soft" />
+                <circle cx="122" cy="72" r=".55" class="cosmic-star cosmic-star--soft" />
+              </pattern>
               <pattern id="map-grid" width="36" height="36" patternUnits="userSpaceOnUse">
                 <path d="M 36 0 L 0 0 0 36" class="map-grid-line" fill="none" />
                 <circle cx="0" cy="0" r="1" class="map-grid-dot" />
@@ -919,9 +951,11 @@ onBeforeUnmount(() => {
               </marker>
             </defs>
             <rect x="0" y="0" :width="layout.width" :height="layout.height" rx="24" class="map-ground" />
+            <rect x="0" y="0" :width="layout.width" :height="layout.height" rx="24" fill="url(#cosmic-nebula)" aria-hidden="true" />
+            <rect x="0" y="0" :width="layout.width" :height="layout.height" rx="24" fill="url(#cosmic-stars)" class="cosmic-starfield" aria-hidden="true" />
             <rect x="0" y="0" :width="layout.width" :height="layout.height" rx="24" fill="url(#map-grid)" />
 
-            <g class="family-routes">
+            <g class="family-routes" :class="{ 'network-live': statusStore.status === 'connected' }">
               <g v-for="group in visibleFamilies" :key="`route-${group.id}`" :class="`family-${group.id}`">
                 <path :d="group.path" class="workflow-route-glow" />
                 <path :d="group.path" class="workflow-route" />
@@ -930,6 +964,7 @@ onBeforeUnmount(() => {
                 <path
                   class="family-hit" :d="group.path" tabindex="0" role="img"
                   :aria-label="`${group.label} group, ${group.count} visible services`"
+                  :aria-describedby="preview?.type === 'family' && preview.id === group.id ? 'map-preview' : undefined"
                   @pointerenter="showPreview($event, 'family', group.id)" @pointerleave="hidePreview"
                   @focus="showPreview($event, 'family', group.id)" @blur="hidePreview"
                   @click="showPreview($event, 'family', group.id)"
@@ -952,6 +987,7 @@ onBeforeUnmount(() => {
                 'edge-selected': touchesNode(edge, selectedProcessName),
                 'edge-highlight': previewEdge?.id === edge.id || touchesNode(edge, previewNode?.id),
                 'edge-dimmed': previewEdge ? previewEdge.id !== edge.id : previewNode && !touchesNode(edge, previewNode.id),
+                'edge-flowing': edge.active && statusStore.status === 'connected',
               }]"
             >
               <path class="edge-halo" :d="edge.path" aria-hidden="true" />
@@ -964,6 +1000,7 @@ onBeforeUnmount(() => {
               <path
                 class="edge-hit" :d="edge.path" tabindex="0" role="img"
                 :aria-label="`${linkEnd(edge.source)} provides to ${linkEnd(edge.target)}. ${edgeKindLabel(edge)}. ${edgeSignals(edge).join(', ')}`"
+                :aria-describedby="previewEdge?.id === edge.id ? 'map-preview' : undefined"
                 @pointerenter="showPreview($event, 'edge', edge.id)" @pointerleave="hidePreview"
                 @focus="showPreview($event, 'edge', edge.id)" @blur="hidePreview"
                 @click="showPreview($event, 'edge', edge.id)"
@@ -972,6 +1009,8 @@ onBeforeUnmount(() => {
 
             <g class="bridge-core" :class="{ 'bridge-core--live': statusStore.status === 'connected' }" role="img" aria-label="DUMB control plane supervising the service families">
               <circle :cx="layout.centerX" :cy="layout.centerY" r="100" class="bridge-core-aura" />
+              <circle :cx="layout.centerX" :cy="layout.centerY" r="112" class="bridge-core-orbit bridge-core-orbit--outer" />
+              <ellipse :cx="layout.centerX" :cy="layout.centerY" rx="132" ry="55" class="bridge-core-orbit bridge-core-orbit--tilted" :transform="`rotate(-28 ${layout.centerX} ${layout.centerY})`" />
               <circle :cx="layout.centerX" :cy="layout.centerY" r="86" class="bridge-core-ring bridge-core-ring--outer" />
               <circle :cx="layout.centerX" :cy="layout.centerY" r="72" class="bridge-core-ring bridge-core-ring--inner" />
               <circle :cx="layout.centerX" :cy="layout.centerY" r="58" class="bridge-core-shell" />
@@ -1150,8 +1189,10 @@ onBeforeUnmount(() => {
     >
       <small>{{ previewDetails?.kind }}</small>
       <strong>{{ previewDetails?.title }}</strong>
-      <span>{{ previewDetails?.detail }}</span>
-      <small>{{ previewDetails?.hint }}</small>
+      <span class="map-tooltip-detail">{{ previewDetails?.detail }}</span>
+      <span v-if="previewDetails?.status" class="map-tooltip-status">{{ previewDetails.status }}</span>
+      <small v-if="previewDetails?.snapshot" class="map-tooltip-snapshot">{{ previewDetails.snapshot }}</small>
+      <small v-if="previewDetails?.hint" class="map-tooltip-hint">{{ previewDetails.hint }}</small>
     </div>
   </main>
 </template>
@@ -1652,5 +1693,104 @@ onBeforeUnmount(() => {
   .map-workspace { grid-template-columns: minmax(0,1fr) clamp(16rem,19vw,19rem); gap: 1rem; }
   .map-panel-heading { align-items: center; padding: .75rem 1rem; }
   .map-panel-heading .map-eyebrow, .map-heading .map-eyebrow { display: none; }
+}
+
+/* Cosmic Observatory: brighter cobalt/cyan topology with the current map data. */
+.process-map-page {
+  --cosmic-cobalt: #4c7dff;
+  --cosmic-cyan: #62e2ff;
+  --cosmic-ink: #07142d;
+  --cosmic-text: #eaf6ff;
+  --cosmic-muted: #a9c2e6;
+}
+.map-canvas-scroll {
+  padding: .9rem;
+  background:
+    radial-gradient(ellipse at 50% 50%, rgb(47 104 255 / 13%), transparent 48%),
+    radial-gradient(ellipse at 12% 8%, rgb(49 211 255 / 9%), transparent 40%),
+    #071126;
+}
+.process-map-svg {
+  overflow: hidden;
+  border: 1px solid rgb(92 153 255 / 36%);
+  border-radius: 1.1rem;
+  background: var(--cosmic-ink);
+  box-shadow: inset 0 0 42px rgb(34 83 180 / 15%), 0 18px 48px rgb(0 0 0 / 28%);
+}
+.map-ground { fill: url(#cosmic-map-base); stroke: rgb(98 184 255 / 32%); }
+.map-grid-line { stroke: #5183e8; stroke-opacity: .13; }
+.map-grid-dot { fill: #a8e8ff; opacity: .43; }
+.cosmic-star--soft { fill: #86b8ff; opacity: .38; }
+.cosmic-star--bright { fill: #d3f8ff; opacity: .76; filter: drop-shadow(0 0 3px #65dfff); animation: cosmic-star-twinkle 4.8s ease-in-out infinite alternate; }
+.cosmic-star--bright:nth-of-type(even) { animation-delay: -2.3s; }
+.family-routes > g { opacity: .82; transition: opacity .2s ease; }
+.family-routes > g:is(:hover, :focus-within) { opacity: 1; }
+.workflow-zone-shell { fill: color-mix(in srgb, var(--node-family) 6%, #0a1937); fill-opacity: .94; stroke: color-mix(in srgb, var(--node-family) 41%, #1a3567); stroke-width: 1.25; }
+.workflow-zone-accent { stroke-width: 2.5; opacity: 1; filter: drop-shadow(0 0 6px var(--node-family)); }
+.workflow-zone-beacon { filter: drop-shadow(0 0 8px var(--node-family)); animation: cosmic-star-twinkle 3.5s ease-in-out infinite alternate; }
+.workflow-zone-label { filter: drop-shadow(0 0 7px color-mix(in srgb, var(--node-family) 55%, transparent)); }
+.workflow-zone-count { fill: #b7ccef; }
+.workflow-route { stroke: color-mix(in srgb, var(--node-family) 82%, #d7f6ff); stroke-width: 2.8; stroke-dasharray: 2 12; opacity: .86; }
+.workflow-route-glow { stroke-width: 10; opacity: .19; filter: drop-shadow(0 0 11px var(--node-family)); }
+.network-live .workflow-route { animation: cosmic-route-flow 10s linear infinite; }
+.workflow-gate-ring { fill: #091a3a; stroke-width: 2.5; filter: drop-shadow(0 0 8px var(--node-family)); }
+.workflow-gate-core { filter: drop-shadow(0 0 6px var(--node-family)); }
+.service-node-shell { fill: color-mix(in srgb, var(--node-family) 10%, #0b1936); stroke: color-mix(in srgb, var(--node-family) 55%, #294777); stroke-opacity: .95; }
+.service-node-orbit { stroke: var(--node-family); stroke-opacity: .14; }
+.service-node:hover .service-node-orbit, .node-selected .service-node-orbit { stroke-opacity: .82; filter: drop-shadow(0 0 9px var(--node-family)); }
+.service-node:hover .service-node-shell, .node-selected .service-node-shell { fill: color-mix(in srgb, var(--node-family) 22%, #0c1b3b); stroke: color-mix(in srgb, var(--node-family) 82%, white); filter: drop-shadow(0 0 16px color-mix(in srgb, var(--node-family) 45%, transparent)); }
+.service-node-label { fill: var(--cosmic-text); }
+.service-node-state { fill: var(--cosmic-muted); }
+.bridge-core-aura { fill: url(#cosmic-core-aura); stroke: color-mix(in srgb, var(--cosmic-cyan) 62%, transparent); stroke-width: 1.3; }
+.bridge-core-ring--outer { stroke: var(--cosmic-cyan); stroke-width: 1.8; opacity: .9; filter: drop-shadow(0 0 6px var(--cosmic-cyan)); }
+.bridge-core-ring--inner { stroke: #8297ff; stroke-width: 1.7; opacity: .88; }
+.bridge-core-orbit { fill: none; stroke: color-mix(in srgb, var(--cosmic-cyan) 70%, #527aff); stroke-width: 1.1; stroke-dasharray: 2 10; opacity: .63; transform-box: fill-box; transform-origin: center; }
+.bridge-core-orbit--tilted { stroke: #7d9cff; stroke-dasharray: 18 12 3 12; opacity: .45; }
+.bridge-core-shell { fill: #081832; stroke: var(--cosmic-cyan); stroke-width: 1.8; filter: drop-shadow(0 0 24px rgb(57 146 255 / 45%)); }
+.bridge-core-label { fill: var(--cosmic-text); filter: drop-shadow(0 0 8px rgb(98 226 255 / 40%)); }
+.bridge-core-caption { fill: var(--cosmic-cyan); }
+.bridge-core--live .bridge-core-aura { animation: core-aura 4.2s ease-in-out infinite; }
+.bridge-core--live .bridge-core-ring--outer { animation: core-spin 32s linear infinite; }
+.bridge-core--live .bridge-core-ring--inner { animation: core-spin-reverse 24s linear infinite; }
+.bridge-core--live .bridge-core-orbit--outer { animation: core-spin-reverse 42s linear infinite; }
+.bridge-core--live .bridge-core-orbit--tilted { animation: core-spin 56s linear infinite; }
+.edge-hard_runtime { --trace: url(#runtime-spectrum); --accent: #7d9cff; }
+.edge-hard_configured { --trace: url(#configured-spectrum); --accent: #ffc56b; }
+.edge-soft_linkage { --trace: url(#optional-spectrum); --accent: #79e7dc; }
+.dependency-edge { stroke: var(--trace, var(--cosmic-cyan)); stroke-width: 2.9; }
+.edge-flowing .dependency-edge { stroke-dasharray: 8 13; animation: cosmic-link-flow 3.2s linear infinite; }
+.edge-halo { stroke-width: 9; stroke-opacity: .15; filter: drop-shadow(0 0 7px var(--accent)); }
+.edge-selected .edge-halo { stroke-opacity: .23; }
+.edge-highlight .edge-halo { stroke-opacity: .42; stroke-width: 12; }
+.edge-highlight .dependency-edge { stroke-width: 3.6; }
+.edge-dimmed { opacity: .2; }
+.edge-direction { stroke: #ecfbff; stroke-width: 2.1; stroke-dasharray: 8 42; filter: drop-shadow(0 0 5px var(--cosmic-cyan)); }
+.map-tooltip {
+  gap: .45rem;
+  width: min(20rem, calc(100vw - 1rem));
+  padding: .9rem 1rem;
+  border: 1px solid color-mix(in srgb, var(--accent, var(--node-family)) 72%, #d9f7ff);
+  border-radius: 1rem;
+  color: var(--cosmic-text);
+  background: linear-gradient(145deg, #102858 0%, #091a3c 58%, #07142c 100%);
+  box-shadow: 0 18px 48px rgb(0 0 0 / 52%), 0 0 22px color-mix(in srgb, var(--accent, var(--node-family)) 24%, transparent), inset 0 1px rgb(255 255 255 / 7%);
+}
+.map-tooltip small:first-child { color: var(--accent, var(--node-family)); }
+.map-tooltip strong { color: #f3fbff; font-size: .92rem; line-height: 1.3; }
+.map-tooltip-detail { color: #c8dbf5; }
+.map-tooltip-status { padding: .35rem .5rem; border: 1px solid color-mix(in srgb, var(--accent, var(--node-family)) 42%, #253e70); border-radius: .55rem; color: #e7f6ff !important; background: color-mix(in srgb, var(--accent, var(--node-family)) 11%, #091a3c); font-size: .76rem; }
+.map-tooltip-snapshot, .map-tooltip-hint { color: #a9c2e6 !important; }
+.map-tooltip-hint { border-top: 1px solid rgb(119 166 232 / 21%); padding-top: .38rem; }
+.service-inspector { border-color: color-mix(in srgb, var(--cosmic-cobalt) 34%, var(--app-border-soft)); box-shadow: 0 20px 56px rgb(0 0 0 / 19%), inset 0 1px rgb(255 255 255 / 4%); }
+.inspector-orb { box-shadow: 0 0 22px color-mix(in srgb, var(--node-family) 16%, transparent); }
+.map-live-state { border-color: color-mix(in srgb, var(--cosmic-cyan) 43%, var(--app-border-soft)); }
+.connection-connected .live-state-dot { box-shadow: 0 0 0 4px rgb(72 151 255 / 18%), 0 0 18px var(--cosmic-cyan); }
+@keyframes cosmic-star-twinkle { from { opacity: .28; } to { opacity: .92; } }
+@keyframes cosmic-route-flow { to { stroke-dashoffset: -84; } }
+@keyframes cosmic-link-flow { to { stroke-dashoffset: -63; } }
+:global([data-appearance-theme='light'] .process-map-page .workflow-zone-shell) { fill: color-mix(in srgb, var(--node-family) 9%, #10234a); fill-opacity: .96; }
+@media (prefers-reduced-motion: reduce) {
+  .cosmic-star, .workflow-route, .workflow-zone-beacon, .edge-flowing .dependency-edge,
+  .bridge-core *, .activity-event-marker { animation: none !important; transition: none !important; }
 }
 </style>

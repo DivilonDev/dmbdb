@@ -242,7 +242,10 @@ test('hover and focus explain services and directed links without navigating or 
   const node = page.locator('.service-node[aria-label^="Plex Media Server"]')
   const edge = page.locator('path.edge-hit')
   const serviceDetails = [/Plex Media Server/, /Running/i, /Media & playback/i]
-  const linkDetails = [/Seerr Main[\s\S]*Plex Media Server/, /optional/i, /documented integration/i]
+  const linkDetails = [
+    /Seerr Main[\s\S]*Plex Media Server/, /optional/i, /documented integration/i,
+    /Endpoint states.*Running.*Running/i, /Snapshot.*\d{1,2}:\d{2}/i,
+  ]
   await node.hover()
   await checkTooltip(page, serviceDetails)
   await page.mouse.move(0, 0)
@@ -256,6 +259,9 @@ test('hover and focus explain services and directed links without navigating or 
     return { x, y }
   })
   await page.mouse.move(point.x, point.y)
+  await page.waitForFunction(() => (
+    document.querySelector('path.edge-hit')?.getAttribute('aria-describedby') === 'map-preview'
+  ))
   await checkTooltip(page, linkDetails)
   await page.mouse.move(0, 0)
   await edge.focus()
