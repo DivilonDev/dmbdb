@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, onBeforeUnmount, ref, useId, watch } from 'vue'
 import { useSetupArrangementsStore } from '~/stores/setupArrangements.js'
+import { useProcessesStore } from '~/stores/processes.js'
 import { useSetupChecklistVisibilityStore } from '~/stores/setupChecklistVisibility.js'
 import { setupChecklistRunId } from '~/helper/setupChecklistVisibility.js'
 import { initialInstallationBackupActivity } from '~/helper/installationBackupActivity.js'
@@ -14,9 +15,11 @@ import { setupWalkthroughActions, setupDraftAfterApply, setupRunVerificationLabe
 import { setupChecklistSummary } from '~/helper/setupChecklistPresentation.js'
 import { editableSetupChoices, setupRunErrorMessages, setupActionFields, setupLookupRefreshDelay, setupInstallationHoldReason, setupInstallationHoldText } from '~/helper/setupArrangements.js'
 import { setupReviewServiceGroups, setupReviewServiceName } from '~/helper/setupReviewPresentation.js'
+import { compareSetupRunInventory } from '~/helper/setupRunInventorySync.js'
 const props = defineProps({ serviceKey: { type: String, default: '' }, instanceKey: { type: String, default: '' }, processName: { type: String, default: '' }, always: Boolean, guidedEntry: Boolean, startGuided: Boolean, checklistInitially: Boolean, walkthroughHandoff: Boolean })
 const emit = defineEmits(['walkthrough'])
 const setup = useSetupArrangementsStore()
+const processes = useProcessesStore()
 const visibility = useSetupChecklistVisibilityStore()
 const backupActivity = useState('installationBackupActivity', initialInstallationBackupActivity)
 const knownInstallationHold = computed(() => setupInstallationHoldReason(backupActivity.value))
@@ -45,6 +48,16 @@ let mounted = false
 let disposed = false
 const scopedActions = computed(() => setupWalkthroughActions(setup.run || {}, { serviceKey: resolvedServiceKey.value, instanceKey: resolvedInstanceKey.value, includeOptionalChecks: true }))
 const summary = computed(() => setupChecklistSummary(scopedActions.value))
+const inventoryComparison = computed(() => compareSetupRunInventory(setup.run, processes.inventoryState, processes.processesList))
+const inventoryStatus = computed(() => {
+  if (!setup.run) return 'unknown'
+  if (setup.loading || processes.inventoryState === 'idle' || processes.inventoryState === 'loading') return 'checking'
+  if (setup.lookupState !== 'ready') return 'unknown'
+  if (processes.inventoryState !== 'ready' || processes.processesLoadError) return 'unknown'
+  return inventoryComparison.value.state
+})
+const historicalRecheckState = computed(() => setup.run?.run_id ? setup.autoRecheckResults[setup.run.run_id] || 'idle' : 'idle')
+const inventoryChanges = computed(() => [...inventoryComparison.value.missing.map(name => `${name} (missing)`), ...inventoryComparison.value.disabled.map(name => `${name} (disabled)`)])
 watch(() => [props.guidedEntry, props.startGuided, props.checklistInitially], () => {
   if (props.guidedEntry || props.startGuided || props.checklistInitially) panelOpen.value = true
   if (props.checklistInitially) { walkthroughOpen.value = false; fullChecklistOpen.value = true }
@@ -96,6 +109,7 @@ async function refreshWalkthrough(action) {
 watch(() => setup.run?.run_id, () => { draft.value = editableSetupChoices(setup.run?.values || {}) }, { immediate: true })
 let timer
 let stopVisibilityListener
+const inventoryRetrying = ref(false)
 function scheduleRefresh() {
   clearTimeout(timer)
   if (knownInstallationHold.value) return
@@ -112,11 +126,24 @@ async function refresh(latest = false) {
   await setup.refresh({ latest: latest === true })
   scheduleRefresh()
 }
+async function refreshInventory() {
+  if (processes.inventoryState === 'loading') return
+  inventoryRetrying.value = true
+  try { await processes.getProcesses() } catch { /* The saved setup remains available as historical data. */ }
+  finally { inventoryRetrying.value = false }
+}
+watch(() => [setup.run?.run_id, setup.run?.status, setup.loading, setup.actionBusy, processes.inventoryState, processes.processesLoaded, inventoryStatus.value], async () => {
+  const runId = setup.run?.run_id
+  if (!runId || inventoryStatus.value !== 'matches' || setup.loading || setup.running || setup.actionBusy || installationPaused.value) return
+  if (historicalRecheckState.value !== 'idle') return
+  await setup.recheckHistoricalOnce(runId)
+}, { immediate: true })
 onMounted(() => {
   mounted = true
   void loadWalkthroughState()
   stopVisibilityListener = visibility.listen()
   refresh()
+  if (processes.inventoryState !== 'loading') void refreshInventory()
 })
 watch(knownInstallationHold, (current, previous) => {
   if (!mounted || disposed) return
@@ -170,6 +197,25 @@ async function operate({ action, operation, values: suppliedValues }) {
       <span v-if="summary.manual" class="dumb-badge">{{ summary.manual }} confirmed by you.</span>
       <span v-if="summary.unverified" class="dumb-badge">{{ summary.unverified }} configured, not verified.</span>
     </p>
+    <div v-if="setup.run && !installationPaused" class="dumb-panel dumb-panel--quiet space-y-2 p-3 text-sm" :data-setup-inventory-state="inventoryStatus" role="region" aria-label="Saved setup inventory comparison" aria-live="polite">
+      <p v-if="inventoryStatus === 'checking'">Checking the saved setup against the current service inventory…</p>
+      <template v-else-if="inventoryStatus === 'matches'">
+        <p v-if="historicalRecheckState === 'checking'">The service inventory matches this saved setup. DUMB is checking the saved tasks; task statuses change only from that read-only response.</p>
+        <p v-else-if="historicalRecheckState === 'failed'">The service inventory matches, but the task recheck did not complete. This saved task list remains historical; retry the task check when the API is available.</p>
+        <p v-else-if="historicalRecheckState === 'complete'">The service inventory matches. Task statuses below reflect DUMB’s read-only recheck response.</p>
+        <p v-else>The service inventory matches this saved setup. This does not verify its connection tasks.</p>
+      </template>
+      <template v-else-if="inventoryStatus === 'changed'">
+        <p>This saved setup is historical for the current service inventory. Review the current setup to create a fresh plan.</p>
+        <ul class="list-inside list-disc" data-setup-inventory-changes><li v-for="name in inventoryChanges" :key="name">{{ name }}</li></ul>
+      </template>
+      <p v-else>This saved setup is historical because the current service inventory could not be compared. Your run and task results are retained.</p>
+      <div v-if="inventoryStatus === 'changed'" class="flex flex-wrap gap-2">
+        <button type="button" class="dumb-button" :disabled="processes.inventoryState === 'loading' || inventoryRetrying" @click="refreshInventory">{{ inventoryRetrying ? 'Checking inventory…' : 'Retry comparison' }}</button>
+        <NuxtLink to="/onboarding" class="dumb-button dumb-button--primary">Review current setup</NuxtLink>
+      </div>
+      <button v-else-if="inventoryStatus === 'unknown'" type="button" class="dumb-button" :disabled="processes.inventoryState === 'loading' || inventoryRetrying" @click="refreshInventory">{{ inventoryRetrying ? 'Checking inventory…' : 'Retry comparison' }}</button>
+    </div>
     <p v-if="canDismiss" class="text-xs text-gray-300">Reopen this checklist in Settings → Onboarding. {{ visibility.mode === 'server' ? `Visibility choices are saved for ${visibility.scopeLabel}.` : 'This backend does not synchronize these choices; they apply only in this browser.' }}</p>
     <div v-if="installationPaused" class="dumb-panel dumb-panel--quiet space-y-2 p-3" role="status" data-setup-installation-hold>
       <p>{{ installationHoldMessage }}</p>
