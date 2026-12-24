@@ -19,6 +19,7 @@ const groups = computed(() => [
   ] },
   { category: 'Administration', name: 'Services & setup', icon: 'tune', sections: [
     ['service-policies', 'Service policies', 'updates restart logging'],
+    ['resource-protection', 'Resource Protection', 'memory pressure safeguards updates backups cpu'],
     ['onboarding', 'Onboarding', 'setup checklist wizard'],
     ['embedded-uis', 'Embedded UIs', 'iframe browser proxy'],
     ['advanced', 'Advanced', 'geek mode utilities media protection symlink diagnostics'],

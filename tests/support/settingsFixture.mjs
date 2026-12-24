@@ -25,12 +25,25 @@ const processes = [
 ];
 const capabilities = { media_library_protection: true, media_library_protection_service_keys: ['plex','jellyfin','emby'], plex_library_settings: false, symlink_repair: true, database_health: true, database_health_metrics: true, postgres_migration: true, postgres_migration_service_keys: ['sonarr'], infinidysk_v2_migration: true, infinidysk_v2_migration_protocol: 1, infinidysk_v2_runtime: true };
 const calls = [];
+let resourceStatusFailure = 0;
+const resourceStatus = {
+ state: 'elevated', source: 'cgroup-v2', enabled: true, pressure_active: true,
+ automation_eligible: true, reason: 'memory 87.0% >= 85.0%',
+ sample: { source: 'cgroup-v2', observed_at: 1730000000, memory_percent: 87, cpu_percent: 31 },
+ eligible_actions: { defer_scheduled_updates: true, defer_scheduled_backups: false, limit_preinstall_parallelism: true },
+ thresholds: { warning_memory_percent: 85, critical_memory_percent: 92 },
+};
 globalThis.settingsBackend = {
  processService: {
   getCapabilities: async () => capabilities,
   getUpdateNotices: async () => ({ available: [{ id: 'stale', process_name: 'DUMB Frontend', current_version: '1.90.0', available_version: 'v1.91.0' }] }),
   getMediaProtectionPolicy: async name => { calls.push({kind:'policy',name}); return { enabled:true, protected_mounts:[] } },
   getMediaProtectionStatus: async name => { calls.push({kind:'protection-status',name}); return {enabled:true,active:[]} },
+  getResourceProtectionStatus: async () => {
+   calls.push({kind:'resource-status'});
+   if (resourceStatusFailure) throw { response: { status: resourceStatusFailure } };
+   return structuredClone(resourceStatus);
+  },
  },
  authRepository: () => ({}),
  configService: {
@@ -44,7 +57,7 @@ app.use(createPinia()); app.use(router); app.component('SettingsSection',Setting
 app.component('InfoBar', { render: () => null }); app.component('NotificationSettings', { render: () => Vue.h(SettingsSection,{sectionId:'notifications',title:'Notifications'}) });
 const store = useProcessesStore(); store.processesList = processes;
 const statuses = useStatusStore();
-globalThis.settingsFixture = { router, calls, setRuntimeStatus: (name,status) => {statuses.statusByName.set(name,{status})}, setStatusConnected: value => {statuses.status=value?'connected':'disconnected'}, setProcesses: rows => {store.processesList=rows}, setNotices: rows => {useProjectUpdateNoticesStore().notices=rows}, rawNotices: () => useProjectUpdateNoticesStore().notices, setCapabilities: value => {Object.assign(capabilities,value)}, remount: () => location.reload() };
+globalThis.settingsFixture = { router, calls, setRuntimeStatus: (name,status) => {statuses.statusByName.set(name,{status})}, setStatusConnected: value => {statuses.status=value?'connected':'disconnected'}, setProcesses: rows => {store.processesList=rows}, setNotices: rows => {useProjectUpdateNoticesStore().notices=rows}, rawNotices: () => useProjectUpdateNoticesStore().notices, setCapabilities: value => {Object.assign(capabilities,value)}, setResourceStatusFailure: value => {resourceStatusFailure=value}, remount: () => location.reload() };
 router.isReady().then(() => { app.mount('#app'); globalThis.settingsFixture.ready=true });
 `
 const modules = {

@@ -19,6 +19,7 @@ import SettingsUtilitiesPanel from '~/components/SettingsUtilitiesPanel.vue'
 import ServicePoliciesPanel from '~/components/ServicePoliciesPanel.vue'
 import SetupChecklistPreferences from '~/components/SetupChecklistPreferences.vue'
 import MediaProtectionPanel from '~/components/MediaProtectionPanel.vue'
+import ResourceProtectionStatusPanel from '~/components/ResourceProtectionStatusPanel.vue'
 import { settingsUtilityHref } from '~/helper/settingsUtilities.js'
 import {
   aboutUpdateLabel,
@@ -734,6 +735,10 @@ onMounted(() => {
 
     <SettingsSection section-id="service-policies" title="Service Policies" description="Manage update, restart and logging policies without starting or stopping services." lazy v-slot="{ open }">
       <ServicePoliciesPanel :active="open" :processes="processesStore.getProcessesList" />
+    </SettingsSection>
+
+    <SettingsSection section-id="resource-protection" title="Resource Protection" description="Review the latest resource pressure sample and the safeguards DUMB may apply to new work." lazy v-slot="{ open }">
+      <ResourceProtectionStatusPanel :active="open" />
     </SettingsSection>
 
     <SettingsSection

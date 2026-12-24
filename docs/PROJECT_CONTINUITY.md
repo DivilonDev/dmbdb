@@ -196,3 +196,25 @@ and browser CI passed. Live account verification and deployment remain separate.
 - The full `pnpm verify` was attempted but exited before its build because the
   repository-wide browser suite hit unrelated Firefox timeouts on this host.
   DUMB WSL deployment and live Arr verification remain open.
+
+### Resource protection status in Settings · in progress
+
+- DUMB fork PR #50 merged to `dev` as `21ba0515bafbe0d64c590943a41cf26c5388aeaa`;
+  post-merge Python 3.11/3.12 and security CI passed. It adds the read-only
+  `GET /metrics/resource-protection` snapshot.
+- dmbdb branch `codex/resource-protection-status-ui-20261224` adds a lazy,
+  read-only status panel under Settings. It distinguishes resource pressure,
+  sample provenance, safeguards eligible for new work, and configured
+  thresholds; it does not claim that a job is currently deferred or expose
+  controls that change backend policy. The Settings workspace index and search
+  register the section. Older backends receive a 404-specific explanation;
+  other failures remain retryable errors.
+- `/api/metrics/resource-protection` must remain an explicit DUMB API proxy
+  route so embedded service routing cannot capture it. A focused routing
+  regression test is part of this branch.
+- Verification is still open. The required `dmbdb_dev` container is not
+  available because the Docker Desktop engine pipe is absent, and the host has
+  Node 26 while this repository requires Node 24. Do not run frontend tests or
+  builds on the unsupported host runtime. Review focused Node 24 and browser
+  CI, update user-facing DUMB_docs with the responsible docs owner, and do a
+  rendered review before claiming visual completion. No deployment was done.

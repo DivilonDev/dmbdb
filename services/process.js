@@ -167,6 +167,13 @@ export const processRepository = () => ({
     const { data } = await axios.get('/api/metrics')
     return data
   },
+  async getResourceProtectionStatus({ timeout = 10000 } = {}) {
+    const { data } = await axios.get('/api/metrics/resource-protection', {
+      timeout,
+      headers: { 'Cache-Control': 'no-store' },
+    })
+    return data
+  },
   async getOptionalServices(coreService = null, optionalServices = []) {
     const { data } = await axios.get(
       '/api/process/optional-services',

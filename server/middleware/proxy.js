@@ -137,6 +137,7 @@ const isDumbApiPath = (pathname) => {
   return isDumbCleanuparrApiPath(pathname) || pathname === '/api/preferences/notices' || pathname === '/api/preferences/startup-history' || pathname === '/api/health' ||
     pathname === '/api/logs' ||
     pathname === '/api/metrics' ||
+    pathname === '/api/metrics/resource-protection' ||
     pathname === '/api/metrics/history_series' ||
     pathname === '/api/metrics/database-health' ||
     isDumbAuthApiPath(pathname) ||

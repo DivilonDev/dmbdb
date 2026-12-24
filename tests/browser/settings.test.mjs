@@ -141,6 +141,43 @@ for (const [name,type] of [['Chromium',chromium],['Firefox',firefox]]) {
       assert.deepEqual(errors,[])
     } finally { await browser.close() }
   })
+  test(name+': resource protection status is read-only and explains eligible safeguards', {timeout:60000}, async () => {
+    const {browser,page,errors}=await open(type)
+    try {
+      await page.getByRole('searchbox').fill('resource protection')
+      await page.getByRole('searchbox').press('Enter')
+      const panel=page.getByTestId('resource-protection-status')
+      await panel.getByText('memory 87.0% >= 85.0%',{exact:false}).waitFor()
+      assert.equal(await panel.getByText('Scheduled updates').count(),1)
+      assert.equal(await panel.getByText('Scheduled backups').count(),1)
+      assert.equal(await panel.getByText('Install parallelism').count(),1)
+      assert.equal(await panel.getByText('87.0%',{exact:true}).count(),1)
+      assert.equal(await panel.getByText('cgroup-v2',{exact:false}).count(),1)
+      assert.equal(await page.evaluate(()=>globalThis.settingsFixture.calls.filter(call=>call.kind==='resource-status').length),1)
+      await panel.getByRole('button',{name:'Refresh resource protection status'}).click()
+      await page.waitForFunction(()=>globalThis.settingsFixture.calls.filter(call=>call.kind==='resource-status').length===2)
+      assert.equal(await panel.getByRole('button',{name:/Stop|Disable|Apply/}).count(),0)
+      assert.deepEqual(errors,[])
+    } finally { await browser.close() }
+  })
+  test(name+': resource protection status distinguishes old backends from temporary failures', {timeout:60000}, async () => {
+    const {browser,page,errors}=await open(type,{hash:'#resource-protection'})
+    try {
+      const panel=page.getByTestId('resource-protection-status')
+      await panel.getByText('memory 87.0% >= 85.0%',{exact:false}).waitFor()
+      await page.evaluate(()=>globalThis.settingsFixture.setResourceStatusFailure(404))
+      await panel.getByRole('button',{name:'Refresh resource protection status'}).click()
+      await panel.getByText('This DUMB backend does not expose resource protection status yet.',{exact:false}).waitFor()
+      await page.evaluate(()=>globalThis.settingsFixture.setResourceStatusFailure(503))
+      await panel.getByRole('button',{name:'Refresh resource protection status'}).click()
+      await panel.getByRole('alert').getByText('Could not load resource protection status. Try again.').waitFor()
+      assert.equal(await panel.getByText('does not expose resource protection status yet.',{exact:false}).count(),0)
+      assert.deepEqual(errors,[])
+    } finally {
+      await page.evaluate(()=>globalThis.settingsFixture.setResourceStatusFailure(0))
+      await browser.close()
+    }
+  })
 }
 
 test('contributors load only on demand and reuse a successful response', async () => {
