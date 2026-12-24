@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { readdirSync } from 'node:fs'
 import os from 'node:os'
 import { join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 export function browserTestConcurrency(availableParallelism) {
   if (!Number.isSafeInteger(availableParallelism) || availableParallelism < 1) {
@@ -12,12 +12,16 @@ export function browserTestConcurrency(availableParallelism) {
   return Math.min(4, Math.max(1, availableParallelism - 1))
 }
 
-export function runBrowserTests({ built = false, availableParallelism = os.availableParallelism() } = {}) {
-  const browserTestDirectory = new URL('../tests/browser/', import.meta.url)
-  const testFiles = readdirSync(browserTestDirectory)
+export function browserTestFiles() {
+  const browserTestDirectory = fileURLToPath(new URL('../tests/browser/', import.meta.url))
+  return readdirSync(browserTestDirectory)
     .filter((file) => file.endsWith('.test.mjs'))
     .sort()
-    .map((file) => join(fileURLToPath(browserTestDirectory), file))
+    .map((file) => join(browserTestDirectory, file))
+}
+
+export function runBrowserTests({ built = false, availableParallelism = os.availableParallelism() } = {}) {
+  const testFiles = browserTestFiles()
   const args = ['--test', `--test-concurrency=${browserTestConcurrency(availableParallelism)}`, ...testFiles]
   const env = built ? { ...process.env, DUMB_TEST_BUILT: '1' } : process.env
   const result = spawnSync(process.execPath, args, { env, stdio: 'inherit' })
