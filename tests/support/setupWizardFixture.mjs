@@ -64,6 +64,10 @@ export default () => ({
     async recheckSetupRun(id) {
       record('recheck', id)
       if (input.recheckDelay) await new Promise(resolve => setTimeout(resolve, input.recheckDelay))
+      if (input.holdRecheck) {
+        while (input.releaseRecheck !== true) await new Promise(resolve => setTimeout(resolve, 10))
+        input.releaseRecheck = false
+      }
       if (input.recheckError) throw { response: { status: 503 } }
       if (input.recheckResult?.run) Object.assign(input.run, structuredClone(input.recheckResult.run))
       for (const [actionId, result] of Object.entries(input.recheckResult?.actions || {})) {
@@ -124,6 +128,7 @@ globalThis.setupWizard = {
   snapshot: () => ({
     step: store.currentWizardStep, reviewStep: store.reviewStep, logsStep: store.logsStep,
     payload: store.reviewPayload, run: setup.run,
+    autoRecheckResults: { ...setup.autoRecheckResults }, setupActionBusy: setup.actionBusy,
     plan: setup.plan, loading: setup.loading, choices: store.arrangementValues, guide: store.arrangementGuideState, guideReady: store.arrangementGuideReady,
     requests: globalThis.__setupWizardRequests, storage: snapshotStorage(), navigation: globalThis.__setupNavigation, needsOnboarding: store.needsOnboarding,
     native: states.get('infinidysk-v2-workflows-v1')?.value,
@@ -131,6 +136,7 @@ globalThis.setupWizard = {
   jump: id => { store.step = store.wizardSteps.findIndex(step => step.id === id) + 1 },
   setNativeJob: job => { nativeState.value = { ...nativeState.value, majorJob: job } },
   refreshSetup: () => setup.refresh(),
+  retrySetupRunCheck: id => setup.retryHistoricalRecheck(id),
   setSetupBusy: value => { setup.actionBusy = value },
   setSetupError: value => { setup.error = value },
   setSetupHold: value => { setup.installationHold = value },

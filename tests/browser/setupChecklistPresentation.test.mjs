@@ -36,9 +36,9 @@ const input = () => ({
     arrangement_schema: { fields: [{ key: 'infinidysk::provider', resource_id: 'infinidysk', service_key: 'infinidysk', label: 'Provider name', type: 'string', required: true }] },
   },
 })
-const syncInput = ({ processes = [{ config_key: 'sonarr', instance_name: 'Series', config: { enabled: true } }], duplicateStatusPanels = true, recheckError = false, inventoryError = false } = {}) => ({
+const syncInput = ({ processes = [{ config_key: 'sonarr', instance_name: 'Series', config: { enabled: true } }], duplicateStatusPanels = true, recheckError = false, inventoryError = false, holdRecheck = false } = {}) => ({
   capabilities: { setup_arrangements: true }, coreServices: [], coreCatalog: [], plan: { actions: [], services: [], checks: [] },
-  duplicateStatusPanels, processes, recheckError, inventoryError, recheckDelay: 350,
+  duplicateStatusPanels, processes, recheckError, inventoryError, holdRecheck, releaseRecheck: false,
   run: {
     run_id: 'sync-checklist', status: 'partial', values: {},
     services: [
@@ -89,13 +89,14 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
   })
 
   test(name + ': one read-only inventory match rechecks once across panels and only its response completes a task', { timeout: 30000 }, async () => {
-    const values = syncInput()
+    const values = syncInput({ holdRecheck: true })
     const { browser, page, errors } = await open(type, values)
     try {
       const state = page.locator('[data-setup-inventory-state]').first()
       await page.waitForFunction(() => setupWizard.snapshot().requests.some(request => request.method === 'recheck'))
       assert.equal(await state.getAttribute('data-setup-inventory-state'), 'matches')
       assert.equal((await page.evaluate(() => setupWizard.snapshot())).run.actions[0].execution, 'waiting_input', 'a request alone must not update task completion')
+      await page.evaluate(() => { window.__setupWizardInput.releaseRecheck = true })
       await page.waitForFunction(() => setupWizard.snapshot().run.actions[0].execution === 'already_present')
       const snapshot = await page.evaluate(() => setupWizard.snapshot())
       assert.equal(snapshot.requests.filter(request => request.method === 'recheck').length, 1)
@@ -107,17 +108,29 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
   })
 
   test(name + ': failed read-only recheck retains historical tasks and exposes the error', { timeout: 30000 }, async () => {
-    const values = syncInput({ recheckError: true })
-    delete values.recheckResult
+    const values = syncInput({ recheckError: true, holdRecheck: true })
     const { browser, page, errors } = await open(type, values)
     try {
       await page.waitForFunction(() => setupWizard.snapshot().requests.some(request => request.method === 'recheck'))
+      assert.equal((await page.evaluate(() => setupWizard.snapshot())).run.actions[0].execution, 'waiting_input')
+      await page.evaluate(() => { window.__setupWizardInput.releaseRecheck = true })
       await page.locator('[data-setup-error]').first().waitFor()
       const snapshot = await page.evaluate(() => setupWizard.snapshot())
       assert.equal(snapshot.requests.filter(request => request.method === 'recheck').length, 1)
       assert.equal(snapshot.run.actions[0].execution, 'waiting_input')
       assert.equal(await page.locator('[data-setup-inventory-state]').first().getAttribute('data-setup-inventory-state'), 'matches')
       assert.match(await page.locator('[data-setup-inventory-state]').first().innerText(), /task recheck did not complete.*remains historical/s)
+      await page.evaluate(() => { window.__setupWizardInput.recheckError = false })
+      await page.evaluate(() => { window.__setupWizardInput.releaseRecheck = false })
+      await page.locator('[data-setup-inventory-state]').first().getByRole('button', { name: 'Retry task check', exact: true }).click()
+      await page.waitForFunction(() => setupWizard.snapshot().requests.filter(request => request.method === 'recheck').length === 2)
+      assert.equal((await page.evaluate(() => setupWizard.snapshot())).run.actions[0].execution, 'waiting_input', 'the retry request must not complete the task before its response')
+      await page.evaluate(() => { window.__setupWizardInput.releaseRecheck = true })
+      await page.waitForFunction(() => setupWizard.snapshot().run.actions[0].execution === 'already_present')
+      const retried = await page.evaluate(() => setupWizard.snapshot())
+      assert.equal(retried.run.run_id, 'sync-checklist')
+      assert.equal(retried.run.actions[0].verification, 'passed')
+      assert.match(await page.locator('[data-setup-inventory-state]').first().innerText(), /Task statuses below reflect DUMB’s read-only recheck response/)
       assert.deepEqual(errors, [])
     } finally { await browser.close() }
   })

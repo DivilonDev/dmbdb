@@ -201,7 +201,10 @@ async function operate({ action, operation, values: suppliedValues }) {
       <p v-if="inventoryStatus === 'checking'">{{ setup.running ? 'The setup run is active. Inventory comparison and task recheck will wait until it finishes.' : 'Checking the saved setup against the current service inventory…' }}</p>
       <template v-else-if="inventoryStatus === 'matches'">
         <p v-if="historicalRecheckState === 'checking'">The service inventory matches this saved setup. DUMB is checking the saved tasks; task statuses change only from that read-only response.</p>
-        <p v-else-if="historicalRecheckState === 'failed'">The service inventory matches, but the task recheck did not complete. This saved task list remains historical; retry the task check when the API is available.</p>
+        <template v-else-if="historicalRecheckState === 'failed'">
+          <p>The service inventory matches, but the task recheck did not complete. This saved task list remains historical.</p>
+          <button type="button" class="dumb-button" :disabled="!!setup.actionBusy || setup.running || installationPaused" @click="setup.retryHistoricalRecheck(setup.run.run_id)">Retry task check</button>
+        </template>
         <p v-else-if="historicalRecheckState === 'complete'">The service inventory matches. Task statuses below reflect DUMB’s read-only recheck response.</p>
         <p v-else>The service inventory matches this saved setup. This does not verify its connection tasks.</p>
       </template>

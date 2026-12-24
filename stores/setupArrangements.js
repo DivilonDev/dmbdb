@@ -163,5 +163,14 @@ export const useSetupArrangementsStore = defineStore('setupArrangements', {
       historicalRechecks.set(this, requests)
       return pending
     },
+    async retryHistoricalRecheck(runId) {
+      if (this.run?.run_id !== runId || this.running || this.installationHold || this.actionBusy
+        || this.autoRecheckResults[runId] !== 'failed') return null
+      const previousRequest = historicalRechecks.get(this)?.get(runId)
+      if (previousRequest) await previousRequest
+      if (this.run?.run_id !== runId || this.running || this.installationHold || this.actionBusy
+        || this.autoRecheckResults[runId] !== 'failed') return null
+      return this.operate('recheck')
+    },
   },
 })
