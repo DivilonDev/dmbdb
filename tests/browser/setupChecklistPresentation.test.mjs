@@ -126,6 +126,20 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
     } finally { await browser.close() }
   })
 
+  test(name + ': the onboarding checklist handoff keeps its deliberate read-only recheck', { timeout: 30000 }, async () => {
+    const values = syncInput({ duplicateStatusPanels: false, holdRecheck: true })
+    const { browser, page, errors } = await open(type, values, '/?view=checklist#walkthrough')
+    try {
+      assert.equal(await page.locator('[data-setup-full-checklist]').count(), 1)
+      await page.waitForFunction(() => setupWizard.snapshot().requests.filter(request => request.method === 'recheck').length === 1)
+      assert.equal((await page.evaluate(() => setupWizard.snapshot())).run.actions[0].execution, 'waiting_input')
+      await page.evaluate(() => { window.__setupWizardInput.releaseRecheck = true })
+      await page.waitForFunction(() => setupWizard.snapshot().run.actions[0].execution === 'already_present')
+      assert.equal((await page.evaluate(() => setupWizard.snapshot())).requests.filter(request => request.method === 'recheck').length, 1)
+      assert.deepEqual(errors, [])
+    } finally { await browser.close() }
+  })
+
   test(name + ': failed read-only recheck retains historical tasks and exposes the error', { timeout: 30000 }, async () => {
     const values = syncInput({ recheckError: true, holdRecheck: true })
     const { browser, page, errors } = await open(type, values)

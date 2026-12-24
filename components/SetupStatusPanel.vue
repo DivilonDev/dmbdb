@@ -26,6 +26,7 @@ const knownInstallationHold = computed(() => setupInstallationHoldReason(backupA
 const installationPaused = computed(() => Boolean(knownInstallationHold.value || setup.installationHold))
 const installationHoldMessage = computed(() => setupInstallationHoldText(knownInstallationHold.value || setup.installationHold))
 const explicitEntry = computed(() => props.always || props.guidedEntry || props.startGuided || props.checklistInitially)
+const allowAutomaticHistoricalRecheck = ref(explicitEntry.value)
 const runErrors = computed(() => setupRunErrorMessages(setup.run))
 const selectedServices = computed(() => setupReviewServiceGroups(Array.isArray(setup.run?.services) ? setup.run.services : []).chosen)
 const protectedStatus = computed(() => setup.running || Boolean(setup.actionBusy) || installationPaused.value || Boolean(setup.error) || runErrors.value.length > 0 || setup.lookupState === 'unavailable' || Boolean(visibility.error || visibility.syncError || visibility.positionError))
@@ -60,6 +61,7 @@ const historicalRecheckState = computed(() => setup.run?.run_id ? setup.autoRech
 const inventoryChanges = computed(() => [...inventoryComparison.value.missing.map(name => `${name} (missing)`), ...inventoryComparison.value.disabled.map(name => `${name} (disabled)`)])
 watch(() => [props.guidedEntry, props.startGuided, props.checklistInitially], () => {
   if (props.guidedEntry || props.startGuided || props.checklistInitially) panelOpen.value = true
+  if (explicitEntry.value) allowAutomaticHistoricalRecheck.value = true
   if (props.checklistInitially) { walkthroughOpen.value = false; fullChecklistOpen.value = true }
   if (props.startGuided) autoGuideStarted.value = false
 })
@@ -82,16 +84,23 @@ async function loadWalkthroughState() {
 function startWalkthrough() {
   if (setup.running || installationPaused.value || setup.actionBusy || runErrors.value.length || !setup.run) return
   if (props.walkthroughHandoff) { emit('walkthrough', 'guided'); return }
+  allowAutomaticHistoricalRecheck.value = true
   walkthroughStarted.value = true
   panelOpen.value = true
   walkthroughOpen.value = true
 }
 function openFullChecklist() {
   if (props.walkthroughHandoff) { emit('walkthrough', 'checklist'); return }
+  allowAutomaticHistoricalRecheck.value = true
   if (visibility.ready) void visibility.saveWalkthrough(setup.run || {}, { ...visibility.walkthroughPosition(setup.run || {}), paused: true })
   walkthroughOpen.value = false
   panelOpen.value = true
   fullChecklistOpen.value = true
+}
+function togglePanel() {
+  const opening = !panelOpen.value
+  panelOpen.value = opening
+  if (opening) allowAutomaticHistoricalRecheck.value = true
 }
 watch(() => [setup.run?.run_id, setup.running, setup.actionBusy, installationPaused.value, props.startGuided, runErrors.value.length, walkthroughPositionReady.value], () => {
   if (runErrors.value.length) { walkthroughOpen.value = false; return }
@@ -132,9 +141,9 @@ async function refreshInventory() {
   try { await processes.getProcesses() } catch { /* The saved setup remains available as historical data. */ }
   finally { inventoryRetrying.value = false }
 }
-watch(() => [setup.run?.run_id, setup.run?.status, setup.loading, setup.actionBusy, processes.inventoryState, processes.processesLoaded, inventoryStatus.value, panelOpen.value, explicitEntry.value], async () => {
+watch(() => [setup.run?.run_id, setup.run?.status, setup.loading, setup.actionBusy, processes.inventoryState, processes.processesLoaded, inventoryStatus.value, allowAutomaticHistoricalRecheck.value], async () => {
   const runId = setup.run?.run_id
-  if (!runId || (!panelOpen.value && !explicitEntry.value) || inventoryStatus.value !== 'matches' || setup.loading || setup.running || setup.actionBusy || installationPaused.value) return
+  if (!runId || !allowAutomaticHistoricalRecheck.value || inventoryStatus.value !== 'matches' || setup.loading || setup.running || setup.actionBusy || installationPaused.value) return
   if (historicalRecheckState.value !== 'idle') return
   await setup.recheckHistoricalOnce(runId)
 }, { immediate: true })
@@ -169,7 +178,7 @@ async function operate({ action, operation, values: suppliedValues }) {
   <section v-if="preferenceResolved && !dismissed && setup.supported !== false && (setup.run || setup.error || installationPaused || always)" class="dumb-page dumb-panel space-y-4 p-5" data-setup-status>
     <div class="dumb-panel-heading">
       <h2 class="w-full min-w-0 text-xl font-semibold sm:w-auto sm:flex-1">
-        <button type="button" class="flex w-full items-center justify-start gap-3 rounded text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300" :aria-expanded="panelOpen" :aria-controls="panelBodyId" data-setup-toggle @click="panelOpen = !panelOpen">
+        <button type="button" class="flex w-full items-center justify-start gap-3 rounded text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300" :aria-expanded="panelOpen" :aria-controls="panelBodyId" data-setup-toggle @click="togglePanel">
           <span aria-hidden="true" class="text-sm text-cyan-200">{{ panelOpen ? '▾' : '▸' }}</span>
           <span>Setup checklist</span>
           <span class="text-sm font-normal text-cyan-200">{{ panelOpen ? 'Hide' : 'Show' }}</span>
