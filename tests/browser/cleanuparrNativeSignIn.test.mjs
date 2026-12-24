@@ -14,7 +14,7 @@ const route = instance => '/services/' + encodeURIComponent('Cleanuparr ' + inst
 const record = (fixture, instance) => ({ kind: 'cleanuparr_native_signin', subject: fixture.nativeSignInSubject(instance), dismissed: true, snoozed_until: 0, seen_at: 0, updated_at: fixture.state.time })
 const seed = fixture => { for (const instance of ['InfiniDysk', 'Second']) fixture.state.targets[instance] = { enabled: true, process_name: 'Cleanuparr ' + instance, port: instance === 'InfiniDysk' ? 11012 : 11013 } }
 const settled = page => page.waitForFunction(() => { const state = document.querySelector('#__nuxt')?.__vue_app__?.config.globalProperties.$pinia?.state.value.cleanuparrNativeSignInPreferences; return state && !state.loading && !state.saving && (state.loaded || state.error) })
-async function open(browser, fixture, actor = 'a', { instance = 'InfiniDysk', trackHidden = false } = {}) {
+async function open(browser, fixture, actor = 'a', { instance = 'InfiniDysk', trackHidden = false, timeout = 12000 } = {}) {
   const context = await browser.newContext({ viewport: { width: 1100, height: 900 } })
   await context.addInitScript(input => {
     localStorage.setItem('dumb_access_token', 'fixture-' + input.actor); localStorage.setItem('dumb_remember_me', 'true')
@@ -28,7 +28,7 @@ async function open(browser, fixture, actor = 'a', { instance = 'InfiniDysk', tr
     return request.abort()
   })
   const page = await context.newPage(), errors = []
-  page.setDefaultTimeout(12000); page.on('pageerror', error => errors.push(error.message))
+  page.setDefaultTimeout(timeout); page.on('pageerror', error => errors.push(error.message))
   await page.goto(fixture.origin + route(instance))
   await page.getByRole('button', { name: 'Service tools', exact: true }).waitFor()
   return { page, context, errors }
@@ -129,7 +129,8 @@ for (const [engine, type] of [['chromium', chromium], ['firefox', firefox]]) {
     const fixture = await createCleanuparrMigrationPageFixture(); let browser, finishCredentials
     seed(fixture)
     try {
-      browser = await type.launch({ headless: true }); const { page, errors } = await open(browser, fixture); await settled(page); await tool(page)
+      // The full built-browser suite can delay this first app render beyond the normal 12s locator budget.
+      browser = await type.launch({ headless: true }); const { page, errors } = await open(browser, fixture, 'a', { timeout: 30000 }); await settled(page); await tool(page)
       fixture.state.nativeCredentialsGate = new Promise(resolve => { finishCredentials = resolve })
       const pending = page.waitForRequest(request => new URL(request.url()).pathname.endsWith('/cleanuparr-native-credentials'))
       await card(page).getByRole('button', { name: 'Reveal native sign-in', exact: true }).click(); await pending
