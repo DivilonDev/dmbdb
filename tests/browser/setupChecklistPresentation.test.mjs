@@ -138,6 +138,20 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
     } finally { await browser.close() }
   })
 
+  test(name + ': an active setup run waits before comparing or sending a recheck', { timeout: 30000 }, async () => {
+    const values = syncInput()
+    values.run.status = 'running'
+    const { browser, page, errors } = await open(type, values)
+    try {
+      const state = page.locator('[data-setup-inventory-state]').first()
+      await page.waitForFunction(() => setupWizard.snapshot().requests.some(request => request.method === 'inventory'))
+      assert.equal(await state.getAttribute('data-setup-inventory-state'), 'checking')
+      assert.match(await state.innerText(), /run is active.*wait until it finishes/)
+      assert.equal((await page.evaluate(() => setupWizard.snapshot())).requests.filter(request => request.method === 'recheck').length, 0)
+      assert.deepEqual(errors, [])
+    } finally { await browser.close() }
+  })
+
   test(name + ': checklist starts compact and app/status browsing never operates on services', { timeout: 60000 }, async () => {
     const { browser, page, errors } = await open(type)
     try {

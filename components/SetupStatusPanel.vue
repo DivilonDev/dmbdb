@@ -51,7 +51,7 @@ const summary = computed(() => setupChecklistSummary(scopedActions.value))
 const inventoryComparison = computed(() => compareSetupRunInventory(setup.run, processes.inventoryState, processes.processesList))
 const inventoryStatus = computed(() => {
   if (!setup.run) return 'unknown'
-  if (setup.loading || processes.inventoryState === 'idle' || processes.inventoryState === 'loading') return 'checking'
+  if (setup.loading || setup.running || processes.inventoryState === 'idle' || processes.inventoryState === 'loading') return 'checking'
   if (setup.lookupState !== 'ready') return 'unknown'
   if (processes.inventoryState !== 'ready' || processes.processesLoadError) return 'unknown'
   return inventoryComparison.value.state
@@ -198,7 +198,7 @@ async function operate({ action, operation, values: suppliedValues }) {
       <span v-if="summary.unverified" class="dumb-badge">{{ summary.unverified }} configured, not verified.</span>
     </p>
     <div v-if="setup.run && !installationPaused" class="dumb-panel dumb-panel--quiet space-y-2 p-3 text-sm" :data-setup-inventory-state="inventoryStatus" role="region" aria-label="Saved setup inventory comparison" aria-live="polite">
-      <p v-if="inventoryStatus === 'checking'">Checking the saved setup against the current service inventory…</p>
+      <p v-if="inventoryStatus === 'checking'">{{ setup.running ? 'The setup run is active. Inventory comparison and task recheck will wait until it finishes.' : 'Checking the saved setup against the current service inventory…' }}</p>
       <template v-else-if="inventoryStatus === 'matches'">
         <p v-if="historicalRecheckState === 'checking'">The service inventory matches this saved setup. DUMB is checking the saved tasks; task statuses change only from that read-only response.</p>
         <p v-else-if="historicalRecheckState === 'failed'">The service inventory matches, but the task recheck did not complete. This saved task list remains historical; retry the task check when the API is available.</p>
