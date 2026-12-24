@@ -6,6 +6,44 @@ const STABLE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
 const FAMILIES = new Set(['radarr', 'sonarr', 'lidarr', 'whisparr'])
 const STATUSES = new Set(['unknown', 'connected', 'unauthorized', 'unreachable', 'identity_mismatch'])
 const FRESHNESS = new Set(['unknown', 'fresh', 'stale'])
+const HEALTH_STATUSES = new Set(['unknown', 'healthy', 'issues'])
+
+const boundedCount = value => {
+  if (!Number.isInteger(value) || value < 0) return 0
+  return Math.min(value, 100)
+}
+
+const normalizeHealth = (value) => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return {
+      status: 'unknown',
+      checked_at: null,
+      total: 0,
+      errors: 0,
+      warnings: 0,
+      notices: 0,
+      other: 0,
+      truncated: false,
+    }
+  }
+
+  const checkedAt = typeof value.checked_at === 'string'
+    && value.checked_at.length <= 64
+    && !Number.isNaN(Date.parse(value.checked_at))
+    ? value.checked_at
+    : null
+
+  return {
+    status: HEALTH_STATUSES.has(value.status) ? value.status : 'unknown',
+    checked_at: checkedAt,
+    total: boundedCount(value.total),
+    errors: boundedCount(value.errors),
+    warnings: boundedCount(value.warnings),
+    notices: boundedCount(value.notices),
+    other: boundedCount(value.other),
+    truncated: value.truncated === true,
+  }
+}
 
 const normalizeService = (value) => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
@@ -30,6 +68,7 @@ const normalizeService = (value) => {
     version: typeof value.version === 'string' ? value.version.slice(0, 64) : null,
     checked_at: checkedAt,
     freshness: FRESHNESS.has(value.freshness) ? value.freshness : 'unknown',
+    health: normalizeHealth(value.health),
   }
 }
 

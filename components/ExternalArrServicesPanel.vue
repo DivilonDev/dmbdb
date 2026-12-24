@@ -39,6 +39,27 @@ const checkedAtLabel = (value) => {
   }).format(date)}`
 }
 
+const healthLabel = (health) => ({
+  healthy: 'Healthy',
+  issues: 'Issues reported',
+  unknown: 'Health unavailable',
+}[health.status] || 'Health unavailable')
+
+const healthClass = (health) => {
+  if (health.status === 'healthy') return 'border-emerald-500/30 bg-emerald-500/5'
+  if (health.errors > 0) return 'border-rose-500/30 bg-rose-950/20'
+  if (health.warnings > 0) return 'border-amber-500/30 bg-amber-950/20'
+  if (health.status === 'issues') return 'border-cyan-500/30 bg-cyan-950/20'
+  return 'border-slate-700/70 bg-slate-900/40'
+}
+
+const healthCounts = (health) => [
+  ['error', 'errors', health.errors],
+  ['warning', 'warnings', health.warnings],
+  ['notice', 'notices', health.notices],
+  ['other', 'others', health.other],
+].filter(([, , count]) => count > 0)
+
 const disconnect = (service) => {
   const name = service.label || familyName(service.service_key)
   const confirmed = window.confirm(
@@ -131,6 +152,42 @@ onBeforeUnmount(() => {
           <dt class="text-slate-400">Snapshot</dt>
           <dd class="text-right text-slate-300">{{ service.freshness === 'fresh' ? 'Fresh' : service.freshness === 'stale' ? 'Stale' : 'Unknown' }}</dd>
         </dl>
+
+        <section
+          class="mt-4 rounded-lg border p-3"
+          :class="healthClass(service.health)"
+          :aria-label="`Arr health: ${healthLabel(service.health)}`"
+          :data-testid="`external-arr-health-${service.stable_id}`"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h4 class="text-xs font-semibold uppercase tracking-wide text-slate-300">Arr health</h4>
+            <span class="text-xs font-medium text-slate-100">{{ healthLabel(service.health) }}</span>
+          </div>
+          <p v-if="service.health.status === 'healthy'" class="mt-2 text-xs text-emerald-100">
+            No health alerts reported.
+          </p>
+          <div v-else-if="service.health.status === 'issues'" class="mt-2 flex flex-wrap gap-1.5" aria-label="Health issue counts">
+            <span
+              v-for="([singular, plural, count]) in healthCounts(service.health)"
+              :key="singular"
+              class="rounded-full border border-white/10 bg-slate-950/40 px-2 py-0.5 text-xs text-slate-200"
+            >
+              {{ count }} {{ count === 1 ? singular : plural }}
+            </span>
+            <span v-if="healthCounts(service.health).length === 0" class="text-xs text-slate-300">
+              {{ service.health.total > 0 ? `${service.health.total} health checks flagged.` : 'No issue details reported.' }}
+            </span>
+          </div>
+          <p v-else class="mt-2 text-xs text-slate-300">
+            This DUMB version or Arr connection did not provide health details.
+          </p>
+          <p v-if="service.health.truncated" class="mt-2 text-xs text-slate-400">
+            At least {{ service.health.total }} checks; summary capped at 100.
+          </p>
+          <p v-if="service.health.checked_at" class="mt-2 text-xs text-slate-400">
+            {{ checkedAtLabel(service.health.checked_at) }}
+          </p>
+        </section>
 
         <p v-if="services.disconnectErrorId === service.id" class="mt-3 text-xs text-rose-200" role="status">
           Could not remove this DUMB connection record. Try again.
