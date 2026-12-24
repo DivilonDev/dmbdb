@@ -117,7 +117,7 @@ store.$patch({
   arrangementValues: structuredClone(input.arrangementValues || {}),
 })
 const app = createApp({ render: () => h('div', [
-  location.hash === '#preferences' ? h(ChecklistPreferences) : location.hash.startsWith('#service:') ? h(StatusPanel, { processName: decodeURIComponent(location.hash.slice(9)) }) : location.hash === '#status' && input.duplicateStatusPanels ? h('div', [h(StatusPanel), h(StatusPanel)]) : h(location.hash === '#status' ? StatusPanel : location.hash === '#walkthrough' ? ConnectionsPage : Wizard),
+  location.hash === '#preferences' ? h(ChecklistPreferences) : location.hash.startsWith('#service:') ? h(StatusPanel, { processName: decodeURIComponent(location.hash.slice(9)) }) : location.hash === '#status' && input.duplicateStatusPanels ? h('div', [h(StatusPanel, { guidedEntry: true }), h(StatusPanel, { guidedEntry: true })]) : h(location.hash === '#status' ? StatusPanel : location.hash === '#walkthrough' ? ConnectionsPage : Wizard),
   h(Major, { open: nativeState.value.majorOpen, onClose: () => { nativeState.value = { ...nativeState.value, majorOpen: false } } }),
 ]) })
 app.use(pinia)

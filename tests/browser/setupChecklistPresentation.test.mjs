@@ -107,6 +107,25 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
     } finally { await browser.close() }
   })
 
+  test(name + ': a collapsed dashboard checklist waits for deliberate opening before rechecking a matched run', { timeout: 30000 }, async () => {
+    const values = syncInput({ duplicateStatusPanels: false, holdRecheck: true })
+    const { browser, page, errors } = await open(type, values)
+    try {
+      const panel = page.locator('[data-setup-status]')
+      const state = panel.locator('[data-setup-inventory-state]')
+      await page.waitForFunction(() => setupWizard.snapshot().requests.some(request => request.method === 'inventory'))
+      await page.waitForFunction(() => document.querySelector('[data-setup-inventory-state]')?.dataset.setupInventoryState === 'matches')
+      assert.equal((await page.evaluate(() => setupWizard.snapshot())).requests.filter(request => request.method === 'recheck').length, 0, 'a collapsed dashboard summary must not operate during unrelated App polling')
+      await panel.locator('[data-setup-toggle]').click()
+      await page.waitForFunction(() => setupWizard.snapshot().requests.filter(request => request.method === 'recheck').length === 1)
+      assert.equal((await page.evaluate(() => setupWizard.snapshot())).run.actions[0].execution, 'waiting_input')
+      await page.evaluate(() => { window.__setupWizardInput.releaseRecheck = true })
+      await page.waitForFunction(() => setupWizard.snapshot().run.actions[0].execution === 'already_present')
+      assert.match(await state.innerText(), /Task statuses below reflect DUMB’s read-only recheck response/)
+      assert.deepEqual(errors, [])
+    } finally { await browser.close() }
+  })
+
   test(name + ': failed read-only recheck retains historical tasks and exposes the error', { timeout: 30000 }, async () => {
     const values = syncInput({ recheckError: true, holdRecheck: true })
     const { browser, page, errors } = await open(type, values)

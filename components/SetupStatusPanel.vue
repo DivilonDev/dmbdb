@@ -132,9 +132,9 @@ async function refreshInventory() {
   try { await processes.getProcesses() } catch { /* The saved setup remains available as historical data. */ }
   finally { inventoryRetrying.value = false }
 }
-watch(() => [setup.run?.run_id, setup.run?.status, setup.loading, setup.actionBusy, processes.inventoryState, processes.processesLoaded, inventoryStatus.value], async () => {
+watch(() => [setup.run?.run_id, setup.run?.status, setup.loading, setup.actionBusy, processes.inventoryState, processes.processesLoaded, inventoryStatus.value, panelOpen.value, explicitEntry.value], async () => {
   const runId = setup.run?.run_id
-  if (!runId || inventoryStatus.value !== 'matches' || setup.loading || setup.running || setup.actionBusy || installationPaused.value) return
+  if (!runId || (!panelOpen.value && !explicitEntry.value) || inventoryStatus.value !== 'matches' || setup.loading || setup.running || setup.actionBusy || installationPaused.value) return
   if (historicalRecheckState.value !== 'idle') return
   await setup.recheckHistoricalOnce(runId)
 }, { immediate: true })
