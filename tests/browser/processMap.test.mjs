@@ -35,6 +35,7 @@ const bundle = await buildVueComponentHarness(`
   import ServiceGraph from '~/components/ServiceGraph.vue'
   Object.assign(globalThis, { ref, computed, watch, onMounted, onBeforeUnmount, nextTick, useId })
   globalThis.requests = []
+  globalThis.aggregateRequests = []
   globalThis.startupRequests = 0
   globalThis.navigations = []
   globalThis.navigateTo = target => { globalThis.navigations.push(target) }
@@ -59,6 +60,11 @@ const bundle = await buildVueComponentHarness(`
       signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true })
       globalThis.requests.push(request)
     }),
+    ...(globalThis.mapAggregateSupported ? { getDependencyGraphAll: (scope, { signal } = {}) => new Promise((resolve, reject) => {
+      const request = { scope, signal, resolve, reject }
+      signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true })
+      globalThis.aggregateRequests.push(request)
+    }) } : {}),
     getStartupStatus: async () => { globalThis.startupRequests++; return { services: {} } },
   } })`,
 } })
@@ -78,6 +84,19 @@ async function respond(page, index, expectedName, graph) {
     else request.reject(new Error('Unavailable'))
     await window.nextTick()
   }, { index, graph })
+}
+
+async function respondAggregate(page, index, graph, status = null) {
+  await page.waitForFunction(i => Boolean(window.aggregateRequests?.[i]), index)
+  await page.evaluate(({ index, graph, status }) => {
+    const request = window.aggregateRequests[index]
+    if (status) {
+      const error = new Error(`HTTP ${status}`)
+      error.response = { status }
+      request.reject(error)
+    } else request.resolve(graph)
+    return window.nextTick()
+  }, { index, graph, status })
 }
 
 async function respondBatch(page, start, graphFor = () => ({ nodes: [], edges: [] })) {
@@ -120,24 +139,37 @@ async function openMap(t, mobile = false, options = {}) {
     })
   })
   await page.goto('http://fixture.invalid/process-map')
-  await page.evaluate(({ services, minimal, theme, sidebarState, legacyMapView }) => {
+  await page.evaluate(({ services, minimal, theme, sidebarState, legacyMapView, aggregateSupported }) => {
     if (services) globalThis.mapServices = services
+    globalThis.mapAggregateSupported = aggregateSupported
     if (minimal) localStorage.setItem('dumb.minimalMode', 'true')
     if (theme) document.documentElement.dataset.appearanceTheme = theme
     if (sidebarState) document.body.classList.add(`sidebar-${sidebarState}`)
     if (legacyMapView) localStorage.setItem('processMap.view', legacyMapView)
-  }, { services: options.services || null, minimal: Boolean(options.minimal), theme: options.theme || null, sidebarState: options.sidebarState || null, legacyMapView: options.legacyMapView || null })
+  }, { services: options.services || null, minimal: Boolean(options.minimal), theme: options.theme || null, sidebarState: options.sidebarState || null, legacyMapView: options.legacyMapView || null, aggregateSupported: Boolean(options.aggregateSupported) })
   await page.addScriptTag({ content: bundle, type: 'module' })
   await page.waitForSelector('.process-map-page')
   await page.addStyleTag({ content: styles })
   if (options.minimal) return page
   const services = (options.services || defaultServices).filter(s => s.enabled)
   const firstBatchSize = Math.min(4, services.length)
-  await page.waitForFunction(expected => window.requests?.length >= expected, firstBatchSize).catch(error => {
-    throw new Error(`${error.message}; page errors: ${pageErrors.join(' | ') || 'none'}`)
-  })
-  if (options.leaveRequestsPending) return page
-  await respondInventory(page, services, options.graphFor || (name => name === 'Seerr Main' ? seerrGraph : { nodes: [], edges: [] }))
+  if (options.aggregateSupported) {
+    await page.waitForFunction(() => window.aggregateRequests?.length > 0).catch(error => {
+      throw new Error(`${error.message}; page errors: ${pageErrors.join(' | ') || 'none'}`)
+    })
+    if (options.leaveRequestsPending) return page
+    await respondAggregate(page, 0, options.aggregateUnavailable ? null : (options.aggregateGraph || seerrGraph), options.aggregateUnavailable || null)
+    if (options.aggregateUnavailable) {
+      await page.waitForFunction(expected => window.requests?.length >= expected, firstBatchSize)
+      await respondInventory(page, services, options.graphFor || (name => name === 'Seerr Main' ? seerrGraph : { nodes: [], edges: [] }))
+    }
+  } else {
+    await page.waitForFunction(expected => window.requests?.length >= expected, firstBatchSize).catch(error => {
+      throw new Error(`${error.message}; page errors: ${pageErrors.join(' | ') || 'none'}`)
+    })
+    if (options.leaveRequestsPending) return page
+    await respondInventory(page, services, options.graphFor || (name => name === 'Seerr Main' ? seerrGraph : { nodes: [], edges: [] }))
+  }
   if (services.length) await page.locator('.inspector-metrics').waitFor({ state: 'attached' })
   return page
 }
@@ -148,6 +180,61 @@ test('migrates a saved Map/List choice into the Dashboard default view setting',
   assert.equal(await page.locator('.process-map-svg').isVisible(), false)
   assert.equal(await page.locator('.mobile-service-list').isVisible(), true)
   assert.equal(await page.evaluate(() => localStorage.getItem('dashboard.defaultMapView')), 'list')
+})
+
+test('uses one aggregate dependency request when DUMB supports it', async t => {
+  const services = createInventory(43).map(service => ({ ...service, enabled: true }))
+  services[0] = { process_name: 'Seerr Main', config_key: 'seerr', enabled: true }
+  services[1] = { process_name: 'Plex Media Server', config_key: 'plex', enabled: true }
+  const page = await openMap(t, false, { aggregateSupported: true, services })
+
+  assert.equal(await page.evaluate(() => window.aggregateRequests.length), 1)
+  assert.equal(await page.evaluate(() => window.requests.length), 0)
+  assert.equal(await page.evaluate(() => window.startupRequests), 1)
+  assert.match(await page.getByRole('list', { name: 'Visible relationships' }).innerText(), /Seerr Main\s*→\s*provides to\s*Plex Media Server/)
+
+  await page.locator('details.map-details').evaluate(details => { details.open = true })
+  const diagnostics = await page.locator('.map-diagnostics').innerText()
+  assert.match(diagnostics, /43\/43 services checked/)
+  assert.match(diagnostics, /2 map API calls/)
+})
+
+test('falls back to per-service graphs when the aggregate route is unavailable', async t => {
+  const page = await openMap(t, false, { aggregateSupported: true, aggregateUnavailable: 404 })
+
+  assert.equal(await page.evaluate(() => window.aggregateRequests.length), 1)
+  assert.equal(await page.evaluate(() => window.requests.length), 3)
+  assert.equal(await page.evaluate(() => window.startupRequests), 1)
+  assert.match(await page.getByRole('list', { name: 'Visible relationships' }).innerText(), /Seerr Main\s*→\s*provides to\s*Plex Media Server/)
+  assert.equal(await page.locator('[role="alert"]').count(), 0)
+  await page.locator('details.map-details').evaluate(details => { details.open = true })
+  assert.match(await page.locator('.map-diagnostics').innerText(), /1 legacy fallbacks/)
+})
+
+test('minimal mode cancels an aggregate relationship request', async t => {
+  const page = await openMap(t, false, { aggregateSupported: true, leaveRequestsPending: true })
+  const setMinimalPreference = enabled => page.evaluate(value => {
+    const key = 'dumb.minimalMode'
+    const oldValue = localStorage.getItem(key)
+    const newValue = JSON.stringify(value)
+    localStorage.setItem(key, newValue)
+    window.dispatchEvent(new StorageEvent('storage', { key, oldValue, newValue, storageArea: localStorage, url: location.href }))
+  }, enabled)
+
+  await setMinimalPreference(true)
+  await page.locator('.mobile-service-list').waitFor({ state: 'visible' })
+  assert.equal(await page.evaluate(() => window.aggregateRequests[0].signal.aborted), true)
+  assert.equal(await page.evaluate(() => window.requests.length), 0)
+})
+
+test('does not fan out per-service requests after an aggregate server error', async t => {
+  const page = await openMap(t, false, { aggregateSupported: true, leaveRequestsPending: true })
+
+  await respondAggregate(page, 0, null, 500)
+  await page.locator('.map-error').waitFor()
+
+  assert.match(await page.locator('.map-error').innerText(), /Dependencies could not be loaded/)
+  assert.equal(await page.evaluate(() => window.requests.length), 0)
 })
 
 async function applyScreenshotStyles(page) {
