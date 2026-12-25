@@ -130,3 +130,15 @@ available for interaction in this Work session.
 - Offer per-service recommendations for manual actions and additional checks, using catalog keys only. Keep failures, restarts, prerequisite issues and permission gates ahead of general advice.
 - Let operators prepare repeated path checks from one local directory. Keep an individual empty draft per selected app and require separate preview and approval. Never transfer an authorization, sample file or private value.
 - Keep runtime verification and deployment separate from unit and browser fixture results.
+
+### Live Map parity across fork branches · in progress
+
+- Port the already merged fork-main map display/freshness, Cosmic Observatory
+  visuals and aggregate dependency-graph path (fork PRs #10, #26 and #27) onto
+  current dev without replacing its upstream integrations or health/startup
+  previews. Only 404/405 selects the older per-service route; retain minimal
+  mode, exact service controls, and embedded-route isolation.
+- Local Node 24 map/proxy checks (17) and production build with pinned pnpm
+  10.11.0, plus built artwork checks (15), passed. The source fixture compiled,
+  but the local browser executable is unavailable; hosted source/built browser
+  checks and rendered review remain pending. No runtime deployment.

@@ -35,8 +35,8 @@ const listen = async server => {
   await once(server, 'listening')
   return `http://127.0.0.1:${server.address().port}`
 }
-const fixture = async ({ supported = true, startupControls = false, serviceCount = 1, disabledServiceIndices = [], longServiceName = false } = {}) => {
-  const state = { supported, startupControls, startup: null, recheckStatus: 200, historyRecords: [], historyRevision: 0, run: setupRun(), calls: [], failure: '', unexpectedMutations: [] }
+const fixture = async ({ supported = true, startupControls = false, serviceCount = 1, disabledServiceIndices = [], longServiceName = false, aggregateSupported = false } = {}) => {
+  const state = { supported, startupControls, aggregateSupported, startup: null, recheckStatus: 200, historyRecords: [], historyRevision: 0, run: setupRun(), calls: [], failure: '', unexpectedMutations: [] }
   const services = Array.from({ length: serviceCount }, (_, index) => {
     const processName = index === 0 ? 'Plex'
       : longServiceName && index === 1 ? 'FixtureServiceNameWithAnExtremelyLongUnbrokenIdentifierToExerciseOverflow'
@@ -124,6 +124,16 @@ const fixture = async ({ supported = true, startupControls = false, serviceCount
         ...services,
       ] })
       if (path === '/api/process/') return send(services.find(service => service.process_name === url.searchParams.get('process_name')) || {})
+      if (path === '/api/process/dependency-graph/all') {
+        if (!state.aggregateSupported) return send({ detail: 'Aggregate dependency graph is unavailable.' }, 404)
+        return send({
+          nodes: [
+            { id: 'DUMB API', process_name: 'DUMB API' },
+            ...services.map(service => ({ id: service.process_name, process_name: service.process_name })),
+          ],
+          edges: [{ source: 'DUMB API', target: 'Plex', classification: 'hard', strength: 'hard_runtime', signals: ['configured'] }],
+        })
+      }
       if (path === '/api/process/dependency-graph') return send({ edges: [{ source: 'DUMB API', target: 'Plex', classification: 'hard', strength: 'hard_runtime', signals: ['configured'] }] })
       if (path === '/api/process/service-status') return send({ process_name: url.searchParams.get('process_name'), status: 'running', healthy: true, health_status: 'healthy' })
       if (path === '/api/process/core-services') return send({ core_services: [] })
@@ -419,7 +429,7 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
         assert.equal(await list.locator('button.node-disabled').count(), appServiceCount ? 1 : 0, 'disabled services appear on request')
         assert.equal(await page.locator('.process-map-svg').count(), 0)
         assert.equal(await page.locator('.map-heading-bridge').isVisible(), false)
-        assert.equal(app.state.calls.filter(call => call.path === '/api/process/dependency-graph').length, 0)
+        assert.equal(app.state.calls.filter(call => (call.path === '/api/process/dependency-graph' || call.path === '/api/process/dependency-graph/all')).length, 0)
 
         const search = page.getByRole('searchbox', { name: 'Filter services' })
         await search.fill('Plex')
@@ -435,7 +445,7 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
         await page.waitForFunction(expected => document.querySelectorAll('.mobile-service-list button').length === expected, total - (appServiceCount ? 1 : 0))
         await showDisabled.check()
         await page.waitForFunction(expected => document.querySelectorAll('.mobile-service-list button').length === expected, total)
-        assert.equal(app.state.calls.filter(call => call.path === '/api/process/dependency-graph').length, 0)
+        assert.equal(app.state.calls.filter(call => (call.path === '/api/process/dependency-graph' || call.path === '/api/process/dependency-graph/all')).length, 0)
         assert.deepEqual(errors, [])
       } finally {
         await browser?.close()
@@ -487,7 +497,7 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
         assert.equal(await list.locator('button.node-running').count(), 15)
         assert.equal(await page.locator('.process-map-svg').count(), 0)
         assert.equal(await page.locator('.map-heading-bridge').isVisible(), false)
-        assert.equal(app.state.calls.filter(call => call.path === '/api/process/dependency-graph').length, 0)
+        assert.equal(app.state.calls.filter(call => (call.path === '/api/process/dependency-graph' || call.path === '/api/process/dependency-graph/all')).length, 0)
 
         const longServiceName = 'FixtureServiceNameWithAnExtremelyLongUnbrokenIdentifierToExerciseOverflow'
         const sidebarService = page.locator(`[data-service-name="${longServiceName}"]`)
@@ -548,7 +558,7 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
             assert.ok(row.titleLeft >= row.buttonLeft - 1, `${theme} ${width}px service title starts within its row`)
             assert.ok(row.titleRight <= row.buttonRight + 1, `${theme} ${width}px service title stays within its row`)
           }
-          assert.equal(app.state.calls.filter(call => call.path === '/api/process/dependency-graph').length, 0, `${theme} ${width}px resize does not load relationships`)
+          assert.equal(app.state.calls.filter(call => (call.path === '/api/process/dependency-graph' || call.path === '/api/process/dependency-graph/all')).length, 0, `${theme} ${width}px resize does not load relationships`)
         }
 
         if (theme === 'dark') {
@@ -602,27 +612,29 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
           await page.waitForFunction(() => document.querySelectorAll('.mobile-service-list button').length === 43)
           assert.equal(await page.evaluate(() => localStorage.getItem('dumb.minimalMode')), 'true')
           assert.equal(await page.evaluate(() => localStorage.getItem('dumb.minimalMode')), 'true')
-          assert.equal(app.state.calls.filter(call => call.path === '/api/process/dependency-graph').length, 0, 'minimal mode stays quiet through service navigation, return and reload')
+          assert.equal(app.state.calls.filter(call => (call.path === '/api/process/dependency-graph' || call.path === '/api/process/dependency-graph/all')).length, 0, 'minimal mode stays quiet through service navigation, return and reload')
 
           // The explicit action is the only relationship request while this session remains minimal.
           await list.getByRole('button', { name: /Plex/ }).press('Space')
           await page.getByRole('button', { name: 'Load real links', exact: true }).click()
           await page.getByText(/^Links checked at /).waitFor()
-          const graphCallsAfterManualLoad = app.state.calls.filter(call => call.path === '/api/process/dependency-graph').length
-          assert.equal(graphCallsAfterManualLoad, 43, 'one explicit load requests the 43-process inventory once')
+          const graphCallsAfterManualLoad = app.state.calls.filter(call => (call.path === '/api/process/dependency-graph' || call.path === '/api/process/dependency-graph/all')).length
+          assert.equal(graphCallsAfterManualLoad, 44, 'one explicit load probes aggregate once, then requests the 43-process inventory once')
+          assert.equal(app.state.calls.filter(call => call.path === '/api/process/dependency-graph/all').length, 1)
+          assert.equal(app.state.calls.filter(call => call.path === '/api/process/dependency-graph').length, 43)
 
           const beforeToggle = graphCallsAfterManualLoad
           await toggleMinimalPreference(page)
           await page.locator('.process-map-svg').waitFor({ state: 'attached' })
           assert.equal(await page.evaluate(() => localStorage.getItem('dumb.minimalMode')), 'false')
-          assert.equal(app.state.calls.filter(call => call.path === '/api/process/dependency-graph').length, beforeToggle, 'fresh explicitly loaded relationships are reused when leaving minimal mode')
+          assert.equal(app.state.calls.filter(call => (call.path === '/api/process/dependency-graph' || call.path === '/api/process/dependency-graph/all')).length, beforeToggle, 'fresh explicitly loaded relationships are reused when leaving minimal mode')
           await toggleMinimalPreference(page)
           await page.getByRole('heading', { name: 'Light service list', exact: true }).waitFor()
           assert.equal(await page.evaluate(() => localStorage.getItem('dumb.minimalMode')), 'true')
-          assert.equal(app.state.calls.filter(call => call.path === '/api/process/dependency-graph').length, beforeToggle, 'returning to minimal mode makes no automatic relationship requests')
+          assert.equal(app.state.calls.filter(call => (call.path === '/api/process/dependency-graph' || call.path === '/api/process/dependency-graph/all')).length, beforeToggle, 'returning to minimal mode makes no automatic relationship requests')
           await toggleMinimalPreference(page)
           await page.locator('.process-map-svg').waitFor({ state: 'attached' })
-          assert.equal(app.state.calls.filter(call => call.path === '/api/process/dependency-graph').length, beforeToggle, 'a second full-mode toggle reuses the same graph cache')
+          assert.equal(app.state.calls.filter(call => (call.path === '/api/process/dependency-graph' || call.path === '/api/process/dependency-graph/all')).length, beforeToggle, 'a second full-mode toggle reuses the same graph cache')
           await toggleMinimalPreference(page)
           await page.getByRole('heading', { name: 'Light service list', exact: true }).waitFor()
 
@@ -657,7 +669,7 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
   })
 
   test(`${name}: packaged 43-service topology fits each measured viewport without refetching links`, builtOnly, async () => {
-    const app = await fixture({ supported: false, serviceCount: 42 })
+    const app = await fixture({ supported: false, serviceCount: 42, aggregateSupported: true })
     let browser
     try {
       const opened = await openBrowser(type, app.origin)
@@ -684,10 +696,11 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
       })
       await page.getByText('43 visible nodes', { exact: false }).waitFor()
       await page.locator('.map-details summary').click()
-      await page.getByText('44 map API calls', { exact: false }).waitFor()
+      await page.getByText('2 map API calls', { exact: false }).waitFor()
       await page.locator(".map-diagnostics").getByText("43/43 services checked", { exact: false }).waitFor()
-      assert.equal(app.state.calls.filter(call => call.path === '/api/process/dependency-graph').length, 43)
-      const initialCalls = app.state.calls.filter(call => call.path === '/api/process/dependency-graph').length
+      assert.equal(app.state.calls.filter(call => call.path === '/api/process/dependency-graph/all').length, 1)
+      assert.equal(app.state.calls.filter(call => call.path === '/api/process/dependency-graph').length, 0)
+      const initialCalls = app.state.calls.filter(call => (call.path === '/api/process/dependency-graph' || call.path === '/api/process/dependency-graph/all')).length
       const map = page.locator('.process-map-svg')
       await page.getByLabel('All paths', { exact: true }).check()
       const originalPath = await map.locator('.dependency-edge').getAttribute('d')
@@ -722,7 +735,7 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
         })
         assert.ok(geometry.pageWidth <= geometry.viewport + 1, `${width}px has no page-level horizontal overflow`)
         assert.ok(geometry.bounds.every(rect => rect.x >= 0 && rect.y >= 0 && rect.x + rect.width <= geometry.viewWidth && rect.y + rect.height <= geometry.viewHeight), `${width}px service and family bounds remain in the viewBox`)
-        assert.equal(app.state.calls.filter(call => call.path === '/api/process/dependency-graph').length, initialCalls, `${width}px resize does not refetch relationships`)
+        assert.equal(app.state.calls.filter(call => (call.path === '/api/process/dependency-graph' || call.path === '/api/process/dependency-graph/all')).length, initialCalls, `${width}px resize does not refetch relationships`)
       }
 
       await page.getByRole('button', { name: 'Hide sidebar', exact: true }).click()
@@ -735,7 +748,7 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
       })
       await page.evaluate(() => { document.documentElement.style.zoom = '2' })
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), '200% zoom does not create page-level overflow')
-      assert.equal(app.state.calls.filter(call => call.path === '/api/process/dependency-graph').length, initialCalls)
+      assert.equal(app.state.calls.filter(call => (call.path === '/api/process/dependency-graph' || call.path === '/api/process/dependency-graph/all')).length, initialCalls)
       assert.notEqual(await map.locator('.dependency-edge').getAttribute('d'), originalPath)
       if (process.env.DUMB_TEST_SCREENSHOT_DIR) {
         await mkdir(process.env.DUMB_TEST_SCREENSHOT_DIR, { recursive: true })
@@ -784,7 +797,7 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
       })
       page.on('request', request => {
         try {
-          if (new URL(request.url()).pathname === '/api/process/dependency-graph') graphRequests++
+          if (['/api/process/dependency-graph', '/api/process/dependency-graph/all'].includes(new URL(request.url()).pathname)) graphRequests++
         } catch { /* Ignore non-URL internal requests. */ }
       })
 
@@ -822,8 +835,8 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
 
       await toggleMinimalPreference(page)
       await page.locator('.process-map-svg').waitFor({ state: 'attached' })
-      await waitForGraphRequests(3)
-      await waitForRefresh(4)
+      await waitForGraphRequests(4)
+      await waitForRefresh(5)
       await inspector.getByText('1 visible links', { exact: false }).waitFor()
 
       // Vue disables Refresh while loading. Two same-turn clicks model an already queued
@@ -835,10 +848,10 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
         button.disabled = false
         button.click()
       })
-      await waitForGraphRequests(6)
-      await waitForRefresh(8)
+      await waitForGraphRequests(8)
+      await waitForRefresh(10)
       await delay(100)
-      assert.equal(graphRequests, 6, 'duplicate refresh clicks share the same in-flight dependency sweep')
+      assert.equal(graphRequests, 8, 'duplicate refresh clicks share the same in-flight dependency sweep')
       await inspector.getByRole('heading', { name: 'Plex', exact: true }).waitFor()
       await inspector.getByText('1 visible links', { exact: false }).waitFor()
 
@@ -849,11 +862,11 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
       })
       await page.evaluate(() => window.setTestVisibility(false))
       await delay(100)
-      assert.equal(graphRequests, 6, 'full mode does not refresh stale graph data while the tab is hidden')
+      assert.equal(graphRequests, 8, 'full mode does not refresh stale graph data while the tab is hidden')
       await inspector.getByText('1 visible links', { exact: false }).waitFor()
       await page.evaluate(() => window.setTestVisibility(true))
-      await waitForGraphRequests(9)
-      await waitForRefresh(12)
+      await waitForGraphRequests(12)
+      await waitForRefresh(15)
       await inspector.getByRole('heading', { name: 'Plex', exact: true }).waitFor()
       await inspector.getByText('1 visible links', { exact: false }).waitFor()
 
@@ -862,7 +875,7 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
       await page.getByRole('heading', { name: 'Light service list', exact: true }).waitFor()
       await page.evaluate(() => window.setTestVisibility(false))
       await page.evaluate(() => window.setTestVisibility(true))
-      assert.equal(graphRequests, 9, 'a stale graph remains paused through hide and resume in Minimal mode')
+      assert.equal(graphRequests, 12, 'a stale graph remains paused through hide and resume in Minimal mode')
       assert.equal(await page.evaluate(() => localStorage.getItem('dumb.minimalMode')), 'true')
       await inspector.getByRole('heading', { name: 'Plex', exact: true }).waitFor()
       await inspector.getByText('1 visible links', { exact: false }).waitFor()
