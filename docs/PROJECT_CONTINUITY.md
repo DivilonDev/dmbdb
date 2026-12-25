@@ -139,6 +139,18 @@ service audit and safe-step automation remain open. This sync is read-only and
 does not start services or apply settings; approved setup actions remain
 separate from status detection.
 
+### Anti-blocking pressure visibility — open; backend contract pending
+
+- Add a read-only UI panel that shows the reported pressure state, the
+  provenance of each signal, and work the backend has deferred.
+- Keep production running: the panel must not pause, stop, cancel or restart
+  services or deferred work.
+- The backend has not published the contract for these signals and tasks.
+  Do not invent endpoint or payload fields or implement against inferred data.
+  Resume UI work after the backend contract is available and reviewed.
+- This entry records the request only; it has no implementation or deployment
+  evidence.
+
 ## Verified recent delivery
 
 - Update popup removed; the sidebar Updates action opens an in-page dashboard
