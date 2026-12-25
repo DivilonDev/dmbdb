@@ -5,31 +5,74 @@ on:
     - cron: '17 * * * *'
   workflow_dispatch:
 
-permissions:
-  contents: write
+permissions: {}
 
 concurrency:
   group: sync-upstream-dev
   cancel-in-progress: false
 
 jobs:
-  merge-upstream:
+  prepare-sync-pr:
+    if: github.repository == 'DivilonDev/dmbdb' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
     steps:
       - name: Check out the fork's dev branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: dev
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Configure sync identity
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
 
-      - name: Merge upstream dev and push without rewriting history
+      - name: Prepare an upstream sync PR for normal checks and review
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          git remote add upstream https://github.com/nicocapalbo/dmbdb.git
+          set -euo pipefail
+          existing_sync_prs="$(gh pr list --repo DivilonDev/dmbdb --base dev --state open --limit 1000 \
+            --json headRefName,headRepositoryOwner \
+            --jq '[.[] | select(.headRepositoryOwner.login == "DivilonDev" and (.headRefName | startswith("sync/upstream-dev-")))] | length')"
+          if [ "$existing_sync_prs" != "0" ]; then
+            echo "An upstream sync PR is already awaiting checks or review; not creating another."
+            exit 0
+          fi
+
+          git remote add upstream https://github.com/I-am-PUID-0/dmbdb.git
           git fetch --no-tags upstream dev
-          git merge --no-edit upstream/dev
-          git push origin HEAD:dev
+          before="$(git rev-parse HEAD)"
+          if git merge-base --is-ancestor upstream/dev HEAD; then
+            echo "Fork dev already includes upstream dev."
+            exit 0
+          fi
+          if ! git merge --no-ff --no-edit upstream/dev; then
+            git merge --abort
+            echo "::error::Upstream merge needs manual resolution. Fork dev is untouched."
+            exit 1
+          fi
+
+          live_dev="$(git ls-remote --exit-code origin refs/heads/dev | cut -f1)"
+          if [ "$live_dev" != "$before" ]; then
+            echo "::error::Fork dev advanced during preparation. Retry from the latest dev."
+            exit 1
+          fi
+          sync_branch="sync/upstream-dev-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          git switch -c "$sync_branch"
+          if ! git -c credential.helper= -c credential.helper='!gh auth git-credential' \
+            push origin "HEAD:refs/heads/$sync_branch"; then
+            echo "::error::Cannot publish the sync branch with the built-in token (workflow changes may require manual publication). Fork dev is untouched; use the manual sync monitor."
+            exit 1
+          fi
+          if ! gh pr create --repo DivilonDev/dmbdb --base dev --head "$sync_branch" \
+            --title "chore(sync): merge upstream dev ($GITHUB_RUN_ID)" \
+            --body "Prepared upstream I-am-PUID-0/dmbdb dev changes for normal checks and review. Preserve merge history. Verify all required CI checks; PRs created with the built-in GitHub token may need manual workflow approval or a maintainer-triggered check run. This workflow does not merge the PR."; then
+            echo "::error::Sync branch was published, but PR creation failed. Fork dev is untouched; inspect the branch and use the manual sync monitor."
+            exit 1
+          fi
+          echo "Sync PR opened; verify required CI checks before review and merge."
