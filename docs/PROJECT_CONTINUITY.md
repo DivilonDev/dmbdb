@@ -142,3 +142,15 @@ available for interaction in this Work session.
   10.11.0, plus built artwork checks (15), passed. The source fixture compiled,
   but the local browser executable is unavailable; hosted source/built browser
   checks and rendered review remain pending. No runtime deployment.
+
+### Setup parity across fork branches · in progress
+
+- Restore fork-main review exclusion for explicitly not-applicable optional
+  actions (#15), 24-hour account-scoped setup-tip snooze (#18), and exact
+  saved-run inventory comparison with an explicit read-only task recheck (#20)
+  on dev. Preserve guided, batch, shared-directory and lifecycle behavior;
+  inventory equality never proves completion or starts a service.
+- Focused review, tips, inventory, arrangement, batch, checklist, preference,
+  guidance and walkthrough units pass (96). Browser fixture syntax and bundle
+  compile checks are local evidence only; full hosted browser verification and
+  rendered review remain pending. No runtime deployment.
