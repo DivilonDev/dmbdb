@@ -12,6 +12,7 @@ test('tips navigate without operations, persist per account and restore inside t
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
   page.setDefaultTimeout(6000)
+  await page.clock.install()
   await page.addInitScript(run => {
     window.__setupNoticeView = 'explicit'
     window.__setupNoticeRun = run
@@ -28,15 +29,19 @@ test('tips navigate without operations, persist per account and restore inside t
   await page.locator('[data-setup-action="library"][open] > summary:focus').waitFor()
   await button('Hide this tip').click()
   assert.match(await tips.innerText(), /Optional[\s\S]*Review extras/)
+  await button('Snooze for 24 hours').click()
+  assert.match(await tips.innerText(), /Required[\s\S]*Review account/)
   const storage = await page.evaluate(() => Object.entries(localStorage).filter(([key]) => key.startsWith('dumb.setup.tips.')))
   assert.equal(storage.length, 1)
   assert.match(JSON.parse(storage[0][1]).hidden[0], /^[a-f0-9]{64}$/)
+  assert.match(Object.keys(JSON.parse(storage[0][1]).snoozed)[0], /^[a-f0-9]{64}$/)
   assert.doesNotMatch(JSON.stringify(storage), /primary|secondary|saved-setup-run|library|private-navigation-fixture-password/)
   assert.equal(fixture.state.calls.length, before)
   await page.reload()
-  await button('Restore tips').waitFor()
+  assert.match(await tips.innerText(), /Required[\s\S]*Review account/)
+  await page.clock.fastForward(24 * 60 * 60 * 1000 + 1)
   await button('Next tip').click()
-  assert.match(await tips.innerText(), /Review extras/)
+  assert.match(await tips.innerText(), /Optional[\s\S]*Review extras/)
   await button('Turn off tips').click()
   await page.reload()
   await tips.getByText('Setup tips are off.').waitFor()
