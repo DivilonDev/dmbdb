@@ -4,6 +4,8 @@ import {
   buildProcessMapEdges,
   buildProcessMapNodes,
   layoutProcessMapNodes,
+  PROCESS_MAP_GRAPH_CACHE_TTL_MS,
+  processMapFreshnessState,
 } from '../helper/processMap.js'
 
 test('builds a safe inventory using live health and graph-only processes', () => {
@@ -84,4 +86,16 @@ test('the arrow runs from Seerr to Plex and stops outside the Plex shell', () =>
   const nodes = [{ id: edge.source, x: 416, y: 453 }, { id: edge.target, x: 150, y: 337 }]
   const [link] = buildProcessMapEdges([edge], nodes)
   assert.match(link.path, /^M [\d.]+ 419 C .*, [\d.]+ 371$/)
+})
+
+test('reports system-map snapshot freshness without claiming failed or old data is current', () => {
+  const now = 1_800_000_000_000
+  const fetchedAt = now - 60_000
+
+  assert.equal(processMapFreshnessState({ fetchedAt, now }), 'fresh')
+  assert.equal(processMapFreshnessState({ fetchedAt: now - PROCESS_MAP_GRAPH_CACHE_TTL_MS, now }), 'stale')
+  assert.equal(processMapFreshnessState({ fetchedAt, now, loading: true }), 'refreshing')
+  assert.equal(processMapFreshnessState({ fetchedAt, now, error: true }), 'error')
+  assert.equal(processMapFreshnessState({ fetchedAt: now + 1, now }), 'unknown')
+  assert.equal(processMapFreshnessState({ fetchedAt: null, now }), 'unavailable')
 })

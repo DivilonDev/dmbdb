@@ -2,6 +2,24 @@ import { serviceDisplayName } from './cliDebridIdentity.js'
 
 export const PROCESS_MAP_WIDTH = 1100
 export const PROCESS_MAP_COLUMNS = 4
+export const PROCESS_MAP_GRAPH_CACHE_TTL_MS = 5 * 60 * 1000
+
+export const processMapFreshnessState = ({
+  fetchedAt,
+  now = Date.now(),
+  loading = false,
+  error = false,
+  ttlMs = PROCESS_MAP_GRAPH_CACHE_TTL_MS,
+} = {}) => {
+  const timestamp = Number(fetchedAt)
+  if (!Number.isFinite(timestamp) || timestamp <= 0) return loading ? 'loading' : 'unavailable'
+  if (loading) return 'refreshing'
+  if (error) return 'error'
+
+  const age = Number(now) - timestamp
+  if (!Number.isFinite(age) || age < 0) return 'unknown'
+  return age < ttlMs ? 'fresh' : 'stale'
+}
 
 const isEnabled = (service) => {
   const value = service?.enabled ?? service?.config?.enabled

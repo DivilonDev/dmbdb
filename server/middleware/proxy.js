@@ -117,6 +117,7 @@ const DUMB_PROCESS_API_PATHS = new Set([
   '/api/process/start-core-service',
   '/api/process/core-services',
   '/api/process/dependency-graph',
+  '/api/process/dependency-graph/all',
   '/api/process/optional-services',
   '/api/process/capabilities',
   '/api/process/startup-status',

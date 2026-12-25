@@ -13,8 +13,10 @@ test('DUMB workflow and identity families stay at DUMB despite retained embedded
     return calls.at(-1)
   }
   for (const cookie of ['infinidysk', 'radarr']) {
-    for (const path of ['/api/process/capabilities', '/api/process/installation-backups/status', '/api/process/installation-backups/jobs/example', '/api/process/backup-storage', '/api/process/backup-storage/artifacts?destination_id=example', '/api/process/setup/runs/latest', '/api/process/infinidysk-v2/status', '/api/process/infinidysk-v2/postgres/status', '/api/config/embedded-ui-routing/infinidysk', '/api/auth/oidc/start', '/api/auth/oidc/callback']) assert.deepEqual(await run(path, cookie), { url: path, target: 'http://api.invalid' })
+    for (const path of ['/api/process/dependency-graph/all?scope=runtime', '/api/process/capabilities', '/api/process/installation-backups/status', '/api/process/installation-backups/jobs/example', '/api/process/backup-storage', '/api/process/backup-storage/artifacts?destination_id=example', '/api/process/setup/runs/latest', '/api/process/infinidysk-v2/status', '/api/process/infinidysk-v2/postgres/status', '/api/config/embedded-ui-routing/infinidysk', '/api/auth/oidc/start', '/api/auth/oidc/callback']) assert.deepEqual(await run(path, cookie), { url: path, target: 'http://api.invalid' })
   }
+  assert.equal((await run('/api/process/dependency-graph/all-foreign', 'infinidysk')).url, '/ui/infinidysk/api/process/dependency-graph/all-foreign')
+  assert.equal((await run('/api/process/dependency-graph/all', 'infinidysk', '/ui/infinidysk/')).url, '/ui/infinidysk/api/process/dependency-graph/all')
   assert.equal((await run('/api/process/setup-foreign', 'infinidysk')).url, '/ui/infinidysk/api/process/setup-foreign')
   assert.equal((await run('/api/process/setup/runs/latest', 'infinidysk', '/ui/infinidysk/')).url, '/ui/infinidysk/api/process/setup/runs/latest')
   assert.deepEqual(errors, [])
