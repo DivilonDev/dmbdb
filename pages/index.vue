@@ -41,6 +41,7 @@ import { localServiceUiLaunchUrl, serviceUiMetadataSupported } from '~/helper/se
 import { serviceBrandUrl, serviceSymbol } from '~/helper/serviceBrands.js'
 
 const SetupStatusPanel = defineAsyncComponent(() => import('~/components/SetupStatusPanel.vue'))
+const ExternalArrServicesPanel = defineAsyncComponent(() => import('~/components/ExternalArrServicesPanel.vue'))
 const StartupReadinessAction = defineAsyncComponent(() => import('~/components/StartupReadinessAction.vue'))
 const MediaProtectionDecisionModal = defineAsyncComponent(() => import('~/components/MediaProtectionDecisionModal.vue'))
 const StackOverview = defineAsyncComponent(() => import('~/components/StackOverview.vue'))
@@ -1278,6 +1279,8 @@ onUnmounted(() => {
       </div>
       <NuxtLink :to="{ name: 'onboarding' }" class="dashboard-empty__link">Open setup guide</NuxtLink>
     </section>
+
+    <ExternalArrServicesPanel v-if="!minimalMode" />
 
     <dialog
       v-if="updatesPanelOpen"

@@ -35,7 +35,7 @@ const listen = async server => {
   await once(server, 'listening')
   return `http://127.0.0.1:${server.address().port}`
 }
-const fixture = async ({ supported = true, startupControls = false, serviceCount = 1, disabledServiceIndices = [], longServiceName = false, aggregateSupported = false } = {}) => {
+const fixture = async ({ supported = true, startupControls = false, serviceCount = 1, disabledServiceIndices = [], longServiceName = false, aggregateSupported = false, externalArrSupported = false } = {}) => {
   const state = { supported, startupControls, aggregateSupported, startup: null, recheckStatus: 200, historyRecords: [], historyRevision: 0, run: setupRun(), calls: [], failure: '', setupRechecks: 0, unexpectedMutations: [] }
   const services = Array.from({ length: serviceCount }, (_, index) => {
     const processName = index === 0 ? 'Plex'
@@ -136,6 +136,9 @@ const fixture = async ({ supported = true, startupControls = false, serviceCount
         })
       }
       if (path === '/api/process/dependency-graph') return send({ edges: [{ source: 'DUMB API', target: 'Plex', classification: 'hard', strength: 'hard_runtime', signals: ['configured'] }] })
+      if (path === '/api/process/external-arr-services') return externalArrSupported
+        ? send({ services: [{ id: 'external_arr.movies', label: 'External Radarr', service_key: 'radarr', status: 'connected', freshness: 'fresh' }] })
+        : send({ detail: 'External Arr inventory unsupported in this fixture.' }, 404)
       if (path === '/api/process/service-status') return send({ process_name: url.searchParams.get('process_name'), status: 'running', healthy: true, health_status: 'healthy' })
       if (path === '/api/process/core-services') return send({ core_services: [] })
       if (path === '/api/process/optional-services') return send({ optional_services: [] })
@@ -403,6 +406,28 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
       assert.equal(await tools.count(), 0)
       await mode.uncheck()
       await tools.waitFor()
+    } finally { await browser?.close(); await app.close() }
+  })
+
+  test(`${name}: packaged external Arr status is available in full mode without polling in minimal mode`, builtOnly, async () => {
+    const app = await fixture({ supported: false, externalArrSupported: true })
+    let browser
+    try {
+      const opened = await openBrowser(type, app.origin, { minimalMode: true })
+      browser = opened.browser
+      const { page, errors } = opened
+      await page.goto(app.origin + '/')
+      await page.getByRole('heading', { name: 'Services', exact: true }).waitFor()
+      assert.equal(await page.getByTestId('external-arr-services').count(), 0)
+      assert.equal(app.state.calls.filter(call => call.path === '/api/process/external-arr-services').length, 0)
+      await toggleMinimalPreference(page)
+      await page.getByTestId('external-arr-service-movies').waitFor()
+      assert.equal(app.state.calls.filter(call => call.path === '/api/process/external-arr-services').length, 1)
+      await toggleMinimalPreference(page)
+      await page.getByTestId('external-arr-services').waitFor({ state: 'detached' })
+      assert.equal(app.state.calls.filter(call => call.path === '/api/process/external-arr-services').length, 1)
+      assert.deepEqual(errors, [])
+      assert.deepEqual(app.state.unexpectedMutations, [])
     } finally { await browser?.close(); await app.close() }
   })
 

@@ -154,3 +154,15 @@ available for interaction in this Work session.
   guidance and walkthrough units pass (96). Browser fixture syntax and bundle
   compile checks are local evidence only; full hosted browser verification and
   rendered review remain pending. No runtime deployment.
+
+### External Arr dashboard parity across fork branches · in progress
+
+- Port the existing fork-main external connection status and local record
+  disconnect controls (#13/#14), not the broader owner feature (#465).
+  DUMB's cached, sanitized snapshots stay separate from local service counts;
+  the confirmed disconnect removes only DUMB's record. Exact permitted paths
+  retain embedded-route isolation. Minimal mode does not mount or poll the panel.
+- Revoke displayed snapshots on authorization denial and invalidate responses
+  after panel unmount. Focused store and routing tests (21) passed, and the
+  browser fixture compiled locally without a browser run. Hosted browser,
+  production build, rendered review and dashboard documentation are pending.

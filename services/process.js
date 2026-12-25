@@ -59,6 +59,24 @@ export const processRepository = () => ({
     const response = await axios.get(`/api/process/processes`);
     return response.data.processes;
   },
+  async fetchExternalArrServices() {
+    const { data } = await axios.get('/api/process/external-arr-services', {
+      headers: { 'Cache-Control': 'no-store' },
+      timeout: 10000,
+    })
+    return data
+  },
+  async disconnectExternalArrService(stableId) {
+    const id = String(stableId || '')
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id)) {
+      throw new Error('The external service identifier is invalid.')
+    }
+    const { data } = await axios.delete(`/api/process/external-arr-services/${encodeURIComponent(id)}`, {
+      headers: { 'Cache-Control': 'no-store' },
+      timeout: 10000,
+    })
+    return data
+  },
   async fetchProcess(processName) {
     const response = await axios.get(`/api/process/`, {
       params: { process_name: processName },
