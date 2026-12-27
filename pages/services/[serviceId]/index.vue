@@ -2362,9 +2362,12 @@ const getConfig = async (processName) => {
 const refreshUpdateStatus = async () => {
   if (!updateSupported.value || !service.value?.process_name) return
   const processName = service.value.process_name
-  if (serviceUpdateOperationBusy(serviceUpdateOperationFor(serviceUpdateOperations.value, processName))) return
+  const previous = serviceUpdateOperationFor(serviceUpdateOperations.value, processName)
+  if (serviceUpdateOperationBusy(previous)) return
   try {
     const response = await processService.getUpdateStatus(processName)
+    // A manual check or install may have superseded this initial status read.
+    if (previous !== serviceUpdateOperationFor(serviceUpdateOperations.value, processName)) return
     const refreshedStatus = response?.update_status
     if (refreshedStatus && typeof refreshedStatus === 'object') {
       updateStatus.value = refreshedStatus
@@ -2389,32 +2392,25 @@ const runUpdateCheck = async () => {
     started_at: startedAt,
     completed_at: null,
   })
+  let payload
   try {
-    const payload = await processService.runUpdateCheck(processName, true)
-    updateStatus.value = payload
-    setServiceUpdateOperation(processName, {
-      operation: 'idle',
-      progress: '',
-      update_status: payload,
-      error: '',
-      completed_at: Date.now(),
-    })
+    payload = await processService.runUpdateCheck(processName, true)
   } catch (error) {
-    const message = String(
-      error?.response?.data?.detail
-      || error?.response?.data?.message
-      || error?.message
-      || 'Failed to check for updates.'
-    )
-    updateError.value = message
-    setServiceUpdateOperation(processName, {
-      operation: 'error',
-      progress: '',
-      error: message,
-      completed_at: Date.now(),
-    })
+    payload = {
+      status: 'error',
+      message: error?.response?.data?.detail || error?.response?.data?.message || error?.message,
+    }
     console.error('Update check failed:', error)
   }
+  // The controller also reports version-check failures in a successful HTTP response.
+  const failed = !payload?.status || payload.status === 'error'
+  setServiceUpdateOperation(processName, {
+    operation: failed ? 'error' : 'idle',
+    progress: '',
+    update_status: payload?.status ? payload : { status: 'error' },
+    error: failed ? String(payload?.message || 'Failed to check for updates.') : '',
+    completed_at: Date.now(),
+  })
 }
 
 const executeUpdateInstall = async (allowOverride, target, protectionOverride) => {
