@@ -662,6 +662,17 @@ export default defineEventHandler(async (event) => {
     });
   }
 
+  // Management sends credentials. Resolve the exact dashboard routes before
+  // any embedded context and never let a stale service cookie select a target.
+  if (/^\/api\/process\/external-connections(?:\/(?:preview|confirm|[0-9a-f]{32}))?$/.test(event.node.req.url)) {
+    delete event.node.req.headers.cookie;
+    delete event.node.req.headers['x-dumb-ui-service'];
+    event.node.res.setHeader('Cache-Control', 'private, no-store');
+    return new Promise((resolve, reject) => {
+      apiProxy(event.node.req, event.node.res, error => error ? reject(error) : resolve());
+    });
+  }
+
   // TPA owns /api/security in an embedded context. Keep the dashboard's
   // separate, bounded namespace on the trusted DUMB backend regardless of
   // stale embedded cookies or referers. Only the dashboard bearer is needed.
