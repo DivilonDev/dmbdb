@@ -63,10 +63,14 @@ before(async () => {
     if (path === '/security/overview') return send({
       lxc_guest_available: state.lxcAvailable,
       installation_id: state.installation, revision: state.revision, settings: state.settings, presets, health: { state: 'monitoring', last_scan: 1767225600 },
-      coverage: { network: 'Shared namespace' }, counts: { high: 1 }, findings: [finding],
-      inventory: { network: [socket], processes: [] },
+      coverage: { network: 'Shared namespace' }, counts: { high: 1 }, findings: state.findings || [finding],
+      inventory: { network: [state.socket || socket], processes: [] },
     })
-    if (path === '/security/history' && req.method === 'POST') return send({ items: [finding], total: 1 })
+    if (path === '/security/history' && req.method === 'POST') {
+      const items = (state.records || [finding]).filter(row =>
+        (!payload.section || row.section === payload.section) && (!payload.status || row.status === payload.status))
+      return send({ items, total: items.length })
+    }
     if (path === '/security/settings' && req.method === 'PUT') {
       if (payload.expected_revision !== state.revision || payload.expected_installation_id !== state.installation) return send({}, 409)
       if (state.lxcAvailable === undefined && 'lxc_guest' in payload.settings) return send({}, 422)
@@ -75,7 +79,12 @@ before(async () => {
       state.revision += 'x'
       return send(state.settings)
     }
-    if (path === '/security/action' && req.method === 'POST') return send({ ok: true, network: [socket] })
+    if (path === '/security/action' && req.method === 'POST') {
+      if (payload.action === 'acknowledge' && state.records) {
+        state.records.find(row => row.id === payload.id).status = 'acknowledged'
+      }
+      return send({ ok: true, network: [socket] })
+    }
     return send({}, 404)
   })
   api.on('upgrade', (_request, socket) => socket.destroy())
@@ -185,6 +194,8 @@ for (const [name, engine] of [['Chromium', chromium], ['Firefox', firefox]]) {
     assert.equal(await main.getByLabel('Network (0 or').inputValue(), '12')
     assert.deepEqual(state.settings, { ...presets.standard, profile: 'custom', network_sec: 12 })
     await click('Overview')
+    // Legacy v1 controllers do not supply current observation evidence.
+    await main.getByText('Evidence: Unknown', { exact: true }).waitFor()
     await main.locator('summary').first().click()
     await click('Add exception')
     await main.getByLabel('Reason').fill('Approved local helper')
@@ -256,6 +267,77 @@ for (const [name, engine] of [['Chromium', chromium], ['Firefox', firefox]]) {
     }
     assert.deepEqual(unexpected, [])
     assert.deepEqual(errors, [])
+  })
+
+  test(name + ': finding evidence and review state stay independent across live and history views', { timeout: 90000 }, async t => {
+    const current = { ...finding, observation_state: 'current' }
+    const event = { ...finding, id: 8, summary: 'Connection burst', observation_state: 'event', status: 'acknowledged' }
+    const uncertain = { ...finding, id: 9, summary: 'Coverage interrupted', observation_state: 'unknown' }
+    const explained = { ...socket, id: 11, section: 'network', context: 'Local media probe', request_url: 'not-for-display' }
+    state = {
+      supported: true, available: true, calls: [], settings: presets.standard, installation: 'fixture-monitor', revision: 'a',
+      findings: [current, event, uncertain], socket: { ...socket, context: explained.context },
+      records: [current, event, uncertain, { ...finding, id: 10, status: 'resolved', observation_state: 'historical' }, explained],
+    }
+    const browser = await engine.launch()
+    t.after(() => browser.close())
+    const page = await browser.newPage({ viewport: { width: 390, height: 780 } })
+    page.setDefaultTimeout(12000)
+    await page.route('**/*', route => new URL(route.request().url()).origin === origin
+      ? route.continue() : route.fulfill({ status: 200, json: [] }))
+    await page.addInitScript(() => {
+      localStorage.setItem('dumb_access_token', 'fixture-dashboard')
+      localStorage.setItem('dumb_remember_me', 'true')
+    })
+    await page.goto(origin + '/dumb-security')
+    const main = page.locator('main.security')
+    const click = label => main.getByRole('button', { name: label, exact: true }).click()
+    const record = (observation, status) => main.locator('.records summary')
+      .filter({ hasText: 'Evidence: ' + observation }).filter({ hasText: 'Review: ' + status })
+    await record('Current', 'Open').waitFor()
+    await record('Event', 'Acknowledged').waitFor()
+    await record('Unknown', 'Open').waitFor()
+    // A more recent sample no longer matches; no review action should be sent.
+    current.observation_state = 'historical'
+    current.observation_at = current.last_seen + 60
+    await click('Refresh snapshot')
+    await record('Historical', 'Open').waitFor()
+    assert.equal(state.calls.filter(call => call.path === '/security/action').length, 0)
+
+    await click('Activity')
+    await main.getByText(/Search again to refresh finding evidence/).waitFor()
+    await record('Historical', 'Open').waitFor()
+    await record('Historical', 'Resolved').waitFor()
+    const network = main.locator('.records summary').filter({ hasText: explained.summary })
+    assert.doesNotMatch(await network.innerText(), /Evidence:|Review:/)
+    await network.click()
+    await main.getByText(explained.context, { exact: true }).waitFor()
+    assert.doesNotMatch(await main.innerText(), /not-for-display/)
+
+    await click('Findings')
+    await main.getByLabel('Review status').selectOption('open')
+    await click('Search history')
+    await record('Historical', 'Open').click()
+    await main.getByText(/A newer complete sample/).waitFor()
+    const checked = main.getByText('Evidence checked', { exact: true })
+    await checked.waitFor()
+    assert.equal(await checked.evaluate(el => el.nextElementSibling.textContent),
+      await page.evaluate(stamp => new Date(stamp * 1000).toLocaleString(), current.observation_at))
+    assert.equal(state.calls.filter(call => call.path === '/security/history').at(-1).payload.status, 'open')
+    await click('Acknowledge')
+    await click('Confirm acknowledge')
+    await main.getByRole('dialog').waitFor({ state: 'hidden' })
+    await main.getByText('1 matching record', { exact: true }).waitFor()
+    await click('Clear filters')
+    await record('Historical', 'Acknowledged').waitFor()
+    await record('Event', 'Acknowledged').waitFor()
+    assert.equal(state.calls.filter(call => call.path === '/security/action').length, 1)
+    assert.ok(await main.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+    await click('Network')
+    await network.click()
+    await main.getByText(explained.context, { exact: true }).waitFor()
+    assert.equal(await main.getByText(explained.context, { exact: true }).count(), 1)
+    assert.deepEqual(unexpected, [])
   })
 
   test(name + ': LXC monitoring needs consent, preserves it across active profiles and permits fallback opt-out', { timeout: 90000 }, async t => {

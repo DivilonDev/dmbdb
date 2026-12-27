@@ -7,6 +7,27 @@ export const sections = {
   baseline: 'Baseline', exceptions: 'Exceptions', sensor: 'Sensor', intelligence: 'Intelligence',
 }
 
+// Review decisions and timestamps cannot establish what a collector still sees.
+// Use only the controller's finding classification, never an arbitrary label.
+const observations = new Map([
+  ['current', { label: 'Current', detail: 'The latest applicable sample matched this condition.' }],
+  ['historical', { label: 'Historical', detail: 'A newer complete sample no longer matched this condition.' }],
+  ['unknown', { label: 'Unknown', detail: 'The controller could not confirm whether this condition is still present.' }],
+  ['event', { label: 'Event', detail: 'This records a one-time event, not an ongoing condition.' }],
+])
+
+export function findingObservation(row, section) {
+  if ((row.section || section) !== 'findings') return null
+  const state = row.observation_state
+  const observation = observations.get(state) ?? observations.get('unknown')
+  const checked = row.observation_at
+  if ((state === 'current' || state === 'historical') && Number.isFinite(checked) && checked > 0
+    && Number.isFinite(new Date(checked * 1000).valueOf())) {
+    return { ...observation, checkedAt: formatTime(checked) }
+  }
+  return observation
+}
+
 export const severities = ['critical', 'high', 'medium', 'low', 'info']
 export const pageSize = 50
 export const readable = name => String(name).replaceAll('_', ' ').replace(/^./, letter => letter.toUpperCase())

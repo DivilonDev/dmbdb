@@ -1,27 +1,37 @@
 <script setup>
-import { evidence, formatTime, processLineage, readable, sections } from '~/helper/securityMonitoring.js'
+import { computed } from 'vue'
+import { evidence, findingObservation, formatTime, processLineage, readable, sections } from '~/helper/securityMonitoring.js'
 
-defineProps({ rows: { type: Array, required: true }, section: String, busy: Boolean, processes: Array })
+const props = defineProps({ rows: { type: Array, required: true }, section: String, busy: Boolean, processes: Array })
 const emit = defineEmits(['related', 'action'])
+const records = computed(() => props.rows.map(row => ({
+  row, observation: findingObservation(row, props.section),
+})))
 </script>
 
 <template>
   <div v-if="rows.length" class="records">
-    <details v-for="row in rows" :key="row.id ?? row.key">
+    <details v-for="{ row, observation } in records" :key="row.id ?? row.key">
       <summary>
         <span class="sec-badge" :data-tone="row.severity">{{ readable(row.severity || 'info') }}</span>
         <span class="subject">
           <strong>{{ row.service || 'Installation' }}</strong>
           <small>{{ sections[row.section || section] }}<template v-if="row.pid"> · PID {{ row.pid }}</template></small>
         </span>
-        <span>{{ row.summary }}<small v-if="row.rule">{{ readable(row.rule) }}</small></span>
+        <span>
+          {{ row.summary }}
+          <small v-if="row.rule">{{ readable(row.rule) }}</small>
+          <small v-if="observation" class="observation">Evidence: {{ observation.label }}</small>
+        </span>
         <span class="status">
-          {{ readable(row.status || row.result || row.ownership || row.direction || '') }}
-          <small v-if="row.last_seen">{{ formatTime(row.last_seen) }}</small>
+          <template v-if="observation">Review: {{ readable(row.status || 'unknown') }}</template>
+          <template v-else>{{ readable(row.status || row.result || row.ownership || row.direction || '') }}</template>
+          <small v-if="row.last_seen"><template v-if="observation">Last seen: </template>{{ formatTime(row.last_seen) }}</small>
         </span>
         <span class="material-symbols-rounded" aria-hidden="true">expand_more</span>
       </summary>
       <div class="details">
+        <p v-if="observation">{{ observation.detail }}</p>
         <p v-if="row.remediation"><strong>Recommendation:</strong> {{ row.remediation }}</p>
         <div v-if="section === 'processes' && !row.section && processes" class="sec-flow">
           <strong>Observed ancestry</strong>
@@ -30,13 +40,16 @@ const emit = defineEmits(['related', 'action'])
           </span>
         </div>
         <dl class="sec-grid">
+          <div v-if="observation?.checkedAt">
+            <dt>Evidence checked</dt><dd>{{ observation.checkedAt }}</dd>
+          </div>
           <div v-for="[key, value] in evidence(row)" :key="key">
             <dt>{{ key }}</dt><dd>{{ value }}</dd>
           </div>
         </dl>
         <div class="sec-flow">
           <button type="button" @click="emit('related', row)">Related activity</button>
-          <template v-if="(row.section || section) === 'findings' && row.id">
+          <template v-if="observation && row.id">
             <button v-if="row.status === 'open'" type="button" :disabled="busy" @click="emit('action', 'acknowledge', row)">Acknowledge</button>
             <button v-if="row.status !== 'resolved'" type="button" :disabled="busy" @click="emit('action', 'resolve', row)">Resolve</button>
             <button v-if="row.status !== 'open'" type="button" :disabled="busy" @click="emit('action', 'reopen', row)">Reopen</button>
@@ -61,6 +74,7 @@ summary {
 summary::-webkit-details-marker { display: none; }
 summary:hover, details[open] { background: var(--app-bg-soft); }
 summary small { display: block; margin-top: .25rem; color: var(--app-text-muted); }
+summary .observation { font-weight: 600; color: var(--app-text); }
 details[open] .material-symbols-rounded { transform: rotate(180deg); }
 .details { padding: .25rem 1rem 1rem; }
 .empty { padding: 1.5rem 0; }

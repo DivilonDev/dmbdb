@@ -102,7 +102,7 @@ export function useSecurityMonitor() {
     try {
       const { data } = await axios.post(endpoint + 'history', query, { timeout, signal })
       if (!Array.isArray(data?.items) || !Number.isInteger(data.total)) throw new Error('Invalid history')
-      if (!signal.aborted) history.value = data
+      if (!signal.aborted) history.value = { ...data, receivedAt: Date.now() / 1000 }
     } catch (exception) {
       report(exception, 'Could not read history. Check the filters and try again.')
     } finally {

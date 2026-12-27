@@ -172,7 +172,7 @@ async function save(payload, revision) {
         <template v-if="tab === 'overview'">
           <section class="sec-panel">
             <h2>Unresolved findings</h2>
-            <p>Includes acknowledged findings. Zero findings does not mean every check ran.</p>
+            <p>Counts include acknowledged findings, even when no longer observed. Zero findings does not mean every check ran.</p>
             <div class="severity-grid">
               <button v-for="level in severities" :key="level" type="button" :data-tone="level"
                 @click="selectTab('findings', { section: 'findings', severity: level })">
@@ -232,7 +232,7 @@ async function save(payload, revision) {
                   <option v-for="key in severities" :value="key" :key="key">{{ readable(key) }}</option>
                 </select>
               </label>
-              <label v-if="filters.section === 'findings'">Status
+              <label v-if="filters.section === 'findings'">Review status
                 <select v-model="filters.status">
                   <option value="">All statuses</option><option>open</option><option>acknowledged</option><option>resolved</option>
                 </select>
@@ -256,6 +256,7 @@ async function save(payload, revision) {
           </form>
           <p v-if="reading" role="status">Reading history…</p>
           <template v-if="history">
+            <p v-if="history.items.some(row => (row.section || lastQuery?.section) === 'findings')">Results loaded: {{ formatTime(history.receivedAt) }}. Search again to refresh finding evidence.</p>
             <div class="sec-flow">
               <span>{{ history.total }} matching {{ history.total === 1 ? 'record' : 'records' }}</span>
               <button v-if="offset" type="button" @click="searchHistory(offset - pageSize, false)">Previous</button>
