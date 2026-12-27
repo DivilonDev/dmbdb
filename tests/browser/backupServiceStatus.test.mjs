@@ -19,6 +19,7 @@ const entry = [
   "globalThis.fixtureProcesses = reactive({projectName:'DUMB',processesList:[{process_name:'Example Media',config_key:'plex',config:{enabled:true}},{process_name:'Unrelated app',config_key:'sonarr',config:{enabled:true}},{process_name:'DUMB API',config_key:'dumb',config:{enabled:true}}],getProcesses:async()=>[]})",
   "Object.defineProperties(fixtureProcesses,{getProcessesList:{get:()=>fixtureProcesses.processesList},enabledProcesses:{get:()=>fixtureProcesses.processesList}})",
   "const app=createApp(App);app.use(createPinia());const status=useStatusStore();status.applyPayload({type:'status',processes:fixtureProcesses.processesList.map(p=>({...p,status:'running',healthy:true,health_status:'healthy'}))})",
+  "globalThis.fixtureRestartStatus=(restart,health_status)=>status.applyPayload({type:'status',processes:[{process_name:'Example Media',status:'running',health_status,restart}]})",
   "globalThis.fixtureFreshStatus=()=>status.applyPayload({type:'status',processes:fixtureProcesses.processesList.map(p=>({...p,status:'running',healthy:true,health_status:'healthy'}))})",
   "globalThis.fixtureHealthStatus=(processName,healthStatus)=>status.applyPayload({type:'status',processes:fixtureProcesses.processesList.map(p=>({process_name:p.process_name,status:'running',healthy:healthStatus==='healthy'?true:healthStatus==='unhealthy'?false:null,health_status:p.process_name===processName?healthStatus:'healthy'}))})",
   "globalThis.fixtureStatusState=()=>({installationPaused:status.installationPaused})",
@@ -71,6 +72,16 @@ for(const [name,browserType] of [['chromium',chromium],['firefox',firefox]]) {
       await page.evaluate(()=>window.fixtureHealthStatus('Example Media','degraded'))
       await page.getByText('Health: Degraded').waitFor({state:'attached'})
       assert.equal(await open.getAttribute('aria-label'),'Open Example Media; status running; health Degraded')
+      await page.evaluate(() => window.fixtureRestartStatus({ restart_attempts: 0, recovery: { state: 'deferred', reason: 'I/O pressure' } }, 'degraded'))
+      const badge = media.locator('[data-recovery-state]')
+      await badge.waitFor()
+      assert.equal(await badge.innerText(), 'Restart deferred')
+      assert.equal(await badge.getAttribute('title'), 'I/O pressure')
+      assert.match(await open.getAttribute('aria-label'), /health Degraded; Restart deferred/)
+      assert.equal(await page.getByTestId('fixture-other-card').locator('[data-recovery-state]').count(), 0)
+      await page.evaluate(() => window.fixtureRestartStatus({ restart_attempts: 0, recovery: { state: 'recovered' } }, 'healthy'))
+      await badge.waitFor({ state: 'detached' })
+      assert.equal(await open.getAttribute('aria-label'), 'Open Example Media; status running; health Healthy')
       await page.evaluate(()=>window.fixtureHealthStatus('Example Media',null))
       await page.getByText('Health: Unknown').waitFor({state:'attached'})
       assert.equal(await open.getAttribute('aria-label'),'Open Example Media; status running; health Unknown')

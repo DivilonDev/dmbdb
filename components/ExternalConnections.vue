@@ -1,0 +1,304 @@
+<script setup>
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import ExternalMappingReview from './ExternalMappingReview.vue'
+import { mappingsSupported } from '~/helper/externalMappings.js'
+import { authRepository } from '~/services/auth.js'
+import {
+  connectionFailureMessage, externalActivitySupported, externalConnections, externalConnectionsSupported,
+} from '~/services/externalConnections.js'
+
+const props = defineProps({ capabilities: Object })
+const supported = computed(() => externalConnectionsSupported(props.capabilities))
+const dialog = ref(null)
+const list = ref(null)
+const activityEnabled = computed(() => externalActivitySupported(props.capabilities))
+const canView = computed(() => activityEnabled.value && list.value?.can_view_activity === true)
+const canMap = computed(() => mappingsSupported(props.capabilities) && list.value?.can_map === true)
+const mapping = ref(null)
+const activity = ref(null)
+const preview = ref(null)
+const removal = ref(null)
+const busy = ref('')
+const saving = computed(() => ['confirm', 'disconnect', 'mappingApply'].includes(busy.value))
+const progress = computed(() => ({
+  preview: 'Testing connection…', activity: 'Loading activity…', mappingList: 'Loading locations…',
+  mappingPreview: 'Checking native settings…', mappingApply: 'Applying mapping…',
+})[busy.value] || (saving.value ? 'Saving changes…' : 'Loading connections…'))
+const error = ref('')
+const notice = ref('')
+const family = key => key === 'radarr' ? 'Radarr' : 'Sonarr'
+const auth = authRepository()
+
+// Keep credentials out of Pinia, setup payloads, browser storage and URLs.
+// Only the exact inputs from the read-only test can be confirmed.
+let candidate, receipt, session, pending, expiry
+function clearChoice() {
+  clearTimeout(expiry)
+  candidate = receipt = null
+  preview.value = removal.value = activity.value = mapping.value = null
+}
+function reset() {
+  pending?.abort()
+  pending = session = list.value = null
+  busy.value = error.value = notice.value = ''
+  clearChoice()
+}
+function close() {
+  reset()
+  dialog.value?.close()
+  window.removeEventListener('storage', sessionChanged)
+  window.removeEventListener('pagehide', close)
+}
+function sessionChanged() {
+  if (session !== auth.getAccessToken()) close()
+}
+watch(supported, value => { if (!value) close() })
+watch(activityEnabled, enabled => {
+  if (!enabled && (activity.value || busy.value === 'activity')) close()
+})
+watch(() => mappingsSupported(props.capabilities), enabled => {
+  if (!enabled && (mapping.value || busy.value.startsWith('mapping'))) close()
+})
+onBeforeUnmount(close)
+
+async function run(action, work) {
+  if (busy.value || !supported.value) return
+  const controller = new AbortController()
+  pending = controller
+  busy.value = action
+  error.value = notice.value = ''
+  try {
+    const bearer = auth.getAccessToken()
+    if (action === 'load') session = bearer
+    if (session !== bearer) return close()
+    const apply = await work(externalConnections(bearer, controller.signal))
+    if (controller.signal.aborted) return
+    if (session !== auth.getAccessToken()) return close()
+    apply()
+  } catch (failure) {
+    if (controller.signal.aborted) return
+    reset()
+    error.value = connectionFailureMessage(failure?.status, action)
+  } finally {
+    if (pending === controller) {
+      pending = null
+      busy.value = ''
+    }
+  }
+}
+function load() {
+  if (busy.value) return
+  reset()
+  if (!dialog.value.open) dialog.value.showModal()
+  window.addEventListener('storage', sessionChanged)
+  window.addEventListener('pagehide', close)
+  run('load', async api => {
+    const result = await api.list()
+    return () => { list.value = result }
+  })
+}
+function test(event) {
+  if (!list.value?.can_manage || busy.value) return
+  const data = new FormData(event.currentTarget)
+  candidate = {
+    service_key: data.get('family'), label: data.get('label').trim(), url: data.get('url').trim(),
+    api_key: data.get('key'), allow_private: data.has('private'), verify_tls: data.has('verify'),
+  }
+  event.currentTarget.reset()
+  run('preview', async api => {
+    const result = await api.preview(candidate)
+    return () => {
+      receipt = result.confirmation
+      expiry = setTimeout(() => {
+        clearChoice()
+        notice.value = 'Preview expired. Enter your details and test again.'
+      }, 5 * 60 * 1000)
+      preview.value = {
+        name: family(candidate.service_key), label: candidate.label,
+        version: result.version, roots: result.rootCount,
+        insecure: !candidate.verify_tls || !/^https:/i.test(candidate.url),
+      }
+    }
+  })
+}
+function confirm() {
+  if (!list.value?.can_manage || !preview.value || !receipt) return
+  run('confirm', async api => {
+    const label = candidate.label
+    const operation = api.confirm(candidate, receipt)
+    clearChoice()
+    const saved = await operation
+    return () => {
+      list.value.services.push({ ...saved, label })
+      notice.value = 'Connection saved. Local setup selections are unchanged.'
+    }
+  })
+}
+function viewActivity(row) {
+  if (!canView.value || busy.value) return
+  activity.value = null
+  run('activity', async api => {
+    const result = await api.activity(row)
+    return () => {
+      if (canView.value) activity.value = { row, ...result }
+    }
+  })
+}
+function loadMappings(row) {
+  if (!canMap.value) return
+  run('mappingList', async api => {
+    const options = await api.mappings(row)
+    return () => { mapping.value = { row, options } }
+  })
+}
+function previewMapping(option, clientId) {
+  if (!canMap.value || !mapping.value?.options?.includes(option)) return
+  const { row } = mapping.value
+  run('mappingPreview', async api => {
+    const review = await api.previewMapping(row, option, clientId)
+    return () => {
+      mapping.value = { row, option, clientId, review }
+      expiry = setTimeout(() => {
+        clearChoice()
+        notice.value = 'Mapping preview expired. Choose the location and client again.'
+      }, 5 * 60 * 1000)
+    }
+  })
+}
+function applyMapping(consent) {
+  if (!canMap.value || !mapping.value?.review || consent !== true) return
+  const { row, option, clientId, review } = mapping.value
+  run('mappingApply', async api => {
+    clearChoice()
+    const result = await api.applyMapping(row, option, clientId, review, consent)
+    return () => { mapping.value = { row, result } }
+  })
+}
+function disconnect() {
+  if (!list.value?.can_manage || !removal.value) return
+  run('disconnect', async api => {
+    const selected = removal.value
+    await api.disconnect(selected)
+    return () => {
+      list.value.services = list.value.services.filter(row => row.id !== selected.id)
+      clearChoice()
+      notice.value = 'Connection removed from DUMB. The external service was not changed.'
+    }
+  })
+}
+</script>
+
+<template>
+  <div v-if="supported" class="connections">
+    <button type="button" class="action" aria-haspopup="dialog" @click="load">Connect an existing service</button>
+    <p class="mt-1">Register or disconnect external Radarr and Sonarr servers without installing another instance.</p>
+    <dialog ref="dialog" aria-label="External connections" @cancel.prevent="!saving && close()">
+      <div class="flex items-center justify-between gap-3">
+        <h2 class="text-lg font-semibold">External connections</h2>
+        <button type="button" class="action" :disabled="saving" @click="close">Close</button>
+      </div>
+      <p v-if="busy" role="status">{{ progress }}</p>
+      <div v-else-if="error" class="space-y-3">
+        <p role="alert">{{ error }}</p>
+        <button type="button" class="action" @click="load">Reload connections</button>
+      </div>
+      <ExternalMappingReview
+        v-else-if="mapping && canMap" :mapping="mapping" @cancel="clearChoice"
+        @preview="previewMapping" @apply="applyMapping"
+      />
+      <section v-else-if="activity && canView" class="space-y-3">
+        <h3>Activity for {{ activity.row.label }}</h3>
+        <p>{{ family(activity.row.service_key) }} · {{ activity.row.id.slice(0, 8) }} · Read-only snapshot</p>
+        <div>
+          <h4 class="font-semibold">Download queue</h4>
+          <p>{{ activity.queue.total }} total · {{ activity.queue.sampled }} sampled</p>
+          <dl class="mt-2 grid grid-cols-2 gap-2">
+            <div v-for="(label, key) in { downloading: 'Downloading', paused: 'Paused', queued: 'Queued', other: 'Other' }" :key="key" class="rounded-lg bg-[var(--app-bg-soft)] p-3">
+              <dt>{{ label }}</dt>
+              <dd class="text-xl font-semibold">{{ activity.queue[key] }}</dd>
+            </div>
+          </dl>
+        </div>
+        <div>
+          <h4 class="font-semibold">Library roots</h4>
+          <p v-if="activity.library.accessible === null">{{ activity.library.roots }} reported · Accessibility unknown</p>
+          <p v-else>{{ activity.library.accessible }} of {{ activity.library.roots }} accessible to {{ family(activity.row.service_key) }}</p>
+        </div>
+        <p>This snapshot does not update automatically. The external service reports access, not DUMB.</p>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" class="action" @click="clearChoice">Back to connections</button>
+          <button type="button" class="action primary" @click="viewActivity(activity.row)">Refresh activity</button>
+        </div>
+      </section>
+      <section v-else-if="removal" class="space-y-3">
+        <h3>Disconnect {{ removal.label }}?</h3>
+        <p>{{ family(removal.service_key) }} · {{ removal.id.slice(0, 8) }}</p>
+        <p>Forget this active key and connection in DUMB only. The remote service, its data, saved setup history and historical backups stay unchanged.</p>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" class="action" @click="clearChoice">Cancel</button>
+          <button type="button" class="action danger" @click="disconnect">Confirm disconnect</button>
+        </div>
+      </section>
+      <section v-else-if="preview" class="space-y-3">
+        <h3>Review {{ preview.label }}</h3>
+        <p>{{ preview.name }} {{ preview.version }} · {{ preview.roots }} library roots reported</p>
+        <p>DUMB verified the application, not filesystem access. Confirm to save this address and key in private controller storage outside normal installation backups. No monitoring, remote changes or automatic wiring.</p>
+        <p v-if="preview.insecure">Transport security is reduced for this connection.</p>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" class="action" @click="clearChoice">Cancel</button>
+          <button type="button" class="action primary" @click="confirm">Confirm connection</button>
+        </div>
+      </section>
+      <template v-else-if="list">
+        <p v-if="notice" role="status">{{ notice }}</p>
+        <section class="space-y-2">
+          <h3>Saved connections</h3>
+          <p v-if="!list.services.length">No saved connections.</p>
+          <div v-for="row in list.services" :key="row.id" class="flex flex-wrap items-center justify-between gap-2">
+            <div class="min-w-0">
+              <strong>{{ row.label }}</strong>
+              <p>{{ family(row.service_key) }} · {{ row.id.slice(0, 8) }}</p>
+            </div>
+            <div v-if="list.can_manage" class="flex flex-wrap gap-2">
+              <button v-if="canMap" type="button" class="action" :aria-label="'Path mapping for ' + row.label + ' ' + row.id.slice(0, 8)" @click="loadMappings(row)">Path mapping</button>
+              <button v-if="canView" type="button" class="action" :aria-label="'View activity for ' + row.label + ' ' + row.id.slice(0, 8)" @click="viewActivity(row)">View activity</button>
+              <button type="button" class="action" :aria-label="'Disconnect ' + row.label + ' ' + row.id.slice(0, 8)" @click="removal = row">Disconnect</button>
+            </div>
+          </div>
+        </section>
+        <p v-if="activityEnabled && !canView && list.services.length">Activity requires separate access and management permission.</p>
+        <p v-if="!list.can_manage">Read-only access. Management permission is required to connect or disconnect services.</p>
+        <form v-else class="space-y-3" autocomplete="off" @submit.prevent="test">
+          <h3>New connection</h3>
+          <p>Testing sends the key to the address you enter. Use a trusted HTTPS endpoint and keep certificate verification on. A test does not save or change the service.</p>
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label>Application<select name="family"><option value="radarr">Radarr</option><option value="sonarr">Sonarr</option></select></label>
+            <label>Display name<input name="label" required maxlength="120" placeholder="Movies" /></label>
+          </div>
+          <label>API base URL<input type="url" name="url" autocomplete="off" spellcheck="false" required maxlength="2048" placeholder="https://media.example.org" /></label>
+          <label>API key<input type="password" name="key" autocomplete="new-password" required maxlength="8192" /></label>
+          <label><input name="private" type="checkbox" /> Allow a private network address</label>
+          <label><input name="verify" type="checkbox" checked /> Verify TLS certificate</label>
+          <button class="action primary" type="submit">Test connection</button>
+        </form>
+      </template>
+    </dialog>
+  </div>
+</template>
+
+<style scoped>
+.connections { color: var(--app-text); font-size: .875rem; overflow-wrap: anywhere; }
+dialog { margin: auto; width: min(32rem, calc(100% - 2rem)); max-height: 88dvh; overflow: auto; background: var(--app-surface); color: inherit; padding: 1.25rem; border-radius: .85rem; border: 1px solid var(--app-border); }
+dialog::backdrop { background: rgb(0 0 0 / .65); }
+dialog > * + * { margin-top: 1rem; }
+h3 { font-size: 1rem; font-weight: 600; }
+p { color: var(--app-text-muted); }
+form { border-top: 1px solid var(--app-border); padding-top: 1rem; }
+label { display: block; }
+input:not([type=checkbox]), select { display: block; width: 100%; padding: .5rem; margin-top: .25rem; background: var(--app-bg); color: var(--app-text); border-radius: .4rem; border: 1px solid var(--app-border); }
+:deep(.action) { border-radius: .5rem; border: 1px solid var(--app-border); padding: .5rem .875rem; font-weight: 500; background: var(--app-bg-soft); }
+:deep(.action:hover) { border-color: var(--app-accent-hover); }
+:deep(.action:disabled) { opacity: .6; }
+:deep(.primary) { background: var(--app-accent); color: var(--app-accent-contrast); }
+.danger { background: #b91c1c; color: white; }
+</style>

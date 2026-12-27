@@ -1,4 +1,5 @@
 <script setup>
+import ExternalConnections from '~/components/ExternalConnections.vue'
 import { useStorage } from '@vueuse/core'
 const minimalMode = useStorage('dumb.minimalMode', false, undefined, { writeDefaults: false, onError: () => {} })
 import SettingsWorkspace from '~/components/SettingsWorkspace.vue'
@@ -749,6 +750,7 @@ onMounted(() => {
         >
           Launch Onboarding
         </button>
+        <ExternalConnections :capabilities="settingsCapabilities" />
         <div v-if="settingsCapabilities?.setup_arrangements === true" class="border-t border-slate-700 pt-4">
           <h3 class="mb-2 font-semibold">Saved setup checklist</h3>
           <SetupChecklistPreferences />
