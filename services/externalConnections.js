@@ -1,8 +1,11 @@
 import { mappingOptions, mappingPreview, mappingResult, mappingSelection } from '../helper/externalMappings.js'
 
+import { editFields, enrollmentFamilies, extendedInventory, knownFamily, supportsArrTools } from '../helper/externalFamilies.js'
+import { definitionTransfer } from './externalTransfer.js'
+
 const base = '/api/process/external-connections'
 const token = value => typeof value === 'string' && /^[0-9a-f]{32}$/.test(value)
-const family = value => value === 'radarr' || value === 'sonarr'
+const family = knownFamily
 
 export const externalConnectionsSupported = capabilities =>
   capabilities?.external_connections === true && capabilities.external_connections_protocol === 1
@@ -22,12 +25,12 @@ function reference(row) {
   return { id: row.id, revision: row.revision, service_key: row.service_key }
 }
 
-export function inventory(data) {
+export function inventory(data, families = enrollmentFamilies()) {
   if (typeof data?.can_manage !== 'boolean' || !Array.isArray(data.services)) throw new ConnectionFailure()
   const seen = new Set()
   const services = data.services.map(row => {
     const ref = reference(row)
-    if (seen.has(ref.id) || typeof row.label !== 'string' || !row.label.trim() || row.label.length > 120) {
+    if (!families.includes(ref.service_key) || seen.has(ref.id) || typeof row.label !== 'string' || !row.label.trim() || Array.from(row.label).length > 120) {
       throw new ConnectionFailure()
     }
     seen.add(ref.id)
@@ -40,12 +43,18 @@ export function inventory(data) {
   }
 }
 
-export function previewDetails(data, expected) {
+function connectionTest(data, expected) {
   if (!family(expected) || data?.service_key !== expected ||
       typeof data.version !== 'string' || !/^[1-9]\d{0,3}(?:\.\d{1,10}){1,3}$/.test(data.version) ||
-      !Number.isSafeInteger(data.root_count) || data.root_count < 0 ||
-      typeof data.confirmation !== 'string' || !/^[\w-]{1,256}$/.test(data.confirmation)) throw new ConnectionFailure()
-  return { version: data.version, rootCount: data.root_count, confirmation: data.confirmation }
+      !(Number.isSafeInteger(data.root_count) && data.root_count >= 0 ||
+        data.root_count === null && !supportsArrTools(expected))) throw new ConnectionFailure()
+  return { version: data.version, rootCount: data.root_count }
+}
+
+export function previewDetails(data, expected) {
+  const checked = connectionTest(data, expected)
+  if (typeof data.confirmation !== 'string' || !/^[\w-]{1,256}$/.test(data.confirmation)) throw new ConnectionFailure()
+  return { ...checked, confirmation: data.confirmation }
 }
 
 // Do not pass through remote titles, paths or diagnostic messages.
@@ -53,7 +62,7 @@ export function activitySummary(data, expected) {
   const count = (number, max) => Number.isSafeInteger(number) && number >= 0 && number <= max
   const queue = data?.queue
   const library = data?.library
-  if (!family(expected) || data?.service_key !== expected ||
+  if (!supportsArrTools(expected) || data?.service_key !== expected ||
       !count(queue?.total, 2147483647) || !count(queue.sampled, Math.min(queue.total, 50)) ||
       !count(library?.roots, 15000) || !(library.accessible === null || count(library.accessible, library.roots))) {
     throw new ConnectionFailure()
@@ -69,7 +78,8 @@ export function activitySummary(data, expected) {
 
 // Single attempt, same origin, no cookies or redirects. Never replay a preview,
 // one-time confirmation or deletion automatically under a refreshed session.
-export function externalConnections(bearer, signal) {
+export function externalConnections(bearer, signal, capabilities) {
+  const families = enrollmentFamilies(capabilities)
   async function request(path = '', { method = 'GET', body, headers } = {}) {
     if (!bearer) throw new ConnectionFailure(401)
     const response = await fetch(base + path, {
@@ -88,8 +98,15 @@ export function externalConnections(bearer, signal) {
     }
     return response.json()
   }
+  function maintenance(row, action, body) {
+    const { id, revision } = reference(row)
+    return request('/' + id + '/' + action, {
+      method: 'POST', headers: { 'If-Match': '"' + revision + '"' }, body,
+    })
+  }
   function mappingRequest(row, suffix = '', body) {
     const { id, revision } = reference(row)
+    if (!supportsArrTools(row.service_key)) throw new ConnectionFailure()
     return request('/' + id + '/mappings' + suffix, {
       method: body ? 'POST' : 'GET', headers: { 'If-Match': '"' + revision + '"' }, body,
     })
@@ -107,7 +124,23 @@ export function externalConnections(bearer, signal) {
         ...mappingSelection(option, clientId), confirmation, consent: true,
       }))
     },
-    async list() { return inventory(await request()) },
+    transfer: definitionTransfer(request, families),
+    async list() {
+      const headers = extendedInventory(capabilities) ? { 'X-DUMB-Inventory': '2' } : {}
+      return inventory(await request('', { headers }), families)
+    },
+    async test(row) {
+      return connectionTest(await maintenance(row, 'test', {}), row.service_key)
+    },
+    async editPreview(row, changes) {
+      return previewDetails(await maintenance(row, 'edit/preview', editFields(changes)), row.service_key)
+    },
+    async editConfirm(row, changes, confirmation, consent) {
+      if (consent !== true) throw new ConnectionFailure()
+      const saved = reference(await maintenance(row, 'edit/confirm', { ...editFields(changes), confirmation, consent }))
+      if (saved.id !== row.id || saved.service_key !== row.service_key || saved.revision === row.revision) throw new ConnectionFailure()
+      return saved
+    },
     async preview(candidate) {
       return previewDetails(await request('/preview', { method: 'POST', body: candidate }), candidate.service_key)
     },
@@ -117,6 +150,7 @@ export function externalConnections(bearer, signal) {
       return saved
     },
     async activity(row) {
+      if (!supportsArrTools(row.service_key)) throw new ConnectionFailure()
       const { id, revision, service_key } = reference(row)
       const result = await request('/' + id + '/activity', { headers: { 'If-Match': '"' + revision + '"' } })
       return activitySummary(result, service_key)
@@ -141,6 +175,15 @@ export function connectionFailureMessage(status, action) {
     if (status === 403) return 'Check management and mapping permissions before requesting a new review.'
     if (status === 409 || status === 422) return 'Check the storage declaration, native client ID and existing mappings. Reload and preview again.'
     if (status === 503) return 'Mapping storage is unavailable. Check the storage declaration and reload connections.'
+  }
+  if (action === 'transfer' && status !== 403) {
+    if (status === 404) return 'That setup plan is unavailable. Check the plan ID, not the run ID.'
+    return 'Could not prepare definitions. Check the passphrase, file or setup plan and try again.'
+  }
+  if (['test', 'edit', 'editConfirm'].includes(action)) {
+    if (status === 409) return 'This registration may be referenced by storage, busy or changed. Check dependencies and reload connections.'
+    if (status === 502) return 'Verification failed or the preview expired. Check the service and use Edit connection to supply fresh credentials.'
+    if (status === 503 || (action === 'editConfirm' && !status)) return 'Connection state uncertain. Verify credential storage and reload before trying again.'
   }
   if (status === 403) return 'Enable DUMB authentication and ask your administrator for connection access.'
   if (status === 404 || status === 412 || status === 428) return 'This connection or revision is no longer available. Reload and review the current list.'

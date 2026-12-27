@@ -676,6 +676,17 @@ export default defineEventHandler(async (event) => {
     });
   }
 
+  // Management forms carry credentials or private recovery definitions.
+  // Never let a stale embedded view choose the destination.
+  if (/^\/api\/process\/external-connections\/(?:transfer\/(?:export|restore|setup)|[0-9a-f]{32}\/(?:test|edit\/(?:preview|confirm)))\/?(?:\?|$)/.test(event.node.req.url)) {
+    delete event.node.req.headers.cookie;
+    delete event.node.req.headers['x-dumb-ui-service'];
+    event.node.res.setHeader('Cache-Control', 'private, no-store');
+    return new Promise((resolve, reject) => {
+      apiProxy(event.node.req, event.node.res, error => error ? reject(error) : resolve());
+    });
+  }
+
   // TPA owns /api/security in an embedded context. Keep the dashboard's
   // separate, bounded namespace on the trusted DUMB backend regardless of
   // stale embedded cookies or referers. Only the dashboard bearer is needed.
