@@ -30,7 +30,7 @@ import SelectComponent from "~/components/SelectComponent.vue"
 import { serviceTypeLP } from "~/helper/ServiceTypeLP.js"
 import { isCliDebridIdentity, resolveCliDebridProcessName, serviceDisplayName } from '~/helper/cliDebridIdentity.js'
 import { mergeProfilarrLogEntries } from '~/helper/attachedServiceLogsParser.js'
-import { extractRestartInfo } from "~/helper/restartInfo.js"
+import { extractRestartInfo, restartPressure, restartRecovery, serviceRestartEntry } from "~/helper/restartInfo.js"
 import { configFromUpdateResponse, configUpdateErrorText, normalizeJsonEditorValue } from '~/helper/configEditor.js'
 import WhisparrVersionPanel from '~/components/WhisparrVersionPanel.vue'
 import BackupStorageSelector from '~/components/BackupStorageSelector.vue'
@@ -2194,6 +2194,9 @@ const processConfigSaveBlocked = computed(() =>
     || (processConfigNeedsRiskAck.value && !processConfigRiskAck.value)
   )
 )
+
+const recovery = computed(() => restartRecovery(restartInfo.value))
+const pressure = computed(() => restartPressure(restartInfo.value))
 
 const restartStats = computed(() => {
   const info = restartInfo.value
@@ -5291,7 +5294,7 @@ const saveAutoRestartSettings = async (persist) => {
           autoRestartError.value = 'Service backoff seconds must be a comma-separated list of non-negative numbers.'
           return
         }
-        const entry = { process_name: serviceName, ...overrides }
+        const entry = serviceRestartEntry(serviceName, overrides, services[existingIndex])
         if (existingIndex >= 0) {
           services.splice(existingIndex, 1, entry)
         } else {
@@ -6362,6 +6365,15 @@ onMounted(async () => {
             <span v-if="geekModeEnabled && service?.config_key" class="dumb-badge font-mono !text-[10px]">
               {{ service.config_key }}:{{ service.process_name }}
             </span>
+          </div>
+          <div v-if="recovery || (restartEnabledDisplay && pressure)" class="flex flex-col gap-1 text-xs" data-testid="restart-status">
+            <div v-if="recovery" class="flex flex-wrap items-center gap-2">
+              <span class="dumb-badge" :class="recovery.state === 'recovered' ? 'dumb-badge--signal' : '!text-[color:var(--app-warning)]'" role="status">{{ recovery.label }}</span>
+              <span v-if="recovery.reason">{{ recovery.reason }}</span>
+              <span v-if="recovery.nextCheck">Next check: {{ recovery.nextCheck }}</span>
+              <span v-if="recovery.deadline">Deadline: {{ recovery.deadline }}</span>
+            </div>
+            <span v-if="pressure" class="text-[color:var(--app-text-muted)]">{{ pressure }}</span>
           </div>
           <div v-if="restartEnabledDisplay === true" class="dumb-page-description flex flex-wrap items-center gap-2 text-xs">
             <span

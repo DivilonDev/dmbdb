@@ -52,7 +52,7 @@ before(async () => {
       export default () => ({ processService, configService: makeService('config'), logsService: makeService('logs'), seerrSyncService: makeService('seerr'), aiService: makeService('ai') })
     `,
     '~/stores/processes.js': `export const useProcessesStore = () => ({ projectName: 'DUMB', processesLoaded: true, get processes() { return window.__serviceRouteFixture.inventory }, get getProcessesList() { return window.__serviceRouteFixture.inventory }, async getProcesses() { return window.__serviceRouteFixture.inventory } })`,
-    '~/stores/status.js': `export const useStatusStore = () => ({ async refreshService(processName) { window.__serviceRouteFixture.calls.push({ kind: 'status', method: 'refreshService', args: [processName] }); return { status: 'Running', healthy: true, health_status: 'healthy' } }, statusForService() { return { status: 'Running' } } })`,
+    '~/stores/status.js': `export const useStatusStore = () => ({ async refreshService(processName) { window.__serviceRouteFixture.calls.push({ kind: 'status', method: 'refreshService', args: [processName] }); return window.__serviceRouteFixture.status || { status: 'Running', healthy: true, health_status: 'healthy' } }, statusForService() { return { status: 'Running' } } })`,
     '~/stores/ui.js': `export const useUiStore = () => ({ loadLogTimestampFormat() {}, getSidebarPreferences() {} })`,
     '~/composables/useAiProviderProfiles.js': `import { ref } from 'vue'; export const useAiProviderProfiles = () => ({ selectedProfileId: ref(''), profileName: ref(''), profileBusy: ref(false), profileHydrating: ref(false), profileOptions: ref([]), selectedProfile: ref(null), editingProfile: ref(false), syncProfileSettings() {}, startNewProfile() {}, markProfileDirty() {}, async saveProfile() {}, async activateProfile() {}, async deleteProfile() {} })`,
     '~/composables/useInfiniDyskMigrationState.js': `import { ref } from 'vue'; export const useInfiniDyskMigrationState = () => ({ state: ref({}) })`,
@@ -119,6 +119,28 @@ async function open(page, input) {
 }
 
 for (const [name, browserType] of [['chromium', chromium], ['firefox', firefox]]) {
+  test(`${name}: service header distinguishes deferred recovery and missing pressure from a healthy check`, { timeout: 30000 }, async () => {
+    const browser = await browserType.launch({ headless: true })
+    try {
+      const page = await browser.newPage({ viewport: { width: 390, height: 850 } })
+      await open(page, { ...cases[0], status: {
+        status: 'running', health_status: 'degraded', restart: {
+          restart_attempts: 0,
+          recovery: { state: 'deferred', reason: 'Waiting for I/O pressure to subside.', next_check_at: 1700000000, deadline_at: 1700000180 },
+          pressure: { source: 'unavailable', age_seconds: null },
+        },
+      } })
+      const header = page.getByTestId('restart-status')
+      await header.getByText('Restart deferred').waitFor()
+      const text = await header.innerText()
+      assert.match(text, /Waiting for I\/O pressure to subside/)
+      assert.match(text, /Next check:/)
+      assert.match(text, /Deadline:/)
+      assert.match(text, /Pressure data unavailable/)
+      assert.doesNotMatch(text, /0%|Invalid Date|Healthy/)
+    } finally { await browser.close() }
+  })
+
   test(`${name}: Clyde aliases resolve in the real service detail page without changing saved process names`, { timeout: 90000 }, async () => {
     const browser = await browserType.launch({ headless: true })
     try {
@@ -128,6 +150,7 @@ for (const [name, browserType] of [['chromium', chromium], ['firefox', firefox]]
         page.on('pageerror', error => errors.push(error.message))
         await open(page, fixture)
         assert.equal(await page.locator('.dumb-page-title').innerText(), fixture.expectedLabel)
+        assert.equal(await page.getByTestId('restart-status').count(), 0, 'older controllers do not show a synthetic recovery')
         const retainedLookups = await page.evaluate(expected => window.__serviceRouteFixture.calls.filter(call => call.method === 'fetchProcess' && call.args[0] === expected), fixture.expectedProcess)
         assert.equal(retainedLookups.length, 1, 'detail lookup uses the exact saved process_name')
         const routeScopedCalls = await page.evaluate(() => window.__serviceRouteFixture.calls.filter(call => [
