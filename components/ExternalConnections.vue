@@ -1,5 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import ExternalMappingReview from './ExternalMappingReview.vue'
+import { mappingsSupported } from '~/helper/externalMappings.js'
 import { authRepository } from '~/services/auth.js'
 import {
   connectionFailureMessage, externalActivitySupported, externalConnections, externalConnectionsSupported,
@@ -11,10 +13,17 @@ const dialog = ref(null)
 const list = ref(null)
 const activityEnabled = computed(() => externalActivitySupported(props.capabilities))
 const canView = computed(() => activityEnabled.value && list.value?.can_view_activity === true)
+const canMap = computed(() => mappingsSupported(props.capabilities) && list.value?.can_map === true)
+const mapping = ref(null)
 const activity = ref(null)
 const preview = ref(null)
 const removal = ref(null)
 const busy = ref('')
+const saving = computed(() => ['confirm', 'disconnect', 'mappingApply'].includes(busy.value))
+const progress = computed(() => ({
+  preview: 'Testing connection…', activity: 'Loading activity…', mappingList: 'Loading locations…',
+  mappingPreview: 'Checking native settings…', mappingApply: 'Applying mapping…',
+})[busy.value] || (saving.value ? 'Saving changes…' : 'Loading connections…'))
 const error = ref('')
 const notice = ref('')
 const family = key => key === 'radarr' ? 'Radarr' : 'Sonarr'
@@ -26,7 +35,7 @@ let candidate, receipt, session, pending, expiry
 function clearChoice() {
   clearTimeout(expiry)
   candidate = receipt = null
-  preview.value = removal.value = activity.value = null
+  preview.value = removal.value = activity.value = mapping.value = null
 }
 function reset() {
   pending?.abort()
@@ -46,6 +55,9 @@ function sessionChanged() {
 watch(supported, value => { if (!value) close() })
 watch(activityEnabled, enabled => {
   if (!enabled && (activity.value || busy.value === 'activity')) close()
+})
+watch(() => mappingsSupported(props.capabilities), enabled => {
+  if (!enabled && (mapping.value || busy.value.startsWith('mapping'))) close()
 })
 onBeforeUnmount(close)
 
@@ -132,6 +144,36 @@ function viewActivity(row) {
     }
   })
 }
+function loadMappings(row) {
+  if (!canMap.value) return
+  run('mappingList', async api => {
+    const options = await api.mappings(row)
+    return () => { mapping.value = { row, options } }
+  })
+}
+function previewMapping(option, clientId) {
+  if (!canMap.value || !mapping.value?.options?.includes(option)) return
+  const { row } = mapping.value
+  run('mappingPreview', async api => {
+    const review = await api.previewMapping(row, option, clientId)
+    return () => {
+      mapping.value = { row, option, clientId, review }
+      expiry = setTimeout(() => {
+        clearChoice()
+        notice.value = 'Mapping preview expired. Choose the location and client again.'
+      }, 5 * 60 * 1000)
+    }
+  })
+}
+function applyMapping(consent) {
+  if (!canMap.value || !mapping.value?.review || consent !== true) return
+  const { row, option, clientId, review } = mapping.value
+  run('mappingApply', async api => {
+    clearChoice()
+    const result = await api.applyMapping(row, option, clientId, review, consent)
+    return () => { mapping.value = { row, result } }
+  })
+}
 function disconnect() {
   if (!list.value?.can_manage || !removal.value) return
   run('disconnect', async api => {
@@ -150,16 +192,20 @@ function disconnect() {
   <div v-if="supported" class="connections">
     <button type="button" class="action" aria-haspopup="dialog" @click="load">Connect an existing service</button>
     <p class="mt-1">Register or disconnect external Radarr and Sonarr servers without installing another instance.</p>
-    <dialog ref="dialog" aria-label="External connections" @cancel.prevent="!['confirm', 'disconnect'].includes(busy) && close()">
+    <dialog ref="dialog" aria-label="External connections" @cancel.prevent="!saving && close()">
       <div class="flex items-center justify-between gap-3">
         <h2 class="text-lg font-semibold">External connections</h2>
-        <button type="button" class="action" :disabled="['confirm', 'disconnect'].includes(busy)" @click="close">Close</button>
+        <button type="button" class="action" :disabled="saving" @click="close">Close</button>
       </div>
-      <p v-if="busy" role="status">{{ ['confirm', 'disconnect'].includes(busy) ? 'Saving changes…' : busy === 'preview' ? 'Testing connection…' : busy === 'activity' ? 'Loading activity…' : 'Loading connections…' }}</p>
+      <p v-if="busy" role="status">{{ progress }}</p>
       <div v-else-if="error" class="space-y-3">
         <p role="alert">{{ error }}</p>
         <button type="button" class="action" @click="load">Reload connections</button>
       </div>
+      <ExternalMappingReview
+        v-else-if="mapping && canMap" :mapping="mapping" @cancel="clearChoice"
+        @preview="previewMapping" @apply="applyMapping"
+      />
       <section v-else-if="activity && canView" class="space-y-3">
         <h3>Activity for {{ activity.row.label }}</h3>
         <p>{{ family(activity.row.service_key) }} · {{ activity.row.id.slice(0, 8) }} · Read-only snapshot</p>
@@ -214,6 +260,7 @@ function disconnect() {
               <p>{{ family(row.service_key) }} · {{ row.id.slice(0, 8) }}</p>
             </div>
             <div v-if="list.can_manage" class="flex flex-wrap gap-2">
+              <button v-if="canMap" type="button" class="action" :aria-label="'Path mapping for ' + row.label + ' ' + row.id.slice(0, 8)" @click="loadMappings(row)">Path mapping</button>
               <button v-if="canView" type="button" class="action" :aria-label="'View activity for ' + row.label + ' ' + row.id.slice(0, 8)" @click="viewActivity(row)">View activity</button>
               <button type="button" class="action" :aria-label="'Disconnect ' + row.label + ' ' + row.id.slice(0, 8)" @click="removal = row">Disconnect</button>
             </div>
@@ -249,9 +296,9 @@ p { color: var(--app-text-muted); }
 form { border-top: 1px solid var(--app-border); padding-top: 1rem; }
 label { display: block; }
 input:not([type=checkbox]), select { display: block; width: 100%; padding: .5rem; margin-top: .25rem; background: var(--app-bg); color: var(--app-text); border-radius: .4rem; border: 1px solid var(--app-border); }
-.action { border-radius: .5rem; border: 1px solid var(--app-border); padding: .5rem .875rem; font-weight: 500; background: var(--app-bg-soft); }
-.action:hover { border-color: var(--app-accent-hover); }
-.action:disabled { opacity: .6; }
-.primary { background: var(--app-accent); color: var(--app-accent-contrast); }
+:deep(.action) { border-radius: .5rem; border: 1px solid var(--app-border); padding: .5rem .875rem; font-weight: 500; background: var(--app-bg-soft); }
+:deep(.action:hover) { border-color: var(--app-accent-hover); }
+:deep(.action:disabled) { opacity: .6; }
+:deep(.primary) { background: var(--app-accent); color: var(--app-accent-contrast); }
 .danger { background: #b91c1c; color: white; }
 </style>

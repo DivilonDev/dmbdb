@@ -204,3 +204,109 @@ for (const [name, engine] of [['chromium', chromium], ['firefox', firefox]]) {
     assert.equal(reads.length, 5)
   })
 }
+
+for (const [name, engine] of [['chromium', chromium], ['firefox', firefox]]) {
+  test(name + ': mapping preview binds an explicit client and declaration, never replays an uncertain write', { timeout: 90000 }, async t => {
+    const browser = await engine.launch()
+    t.after(() => browser.close())
+    const page = await browser.newPage({ viewport: { width: 390, height: 840 } })
+    await page.clock.install()
+    await page.addInitScript(value => {
+      window.__setupWizardInput = value
+      sessionStorage.setItem('dumb_access_token', 'fixture')
+    }, { ...input, capabilities: { ...caps, external_connection_mappings: true, external_connection_mappings_protocol: 1 } })
+    const calls = []
+    const producer = { storage_id: 'downloads', producer_family: 'sabnzbd', producer_key: 'Local' }
+    const options = [{ ...producer, label: 'Downloads' }]
+    const confirmation = 'f'.repeat(43)
+    const location = '/api/process/external-connections/' + service.id + '/mappings'
+    let canMap = false
+    let failure = 0
+    await page.route('**/api/process/external-connections**', async route => {
+      const request = route.request()
+      const path = new URL(request.url()).pathname
+      if (path.endsWith('/external-connections')) return route.fulfill({ json: { services: [service], can_manage: true, can_map: canMap } })
+      calls.push({ method: request.method(), path, body: request.postDataJSON(), match: request.headers()['if-match'] })
+      if (failure) return route.fulfill({ status: failure, json: { detail: 'private-mapping-failure' } })
+      if (path === location) return route.fulfill({ json: { options } })
+      if (path === location + '/preview') return route.fulfill({ json: { remote_path: '/download-source', local_path: '/arr-destination', action: 'create', confirmation } })
+      if (path === location + '/apply') return route.fulfill({ json: { outcome: 'created', mapping_id: 9, storage_verified: false, import_verified: false } })
+      return route.fulfill({ status: 404 })
+    })
+    const start = button(page, 'Path mapping for Cinema 11111111')
+    const preview = button(page, 'Preview mapping')
+    const apply = button(page, 'Apply mapping')
+    const choose = async () => {
+      await start.click()
+      const select = page.getByRole('combobox', { name: 'Declared download location' })
+      assert.equal(await select.inputValue(), '')
+      const client = page.getByLabel('Download client ID', { exact: true })
+      await client.fill('8')
+      assert.equal(await preview.isDisabled(), true)
+      await select.selectOption({ index: 1 })
+      await client.fill('0')
+      assert.equal(await preview.isDisabled(), true)
+      await client.fill('8')
+      await preview.click()
+    }
+    const consent = async () => {
+      await page.getByText('/download-source', { exact: true }).waitFor()
+      await page.getByText('/arr-destination', { exact: true }).waitFor()
+      assert.equal(await apply.isDisabled(), true)
+      await page.getByLabel('I authorize this mapping in the external service').check()
+    }
+    await page.goto(fixture.origin)
+    await open(page)
+    await page.getByText('Cinema', { exact: true }).waitFor()
+    assert.equal(await start.count(), 0)
+    await button(page, 'Close').click()
+    canMap = true
+    await open(page)
+    await choose()
+    await consent()
+    await button(page, 'Cancel').click()
+    assert.deepEqual(calls.map(call => call.path), [location, location + '/preview'])
+    await choose()
+    await consent()
+    await page.clock.fastForward(301000)
+    await page.getByText(/Mapping preview expired/).waitFor()
+    assert.equal(await apply.count(), 0)
+    await choose()
+    await consent()
+    failure = 503
+    await apply.click()
+    await page.getByText(/Check Remote Path Mappings/).waitFor()
+    assert.doesNotMatch(await page.locator('dialog').innerText(), /private-mapping-failure|arr-destination|download-source/)
+    assert.equal(calls.filter(call => call.path.endsWith('/apply')).length, 1)
+    failure = 0
+    await button(page, 'Reload connections').click()
+    await start.click()
+    await preview.waitFor()
+    failure = 412
+    await page.getByRole('combobox', { name: 'Declared download location' }).selectOption({ index: 1 })
+    await page.getByLabel('Download client ID', { exact: true }).fill('8')
+    await preview.click()
+    await page.getByText(/revision is no longer available/).waitFor()
+    failure = 0
+    await button(page, 'Reload connections').click()
+    await choose()
+    await consent()
+    await apply.click()
+    await page.getByText('Mapping created', { exact: true }).waitFor()
+    await page.getByText('Native mapping ID: 9').waitFor()
+    await page.getByText(/automatic import have not been verified/).waitFor()
+    await button(page, 'Back to connections').click()
+    await start.waitFor()
+    assert.equal(calls.filter(call => call.path.endsWith('/apply')).length, 2)
+    for (const call of calls) {
+      assert.equal(call.match, '"' + service.revision + '"')
+      if (call.method === 'GET') assert.equal(call.path, location)
+      else {
+        assert.equal(call.method, 'POST')
+        assert.deepEqual(call.body, { ...producer, client_id: 8, ...(call.path.endsWith('/apply') ? { confirmation, consent: true } : {}) })
+      }
+    }
+    const state = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage, setupWizard.snapshot()]))
+    assert.doesNotMatch(state, /download-source|arr-destination|f{43}/)
+  })
+}
