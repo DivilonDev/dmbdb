@@ -8,6 +8,9 @@ const REFRESH_TOKEN_KEY = 'dumb_refresh_token'
 const REMEMBER_ME_KEY = 'dumb_remember_me'
 let websocketRefreshPromise = null
 
+// Native storage events notify other documents only. Never include token data.
+const notifySession = () => globalThis.window?.dispatchEvent?.(new Event('dumb:session-change'))
+
 export const authRepository = () => {
   /**
    * Login with username and password
@@ -141,6 +144,7 @@ export const authRepository = () => {
     const storage = rememberMe ? localStorage : sessionStorage
 
     storage.setItem(TOKEN_KEY, accessToken)
+    notifySession()
     storage.setItem(REFRESH_TOKEN_KEY, refreshToken)
     storage.setItem(REMEMBER_ME_KEY, rememberMe ? 'true' : 'false')
   }
@@ -178,6 +182,7 @@ export const authRepository = () => {
     localStorage.removeItem(REFRESH_TOKEN_KEY)
     localStorage.removeItem(REMEMBER_ME_KEY)
     sessionStorage.removeItem(TOKEN_KEY)
+    notifySession()
     sessionStorage.removeItem(REFRESH_TOKEN_KEY)
     sessionStorage.removeItem(REMEMBER_ME_KEY)
   }
