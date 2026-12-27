@@ -5,6 +5,9 @@ const family = value => value === 'radarr' || value === 'sonarr'
 export const externalConnectionsSupported = capabilities =>
   capabilities?.external_connections === true && capabilities.external_connections_protocol === 1
 
+export const externalActivitySupported = capabilities =>
+  capabilities?.external_connection_activity === true && capabilities.external_connection_activity_protocol === 1
+
 export class ConnectionFailure extends Error {
   constructor(status = 0) {
     super('External service request failed')
@@ -28,7 +31,10 @@ export function inventory(data) {
     seen.add(ref.id)
     return { ...ref, label: row.label }
   })
-  return { services, can_manage: data.can_manage }
+  return {
+    services, can_manage: data.can_manage,
+    can_view_activity: data.can_manage && data.can_view_activity === true,
+  }
 }
 
 export function previewDetails(data, expected) {
@@ -37,6 +43,25 @@ export function previewDetails(data, expected) {
       !Number.isSafeInteger(data.root_count) || data.root_count < 0 ||
       typeof data.confirmation !== 'string' || !/^[\w-]{1,256}$/.test(data.confirmation)) throw new ConnectionFailure()
   return { version: data.version, rootCount: data.root_count, confirmation: data.confirmation }
+}
+
+// Do not pass through remote titles, paths or diagnostic messages.
+export function activitySummary(data, expected) {
+  const count = (number, max) => Number.isSafeInteger(number) && number >= 0 && number <= max
+  const queue = data?.queue
+  const library = data?.library
+  if (!family(expected) || data?.service_key !== expected ||
+      !count(queue?.total, 2147483647) || !count(queue.sampled, Math.min(queue.total, 50)) ||
+      !count(library?.roots, 15000) || !(library.accessible === null || count(library.accessible, library.roots))) {
+    throw new ConnectionFailure()
+  }
+  const { total, sampled, downloading, paused, queued, other } = queue
+  if (![downloading, paused, queued, other].every(n => count(n, sampled)) ||
+      downloading + paused + queued + other !== sampled) throw new ConnectionFailure()
+  return {
+    queue: { total, sampled, downloading, paused, queued, other },
+    library: { roots: library.roots, accessible: library.accessible },
+  }
 }
 
 // Single attempt, same origin, no cookies or redirects. Never replay a preview,
@@ -70,6 +95,11 @@ export function externalConnections(bearer, signal) {
       if (saved.service_key !== candidate.service_key) throw new ConnectionFailure()
       return saved
     },
+    async activity(row) {
+      const { id, revision, service_key } = reference(row)
+      const result = await request('/' + id + '/activity', { headers: { 'If-Match': '"' + revision + '"' } })
+      return activitySummary(result, service_key)
+    },
     async disconnect(row) {
       const { id, revision } = reference(row)
       await request('/' + id, {
@@ -81,6 +111,8 @@ export function externalConnections(bearer, signal) {
 
 export function connectionFailureMessage(status, action) {
   if (status === 401) return 'Your session changed or expired. Sign in again and reload connections.'
+  if (action === 'activity' && status === 403) return 'Activity access is unavailable. Check management and activity permissions.'
+  if (action === 'activity' && [0, 409, 502, 503].includes(status || 0)) return 'Activity unavailable. Reload connections and verify service compatibility and access.'
   if (status === 403) return 'Enable DUMB authentication and ask your administrator for connection access.'
   if (status === 404 || status === 412 || status === 428) return 'This connection or revision is no longer available. Reload and review the current list.'
   if (status === 409) return action === 'disconnect'

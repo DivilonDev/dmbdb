@@ -141,3 +141,66 @@ for (const [name, engine] of [['chromium', chromium], ['firefox', firefox]]) {
     assert.deepEqual(requests, [])
   })
 }
+
+for (const [name, engine] of [['chromium', chromium], ['firefox', firefox]]) {
+  test(name + ': activity is explicitly requested, revision-bound and discarded on failure or session change', { timeout: 90000 }, async t => {
+    const browser = await engine.launch()
+    t.after(() => browser.close())
+    const page = await browser.newPage({ viewport: { width: 390, height: 840 } })
+    const inputWithView = { ...input, capabilities: { ...caps, external_connection_activity: true, external_connection_activity_protocol: 1 } }
+    await page.addInitScript(value => {
+      window.__setupWizardInput = value
+      sessionStorage.setItem('dumb_access_token', 'fixture')
+    }, inputWithView)
+    let granted = false
+    let status = 200
+    const reads = []
+    const remote = 'private-activity-fixture'
+    await page.route('**/api/process/external-connections**', async route => {
+      const request = route.request()
+      if (request.url().endsWith('/external-connections')) {
+        return route.fulfill({ json: { services: [service], can_manage: true, can_view_activity: granted } })
+      }
+      reads.push({ method: request.method(), path: new URL(request.url()).pathname, match: request.headers()['if-match'] })
+      await route.fulfill({ status, json: {
+        service_key: 'radarr', queue: { total: 20, sampled: 10, downloading: 4, queued: 2, paused: 1, other: 3, titles: [remote] },
+        library: { roots: 5, accessible: reads.length === 1 ? null : 3, path: remote }, detail: remote,
+      } })
+    })
+    await page.goto(fixture.origin)
+    await open(page)
+    const view = button(page, 'View activity for Cinema 11111111')
+    await page.getByText('Activity requires separate access and management permission.').waitFor()
+    assert.equal(await view.count(), 0)
+    await button(page, 'Close').click()
+    granted = true
+    await open(page)
+    await view.waitFor()
+    assert.deepEqual(reads, [])
+    await view.click()
+    await page.getByText('20 total · 10 sampled').waitFor()
+    await page.getByText('5 reported · Accessibility unknown').waitFor()
+    assert.deepEqual(reads, [{ method: 'GET', path: '/api/process/external-connections/' + service.id + '/activity', match: '"' + service.revision + '"' }])
+    assert.doesNotMatch(await page.locator('dialog').innerText(), new RegExp(remote))
+    await button(page, 'Refresh activity').click()
+    await page.getByText('3 of 5 accessible to Radarr').waitFor()
+    await button(page, 'Back to connections').click()
+    await view.click()
+    await button(page, 'Refresh activity').waitFor()
+    status = 412
+    await button(page, 'Refresh activity').click()
+    await page.getByText(/revision is no longer available/).waitFor()
+    assert.doesNotMatch(await page.locator('dialog').innerText(), /private-activity-fixture|20 total|accessible to Radarr/)
+    status = 200
+    await button(page, 'Reload connections').click()
+    await view.click()
+    await button(page, 'Refresh activity').waitFor()
+    await page.evaluate(() => {
+      sessionStorage.clear()
+      window.dispatchEvent(new Event('storage'))
+    })
+    await page.locator('dialog').waitFor({ state: 'hidden' })
+    assert.doesNotMatch(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage, setupWizard.snapshot()])), /private-activity-fixture|downloading/)
+    assert.equal(reads.length, 5)
+  })
+}

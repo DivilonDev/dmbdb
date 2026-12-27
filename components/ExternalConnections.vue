@@ -2,13 +2,16 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { authRepository } from '~/services/auth.js'
 import {
-  connectionFailureMessage, externalConnections, externalConnectionsSupported,
+  connectionFailureMessage, externalActivitySupported, externalConnections, externalConnectionsSupported,
 } from '~/services/externalConnections.js'
 
 const props = defineProps({ capabilities: Object })
 const supported = computed(() => externalConnectionsSupported(props.capabilities))
 const dialog = ref(null)
 const list = ref(null)
+const activityEnabled = computed(() => externalActivitySupported(props.capabilities))
+const canView = computed(() => activityEnabled.value && list.value?.can_view_activity === true)
+const activity = ref(null)
 const preview = ref(null)
 const removal = ref(null)
 const busy = ref('')
@@ -23,7 +26,7 @@ let candidate, receipt, session, pending, expiry
 function clearChoice() {
   clearTimeout(expiry)
   candidate = receipt = null
-  preview.value = removal.value = null
+  preview.value = removal.value = activity.value = null
 }
 function reset() {
   pending?.abort()
@@ -41,6 +44,9 @@ function sessionChanged() {
   if (session !== auth.getAccessToken()) close()
 }
 watch(supported, value => { if (!value) close() })
+watch(activityEnabled, enabled => {
+  if (!enabled && (activity.value || busy.value === 'activity')) close()
+})
 onBeforeUnmount(close)
 
 async function run(action, work) {
@@ -116,6 +122,16 @@ function confirm() {
     }
   })
 }
+function viewActivity(row) {
+  if (!canView.value || busy.value) return
+  activity.value = null
+  run('activity', async api => {
+    const result = await api.activity(row)
+    return () => {
+      if (canView.value) activity.value = { row, ...result }
+    }
+  })
+}
 function disconnect() {
   if (!list.value?.can_manage || !removal.value) return
   run('disconnect', async api => {
@@ -139,11 +155,35 @@ function disconnect() {
         <h2 class="text-lg font-semibold">External connections</h2>
         <button type="button" class="action" :disabled="['confirm', 'disconnect'].includes(busy)" @click="close">Close</button>
       </div>
-      <p v-if="busy" role="status">{{ ['confirm', 'disconnect'].includes(busy) ? 'Saving changes…' : busy === 'preview' ? 'Testing connection…' : 'Loading connections…' }}</p>
+      <p v-if="busy" role="status">{{ ['confirm', 'disconnect'].includes(busy) ? 'Saving changes…' : busy === 'preview' ? 'Testing connection…' : busy === 'activity' ? 'Loading activity…' : 'Loading connections…' }}</p>
       <div v-else-if="error" class="space-y-3">
         <p role="alert">{{ error }}</p>
         <button type="button" class="action" @click="load">Reload connections</button>
       </div>
+      <section v-else-if="activity && canView" class="space-y-3">
+        <h3>Activity for {{ activity.row.label }}</h3>
+        <p>{{ family(activity.row.service_key) }} · {{ activity.row.id.slice(0, 8) }} · Read-only snapshot</p>
+        <div>
+          <h4 class="font-semibold">Download queue</h4>
+          <p>{{ activity.queue.total }} total · {{ activity.queue.sampled }} sampled</p>
+          <dl class="mt-2 grid grid-cols-2 gap-2">
+            <div v-for="(label, key) in { downloading: 'Downloading', paused: 'Paused', queued: 'Queued', other: 'Other' }" :key="key" class="rounded-lg bg-[var(--app-bg-soft)] p-3">
+              <dt>{{ label }}</dt>
+              <dd class="text-xl font-semibold">{{ activity.queue[key] }}</dd>
+            </div>
+          </dl>
+        </div>
+        <div>
+          <h4 class="font-semibold">Library roots</h4>
+          <p v-if="activity.library.accessible === null">{{ activity.library.roots }} reported · Accessibility unknown</p>
+          <p v-else>{{ activity.library.accessible }} of {{ activity.library.roots }} accessible to {{ family(activity.row.service_key) }}</p>
+        </div>
+        <p>This snapshot does not update automatically. The external service reports access, not DUMB.</p>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" class="action" @click="clearChoice">Back to connections</button>
+          <button type="button" class="action primary" @click="viewActivity(activity.row)">Refresh activity</button>
+        </div>
+      </section>
       <section v-else-if="removal" class="space-y-3">
         <h3>Disconnect {{ removal.label }}?</h3>
         <p>{{ family(removal.service_key) }} · {{ removal.id.slice(0, 8) }}</p>
@@ -173,9 +213,13 @@ function disconnect() {
               <strong>{{ row.label }}</strong>
               <p>{{ family(row.service_key) }} · {{ row.id.slice(0, 8) }}</p>
             </div>
-            <button v-if="list.can_manage" type="button" class="action" :aria-label="'Disconnect ' + row.label + ' ' + row.id.slice(0, 8)" @click="removal = row">Disconnect</button>
+            <div v-if="list.can_manage" class="flex flex-wrap gap-2">
+              <button v-if="canView" type="button" class="action" :aria-label="'View activity for ' + row.label + ' ' + row.id.slice(0, 8)" @click="viewActivity(row)">View activity</button>
+              <button type="button" class="action" :aria-label="'Disconnect ' + row.label + ' ' + row.id.slice(0, 8)" @click="removal = row">Disconnect</button>
+            </div>
           </div>
         </section>
+        <p v-if="activityEnabled && !canView && list.services.length">Activity requires separate access and management permission.</p>
         <p v-if="!list.can_manage">Read-only access. Management permission is required to connect or disconnect services.</p>
         <form v-else class="space-y-3" autocomplete="off" @submit.prevent="test">
           <h3>New connection</h3>

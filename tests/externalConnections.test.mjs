@@ -3,7 +3,7 @@ import http from 'node:http'
 import { once } from 'node:events'
 import test from 'node:test'
 import {
-  ConnectionFailure, connectionFailureMessage, externalConnections,
+  ConnectionFailure, activitySummary, connectionFailureMessage, externalActivitySupported, externalConnections,
   externalConnectionsSupported, inventory, previewDetails,
 } from '../services/externalConnections.js'
 import { loadProxyHarness } from './support/proxyHarness.mjs'
@@ -22,7 +22,7 @@ test('only explicit protocol support enables management discovery', () => {
 test('strict snapshots retain distinct IDs and drop any private response fields', () => {
   const second = { ...row, id: 'c'.repeat(32) }
   assert.deepEqual(inventory({ can_manage: false, services: [{ ...row, ...extra }, second], ...extra }),
-    { can_manage: false, services: [row, second] })
+    { can_manage: false, can_view_activity: false, services: [row, second] })
   for (const data of [{}, { can_manage: 1, services: [] }, ...[
     [row, row], [{ ...row, revision: null }], [{ ...row, id: '/wrong' }], [{ ...row, service_key: 'unknown' }],
   ].map(services => ({ can_manage: true, services }))]) {
@@ -73,7 +73,7 @@ test('the real HTTP proxy isolates connection management and preserves the disco
   const origin = await listen(http.createServer((req, res) => {
     handler({ node: { req, res } }).catch(() => res.writeHead(500).end())
   }))
-  for (const [method, suffix] of [['GET', ''], ['POST', '/preview'], ['POST', '/confirm'], ['DELETE', '/' + row.id]]) {
+  for (const [method, suffix] of [['GET', ''], ['POST', '/preview'], ['POST', '/confirm'], ['GET', '/' + row.id + '/activity'], ['DELETE', '/' + row.id]]) {
     const body = method === 'POST' ? JSON.stringify(extra) : undefined
     const path = '/process/external-connections' + suffix
     const response = await fetch(origin + '/api' + path, {
@@ -81,6 +81,7 @@ test('the real HTTP proxy isolates connection management and preserves the disco
       headers: {
         cookie: 'dumb_ui_service=radarr; unrelated=unrelated', referer: origin + '/ui/radarr/',
         authorization: 'Bearer example-session', 'x-dumb-ui-service': 'radarr',
+        ...(suffix.endsWith('/activity') ? { 'if-match': '"' + row.revision + '"' } : {}),
         ...(method === 'DELETE' ? { 'if-match': '"' + row.revision + '"', 'x-dumb-confirm': 'disconnect' } : {}),
       },
     })
@@ -94,8 +95,35 @@ test('the real HTTP proxy isolates connection management and preserves the disco
     assert.equal(call.headers.cookie, undefined)
     assert.equal(call.headers['x-dumb-ui-service'], undefined)
   }
-  assert.equal(calls.length, 4)
+  assert.equal(calls.length, 5)
+  assert.equal(calls.at(-2).headers['if-match'], '"' + row.revision + '"')
+  assert.equal(calls.at(-2).headers['x-dumb-confirm'], undefined)
   assert.equal(calls.at(-1).headers['if-match'], '"' + row.revision + '"')
   assert.equal(calls.at(-1).headers['x-dumb-confirm'], 'disconnect')
   assert.doesNotMatch(JSON.stringify([logs, errors]), /example-private|media\.example|example-session/)
+})
+
+test('activity requires separate protocol support, strict management and view grants', () => {
+  const caps = { external_connection_activity: true, external_connection_activity_protocol: 1 }
+  assert.equal(externalActivitySupported(caps), true)
+  assert.equal(externalActivitySupported({ ...caps, external_connection_activity_protocol: '1' }), false)
+  assert.equal(externalActivitySupported({ ...caps, external_connection_activity: 1 }), false)
+  for (const can_manage of [false, true]) {
+    for (const can_view_activity of [true, 'true', undefined, false]) {
+      const result = inventory({ services: [row], can_manage, can_view_activity })
+      assert.equal(result.can_view_activity, can_manage && can_view_activity === true)
+    }
+  }
+})
+
+test('activity validates all counts, sample consistency and application before presentation', () => {
+  const queue = { total: 2147483647, sampled: 50, downloading: 42, paused: 1, queued: 0, other: 7 }
+  const library = { roots: 15000, accessible: null }
+  const response = { service_key: 'radarr', queue: { ...queue, ...extra }, library: { ...library, ...extra }, ...extra }
+  assert.deepEqual(activitySummary(response, 'radarr'), { queue, library })
+  for (const invalid of [
+    null, {}, { ...response, service_key: 'sonarr' },
+    ...[{ total: 2147483648 }, { sampled: 49 }, { total: 40 }, { paused: '1' }, { sampled: 51, paused: 2 }, { other: -1, paused: 9 }].map(change => ({ ...response, queue: { ...queue, ...change } })),
+    ...[{ roots: 15001 }, { accessible: 15001 }, { accessible: false }, { accessible: 1.5 }].map(change => ({ ...response, library: { ...library, ...change } })),
+  ]) assert.throws(() => activitySummary(invalid, 'radarr'), ConnectionFailure)
 })
