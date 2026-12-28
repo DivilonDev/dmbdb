@@ -1,5 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import ExternalAdministration from './ExternalAdministration.vue'
+import { administrationSupported } from '~/services/externalAdministration.js'
 import ExternalMappingReview from './ExternalMappingReview.vue'
 import { mappingsSupported } from '~/helper/externalMappings.js'
 import ExternalConnectionForm from './ExternalConnectionForm.vue'
@@ -23,12 +25,14 @@ const canTransfer = computed(() => transferSupported(props.capabilities) && list
 const activityEnabled = computed(() => externalActivitySupported(props.capabilities))
 const canView = computed(() => activityEnabled.value && list.value?.can_view_activity === true)
 const canMap = computed(() => mappingsSupported(props.capabilities) && list.value?.can_map === true)
+const canAdmin = computed(() => administrationSupported(props.capabilities) && list.value?.can_manage === true)
+const admin = ref(null)
 const mapping = ref(null)
 const activity = ref(null)
 const preview = ref(null)
 const removal = ref(null)
 const busy = ref('')
-const saving = computed(() => ['confirm', 'disconnect', 'mappingApply'].includes(busy.value))
+const saving = computed(() => ['confirm', 'disconnect', 'mappingApply', 'adminSave', 'adminCheck'].includes(busy.value))
 const progress = computed(() => ({
   edit: 'Verifying changes…', test: 'Testing saved connection…',
   preview: 'Testing connection…', activity: 'Loading activity…', mappingList: 'Loading locations…',
@@ -47,7 +51,7 @@ function clearChoice() {
   transferring.value = false
   clearTimeout(expiry)
   candidate = receipt = null
-  preview.value = removal.value = activity.value = mapping.value = null
+  preview.value = removal.value = activity.value = mapping.value = admin.value = null
 }
 function reset() {
   pending?.abort()
@@ -72,6 +76,9 @@ watch(activityEnabled, enabled => {
 })
 watch(() => mappingsSupported(props.capabilities), enabled => {
   if (!enabled && (mapping.value || busy.value.startsWith('mapping'))) close()
+})
+watch(() => administrationSupported(props.capabilities), enabled => {
+  if (!enabled && (admin.value || busy.value.startsWith('admin'))) close()
 })
 onBeforeUnmount(close)
 
@@ -166,6 +173,13 @@ function viewActivity(row) {
     }
   })
 }
+function openAdmin() {
+  if (!canAdmin.value) return
+  run('adminLoad', async api => {
+    const settings = await api.admin.load()
+    return () => { admin.value = settings }
+  })
+}
 function loadMappings(row) {
   if (!canMap.value) return
   run('mappingList', async api => {
@@ -219,7 +233,8 @@ function disconnect() {
         <h2 class="text-lg font-semibold">External connections</h2>
         <button type="button" class="action" :disabled="saving" @click="close">Close</button>
       </div>
-      <p v-if="busy" role="status">{{ progress }}</p>
+      <ExternalAdministration v-if="admin && canAdmin" :initial="admin" :services="list.services" :run="run" :busy="busy" @back="clearChoice" />
+      <p v-else-if="busy" role="status">{{ progress }}</p>
       <div v-else-if="error" class="space-y-3">
         <p role="alert">{{ error }}</p>
         <button type="button" class="action" @click="load">Reload connections</button>
@@ -276,7 +291,10 @@ function disconnect() {
       <template v-else-if="list && !transferring">
         <p v-if="notice" role="status">{{ notice }}</p>
         <section class="space-y-2">
-          <h3>Saved connections</h3>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3>Saved connections</h3>
+            <button v-if="canAdmin" type="button" class="action" @click="openAdmin">Administration</button>
+          </div>
           <p v-if="!list.services.length">No saved connections.</p>
           <div v-for="row in list.services" :key="row.id" class="flex flex-wrap items-center justify-between gap-2">
             <div class="min-w-0">
