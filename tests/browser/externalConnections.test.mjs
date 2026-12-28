@@ -310,3 +310,109 @@ for (const [name, engine] of [['chromium', chromium], ['firefox', firefox]]) {
     assert.doesNotMatch(state, /download-source|arr-destination|f{43}/)
   })
 }
+
+for (const [name, engine] of [['chromium', chromium], ['firefox', firefox]]) {
+  test(name + ': interrupted connection writes require a private-data-free recovery warning across sessions', { timeout: 90000 }, async t => {
+    const browser = await engine.launch()
+    t.after(() => browser.close())
+    const page = await browser.newPage()
+    const capabilities = { ...caps, external_connection_edit: true, external_connection_edit_protocol: 1,
+      external_connection_mappings: true, external_connection_mappings_protocol: 1 }
+    await page.addInitScript(value => {
+      window.__setupWizardInput = value
+      sessionStorage.setItem('dumb_access_token', 'fixture')
+      sessionStorage.setItem('dumb_refresh_token', 'fixture-refresh')
+    }, { ...input, capabilities })
+    let serial = 0
+    await page.route('**/api/auth/refresh', route => route.fulfill({ json: { access_token: 'session-' + ++serial, refresh_token: 'fixture-refresh' } }))
+    const prefix = '/api/process/external-connections'
+    const id = '/' + service.id
+    const confirmation = 'v'.repeat(43)
+    let hold = null
+    const calls = []
+    t.after(() => hold?.release())
+    await page.route('**/api/process/external-connections**', async route => {
+      const suffix = new URL(route.request().url()).pathname.slice(prefix.length)
+      calls.push(suffix)
+      if (hold?.suffix === suffix) {
+        hold.started()
+        await hold.gate
+        return route.abort().catch(() => {})
+      }
+      if (!suffix) return route.fulfill({ json: { can_manage: true, can_map: true, services: [service] } })
+      if (suffix === id + '/mappings') return route.fulfill({ json: { options: [
+        { storage_id: 'inbox', label: 'Incoming', producer_family: 'sabnzbd', producer_key: 'Local' },
+      ] } })
+      if (suffix === id + '/mappings/preview') return route.fulfill({ json: {
+        remote_path: '/private-inbox', local_path: '/private-location', action: 'create', confirmation,
+      } })
+      if (suffix.endsWith('/preview')) return route.fulfill({ json: {
+        service_key: suffix === '/preview' ? 'sonarr' : 'radarr', version: '4.1.1', root_count: 2, confirmation,
+      } })
+      return route.fulfill({ status: 204 })
+    })
+    const dialog = page.locator('dialog[open]')
+    const warning = dialog.getByText(/An earlier connection change may have been applied/)
+    const refresh = () => page.evaluate(() => setupWizard.refreshSession())
+    const reopen = async () => {
+      await open(page)
+      await dialog.getByText('Cinema', { exact: true }).waitFor()
+    }
+    async function interrupt(suffix, trigger) {
+      let started, release
+      const request = new Promise(resolve => { started = resolve })
+      const gate = new Promise(resolve => { release = resolve })
+      hold = { suffix, started, gate, release }
+      try {
+        await Promise.all([request, trigger()])
+        await refresh()
+        assert.equal(await dialog.count(), 0)
+      } finally { release(); hold = null }
+    }
+    await page.goto(fixture.origin)
+    await reopen()
+    await interrupt('/preview', () => fill(page))
+    await reopen()
+    assert.equal(await warning.count(), 0, 'an interrupted preview is not a write')
+    for (const [suffix, prepare, action] of [
+      ['/confirm', () => fill(page), 'Confirm connection'],
+      [id + '/edit/confirm', async () => {
+        await button(page, 'Edit connection Cinema 11111111').click()
+        await page.getByLabel('Display name').fill('Updated')
+        await button(page, 'Preview changes').click()
+      }, 'Confirm changes'],
+      [id, () => button(page, 'Disconnect Cinema 11111111').click(), 'Confirm disconnect'],
+      [id + '/mappings/apply', async () => {
+        await button(page, 'Path mapping for Cinema 11111111').click()
+        await page.getByRole('combobox', { name: 'Declared download location' }).selectOption({ index: 1 })
+        await page.getByLabel('Download client ID').fill('8')
+        await button(page, 'Preview mapping').click()
+        await page.getByLabel('I authorize this mapping in the external service').check()
+      }, 'Apply mapping'],
+    ]) {
+      await prepare()
+      await interrupt(suffix, () => button(page, action).click())
+      await page.reload()
+      await reopen()
+      await warning.waitFor({ state: 'visible' })
+      assert.equal(await warning.count(), 1, suffix)
+      const storage = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))
+      for (const privateValue of [key, url, confirmation, service.id, service.label, '/private-inbox', '/private-location']) {
+        assert.equal(storage.includes(privateValue), false)
+      }
+      await button(page, 'Close').click()
+      await reopen()
+      await warning.waitFor({ state: 'visible' })
+      assert.equal(await warning.count(), 1, 'opening again must not clear the warning')
+      await button(page, 'Acknowledge connection check').click()
+      assert.equal(await warning.count(), 0)
+      assert.equal(calls.filter(value => value === suffix).length, 1)
+    }
+    await button(page, 'Disconnect Cinema 11111111').click()
+    await button(page, 'Confirm disconnect').click()
+    await dialog.getByText(/Connection removed/).waitFor()
+    await refresh()
+    await reopen()
+    assert.equal(await warning.count(), 0, 'a completed response is no longer uncertain')
+  })
+}

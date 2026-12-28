@@ -1,5 +1,6 @@
 import { administration } from './externalAdministration.js'
 import { mappingOptions, mappingPreview, mappingResult, mappingSelection } from '../helper/externalMappings.js'
+import { remoteAgents } from './remoteAgents.js'
 
 import { editFields, enrollmentFamilies, extendedInventory, knownFamily, supportsArrTools } from '../helper/externalFamilies.js'
 import { definitionTransfer } from './externalTransfer.js'
@@ -157,6 +158,7 @@ export function externalConnections(bearer, signal, capabilities) {
       const result = await request('/' + id + '/activity', { headers: { 'If-Match': '"' + revision + '"' } })
       return activitySummary(result, service_key)
     },
+    agents: remoteAgents(request),
     async disconnect(row) {
       const { id, revision } = reference(row)
       await request('/' + id, {
