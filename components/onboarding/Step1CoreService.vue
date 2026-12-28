@@ -1,5 +1,6 @@
 <script setup>
 import ExternalConnections from '~/components/ExternalConnections.vue'
+import RemoteAgents from '~/components/RemoteAgents.vue'
 import InstanceEditor from './InstanceEditor.vue'
 import { ref, watch, onMounted, computed, reactive, nextTick, triggerRef } from 'vue'
 import useService from '~/services/useService.js'
@@ -498,6 +499,7 @@ watch(instanceNameBlocked, (v) => { store._instanceNameBlocked = v }, { immediat
     <section>
         <div class="space-y-6">
             <ExternalConnections :capabilities="store._capabilities" />
+            <RemoteAgents :capabilities="store._capabilities" />
             <!-- Guided Setup -->
             <div v-if="isDumbProject" class="guided-options space-y-5">
               <div class="flex flex-wrap items-center justify-between gap-2">

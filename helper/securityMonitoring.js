@@ -1,3 +1,5 @@
+import { formatBytes, formatUptime } from './formatMetrics.js'
+
 export const securitySupported = caps => caps?.security_monitoring === true
   && caps?.security_monitoring_protocol === 1
 
@@ -79,6 +81,72 @@ export function groupCounts(rows, key) {
   return [...counts.entries()].sort((a, b) => b[1] - a[1])
 }
 
+const targetChecks = new Map([
+  ['fingerprinted', { category: 'Monitored', method: 'Content hash and metadata' }],
+  ['metadata', { category: 'Monitored', method: 'Metadata only' }],
+  ['absent', { category: 'Absent', method: 'Target not present at this check' }],
+  ['unavailable', { category: 'Unavailable', method: 'Target could not be checked' }],
+])
+const watchers = new Map([
+  ['active', 'Watcher active'],
+  ['periodic', 'Periodic scans only'],
+  ['unavailable', 'Watcher unavailable'],
+])
+
+export function integrityCheck(row, section) {
+  if ((row.section || section) !== 'integrity' || row.coverage === undefined) return null
+  const check = targetChecks.get(row.coverage) ?? { category: 'Not reported', method: 'Unknown' }
+  return { ...check, watch: watchers.get(row.watch) ?? 'Not reported' }
+}
+
+// Report only the controller's target inventory, never the filtered page or
+// open descriptors. No coverage fields is not the same as zero unavailable.
+export function integrityCounts(targets) {
+  if (!Array.isArray(targets) || !targets.length) return null
+  const counts = { Monitored: 0, Absent: 0, Unavailable: 0 }
+  for (const row of targets) {
+    const category = targetChecks.get(row.coverage)?.category ?? 'Not reported'
+    counts[category] = (counts[category] ?? 0) + 1
+  }
+  return counts['Not reported'] === targets.length ? null : counts
+}
+
+export function groupedNetwork(row, section) {
+  return (row.section || section) === 'network' && row.status === 'grouped'
+}
+
+const nonnegative = value => Number.isSafeInteger(value) && value >= 0
+const daysLabel = days => days + (days === 1 ? ' day' : ' days')
+
+// Estimates belong to the controller. In particular, never compare a saved
+// sample to the browser clock or project a window from the configured limit.
+export function historyStorage(storage, enabled) {
+  if (!storage || typeof storage !== 'object' || Array.isArray(storage)) return null
+  const { used_bytes: used, budget_bytes: budget, history_days: days, oldest_activity: oldest,
+    growth_bytes_per_day: growth, estimated_days: estimate, measured_seconds: seconds } = storage
+  const state = !enabled || days === 0 ? 'off' : storage.state
+  const measured = nonnegative(seconds) && seconds > 0
+  const hasRate = state === 'estimating' && measured && nonnegative(growth) && growth > 0
+  const estimating = hasRate && nonnegative(used) && nonnegative(budget) && budget > 0
+    && nonnegative(days) && Number.isFinite(estimate) && estimate >= 0 && estimate <= days
+  let explanation = 'A retention estimate is not available.'
+  if (state === 'off') explanation = 'Activity recording is off. Previously saved records may still be retained.'
+  if (state === 'limited') explanation = 'Expired records or storage pressure limit the measurement. No reliable estimate yet.'
+  if (state === 'measuring') explanation = 'Measuring storage growth. More samples are needed for an estimate.'
+  if (state === 'stable') explanation = 'No sustained growth measured. A retention estimate is not available.'
+  if (estimating) explanation = 'Based on recent growth. Activity and other security records share the budget, so retention can change.'
+  return {
+    used: nonnegative(used) ? formatBytes(used) : 'Unavailable',
+    budget: nonnegative(budget) && budget > 0 ? formatBytes(budget) : 'Unavailable',
+    requested: nonnegative(days) ? daysLabel(days) : 'Unavailable',
+    oldest: nonnegative(oldest) && oldest > 0 && Number.isFinite(new Date(oldest * 1000).valueOf()) ? formatTime(oldest) : 'Unavailable',
+    growth: hasRate ? formatBytes(growth) + '/day' : 'Unavailable',
+    measured: state !== 'off' && measured ? (seconds < 60 ? seconds + ' s' : formatUptime(seconds)) : 'Unavailable',
+    estimate: estimating ? (estimate < 1 ? 'Less than 1 day' : 'About ' + daysLabel(Number(estimate.toFixed(1)))) : 'Unavailable',
+    explanation,
+  }
+}
+
 // Detail fields are a positive list: never render an unexpected backend
 // payload, request body or credentials in an evidence drawer.
 const fields = [
@@ -88,12 +156,19 @@ const fields = [
   'actor', 'provider', 'fields', 'target', 'outcome', 'action', 'correlation_id', 'reason', 'expires', 'expires_at',
   'context', 'configured_channel', 'baseline', 'members', 'timestamp', 'sensor', 'indicator', 'kind', 'started', 'operation', 'advisory', 'first_seen', 'last_seen', 'count',
 ]
-export function evidence(row) {
-  return fields.filter(key => ['number', 'string', 'boolean'].includes(typeof row[key]) && row[key] !== '')
-    .map(key => [
-      ['pid', 'uid', 'gid'].includes(key) ? key.toUpperCase() : readable(key),
-      ['first_seen', 'last_seen', 'timestamp', 'started', 'expires', 'expires_at'].includes(key) ? formatTime(row[key]) : String(row[key]),
-    ])
+export function evidence(row, section) {
+  const grouped = groupedNetwork(row, section)
+  const target = ['integrity', 'files'].includes(row.section || section)
+  const labels = grouped ? { count: 'Samples', port: 'Remote port', local_port: 'Local port' } : target ? { path: 'Target' } : {}
+  return fields.filter(key => {
+    if (grouped && key === 'local_port' && row.direction !== 'inbound') return false
+    if (grouped && key === 'port' && row.direction !== 'outbound') return false
+    if (target && ['path', 'reason'].includes(key) && /[\\/]/.test(row[key])) return false
+    return ['number', 'string', 'boolean'].includes(typeof row[key]) && row[key] !== ''
+  }).map(key => [
+    labels[key] ?? (['pid', 'uid', 'gid'].includes(key) ? key.toUpperCase() : readable(key)),
+    ['first_seen', 'last_seen', 'timestamp', 'started', 'expires', 'expires_at'].includes(key) ? formatTime(row[key]) : String(row[key]),
+  ])
 }
 
 // Do not join retained observations to today's process IDs. For a live row,

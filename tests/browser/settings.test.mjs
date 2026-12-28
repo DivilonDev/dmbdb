@@ -160,3 +160,35 @@ test('contributors load only on demand and reuse a successful response', async (
     assert.deepEqual(errors, [])
   } finally { await browser.close() }
 })
+
+test('Settings shows only generic pending recovery notices when capability discovery is unavailable', async t => {
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  const requests = []
+  await page.addInitScript(() => {
+    sessionStorage.setItem('dumb.agent-inspection.v1', '1')
+    sessionStorage.setItem('dumb.connection-inspection.v1', '1')
+    window.__settingsCapabilitiesUnavailable = true
+  })
+  page.on('request', request => {
+    if (request.url().includes('/external-connections')) requests.push(request.url())
+  })
+  await page.route('**/*', route => new URL(route.request().url()).origin === fixture.origin
+    ? route.continue() : route.fulfill({ status: 200, json: [] }))
+  await page.goto(fixture.origin + '/settings#onboarding')
+  await page.waitForFunction(() => window.settingsFixture?.ready)
+  const setup = page.getByTestId('settings-section-onboarding')
+  await setup.getByRole('button', { name: 'Launch Onboarding' }).waitFor()
+  for (const notice of [/An earlier action may have run/, /An earlier connection change may have been applied/]) {
+    const warning = setup.getByText(notice)
+    await warning.waitFor({ state: 'visible' })
+    assert.equal(await warning.count(), 1)
+  }
+  assert.equal(await setup.getByRole('button', { name: /Remote agents|Connect an existing service|Read targets|Review |Apply / }).count(), 0)
+  assert.deepEqual(requests, [])
+  assert.deepEqual(await page.evaluate(() => [
+    sessionStorage.getItem('dumb.agent-inspection.v1'),
+    sessionStorage.getItem('dumb.connection-inspection.v1'),
+  ]), ['1', '1'])
+})

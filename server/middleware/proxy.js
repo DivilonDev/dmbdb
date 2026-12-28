@@ -665,9 +665,25 @@ export default defineEventHandler(async (event) => {
     });
   }
 
+  // Keep peer management separate from embedded apps, even when an agent
+  // and a service share a name. Host identity comes only from the controller.
+  if (/^\/api\/process\/external-connections\/nodes(?:\/[a-z][a-z0-9_-]{0,63}(?:\/(?:read|preview|apply))?)?\/?(?:\?|$)/.test(event.node.req.url)) {
+    delete event.node.req.headers.cookie;
+    delete event.node.req.headers['x-dumb-ui-service'];
+    event.node.res.setHeader('Cache-Control', 'private, no-store');
+    return new Promise((resolve, reject) => {
+      apiProxy(event.node.req, event.node.res, error => error ? reject(error) : resolve());
+    });
+  }
+
   // Management sends credentials. Resolve the exact dashboard routes before
   // any embedded context and never let a stale service cookie select a target.
-  if (/^\/api\/process\/external-connections(?:\/(?:preview|confirm|[0-9a-f]{32}(?:\/(?:activity|mappings(?:\/(?:preview|apply))?))?))?$/.test(event.node.req.url)) {
+  const externalPath = event.node.req.url?.split('?', 1)[0].replace(/\/$/, '').match(/^\/api\/process\/external-connections(.*)$/)?.[1];
+  if (externalPath !== undefined && (
+    /^(?:\/(?:preview|confirm))?$/.test(externalPath) ||
+    /^\/admin(?:\/(?:diagnostics|(?:access|storage)(?:\/preview)?))?$/.test(externalPath) ||
+    /^\/[0-9a-f]{32}(?:\/(?:activity|mappings(?:\/(?:preview|apply))?))?$/.test(externalPath)
+  )) {
     delete event.node.req.headers.cookie;
     delete event.node.req.headers['x-dumb-ui-service'];
     event.node.res.setHeader('Cache-Control', 'private, no-store');
