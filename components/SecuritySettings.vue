@@ -22,6 +22,7 @@ const limits = [
   ['cooldown_min', 'Notification cooldown (minutes)', 1, 1440],
 ]
 const saved = computed(() => props.overview.settings)
+const health = computed(() => Object.entries(props.overview.health).filter(([key]) => key !== 'storage'))
 const draft = ref({})
 const guestAvailable = computed(() => props.overview.lxc_guest_available === true)
 const guestUnavailable = computed(() => !guestAvailable.value && draft.value.lxc_guest === true)
@@ -144,7 +145,7 @@ defineExpose({ revert })
   <section class="sec-panel">
     <h2>Collector health</h2>
     <dl class="sec-grid">
-      <div v-for="(value, key) in overview.health" :key="key">
+      <div v-for="[key, value] in health" :key="key">
         <dt>{{ readable(key) }}</dt>
         <dd>{{ ['last_scan', 'sensor_last_seen'].includes(key) ? formatTime(value) : value ?? 'Unavailable' }}</dd>
       </div>
