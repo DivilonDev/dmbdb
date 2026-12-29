@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { findingPreview, recordNotes, severitySummary, shareOf } from '../helper/securityPresentation.js'
 import { evidence, findingObservation, formatTime, groupCounts, groupedNetwork, groupedResolver, historyQuery, historyStorage, integrityCheck, integrityCounts, localTime, matchingRows, securitySupported } from '../helper/securityMonitoring.js'
 
 test('requires an explicit v1 feature, not a version guess or truthy flag', () => {
@@ -145,4 +146,52 @@ test('grouped local resolver sockets retain the peer port without inferring UDP 
     { dns_resolver_socket: '1' }, { protocol: 'TCP' }, { state: 'BOUND' }, { scope: 'public' }, { port: 54 }]) {
     assert.equal(groupedResolver({ ...row, ...changes }, 'network'), false)
   }
+})
+
+test('severity totals require complete counts; previews keep independent evidence and review status', () => {
+  const counts = { critical: 1, high: 8, medium: 45, low: 0, info: 0 }
+  const summary = severitySummary(counts)
+  assert.equal(summary.total, 54)
+  assert.deepEqual(summary.levels.map(item => item.start), [0, 1, 9, 54, 54])
+  assert.equal(severitySummary({ high: 1 }).total, null)
+  for (const high of [null, -1, false, '1', 1.5, Number.MAX_SAFE_INTEGER]) {
+    assert.equal(severitySummary({ ...counts, high }).total, null)
+  }
+  assert.equal(shareOf(1, 4), 25)
+  assert.equal(shareOf(6, 4), 100)
+  assert.equal(shareOf(0, 0), null)
+  assert.equal(shareOf(null, 4), null)
+  const rows = [
+    { id: 1, observation_state: 'historical', severity: 'high', status: 'open' },
+    { id: 2, observation_state: 'current', severity: 'medium', status: 'open' },
+    { id: 3, observation_state: 'event', severity: 'high' },
+    { id: 4, severity: 'critical' },
+    { id: 5, observation_state: 'current', severity: 'high', status: 'acknowledged' },
+    { id: 6, observation_state: 'future', severity: 'low' },
+  ]
+  const before = structuredClone(rows)
+  const groups = findingPreview(rows)
+  assert.deepEqual(groups.map(g => [g.label, g.items.map(r => r.id)]),
+    [['Current', [5, 2]], ['Unknown', [4, 6]], ['Event', [3]], ['Historical', [1]]])
+  assert.deepEqual(rows, before)
+})
+
+test('optional package, access and registration evidence uses only known states and safe attribution', () => {
+  const finding = { section: 'findings', service: 'Unrecognized', registration_service: 'Example',
+    registration_at: 1767225600, registration_ownership: 'helper', unexpected: 'never render' }
+  assert.equal(recordNotes(finding)[0].label, 'Later matched to Example')
+  for (const patch of [
+    { registration_at: null }, { registration_at: 1e15 }, { registration_ownership: 'guest' },
+    { registration_service: 'not/a/path' }, { registration_service: '<b>unsafe</b>' }, { section: 'network' },
+  ]) assert.deepEqual(recordNotes({ ...finding, ...patch }), [])
+  const changed = { baseline_changed: true, package_state: 'matched' }
+  assert.match(recordNotes(changed, 'integrity')[0].detail, /not independent verification/)
+  assert.deepEqual(recordNotes({ ...changed, baseline_changed: 'true' }, 'integrity'), [])
+  assert.equal(recordNotes({ package_state: 'mismatch' }, 'findings')[0].label, 'Package mismatch')
+  assert.equal(recordNotes({ package_state: 'unavailable' }, 'findings')[0].label, 'Package check unavailable')
+  for (const value of ['permissive', 'restricted', 'none', 'unknown']) {
+    assert.ok(recordNotes({ inheritance: value }, 'posture')[0].label)
+  }
+  assert.deepEqual(recordNotes({ package_state: 'other', inheritance: 'unknown input' }, 'findings'), [])
+  assert.deepEqual(recordNotes({ ...changed, inheritance: 'permissive' }, 'processes'), [])
 })
