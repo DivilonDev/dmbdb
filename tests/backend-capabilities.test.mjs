@@ -5,6 +5,7 @@ import {
   authCapabilitySupport,
   autheliaIntegrationSupported,
   capabilityEnabled,
+  dependencyGraphAggregateSupported,
   filterOptionalServicesByCapabilities,
   postgresMigrationSupported,
   resolvePostgresMigrationServiceKeys,
@@ -15,6 +16,18 @@ test('capabilities require explicit true values', () => {
   assert.equal(capabilityEnabled({}, 'auth_oidc'), false)
   assert.equal(capabilityEnabled({ auth_oidc: 'true' }, 'auth_oidc'), false)
   assert.equal(capabilityEnabled({ auth_oidc: true }, 'auth_oidc'), true)
+})
+
+test('aggregate dependency graph requires the advertised protocol version', () => {
+  assert.equal(dependencyGraphAggregateSupported({ dependency_graph_aggregate: true }), false)
+  assert.equal(dependencyGraphAggregateSupported({
+    dependency_graph_aggregate: true,
+    dependency_graph_aggregate_protocol: 2,
+  }), false)
+  assert.equal(dependencyGraphAggregateSupported({
+    dependency_graph_aggregate: true,
+    dependency_graph_aggregate_protocol: 1,
+  }), true)
 })
 
 test('hybrid auth is available only when both OIDC and hybrid are advertised', () => {

@@ -4,6 +4,11 @@ export const capabilityEnabled = (capabilities, key) => (
   && capabilities[key] === true
 )
 
+export const dependencyGraphAggregateSupported = (capabilities) => (
+  capabilityEnabled(capabilities, 'dependency_graph_aggregate')
+  && capabilities?.dependency_graph_aggregate_protocol === 1
+)
+
 export const POSTGRES_MIGRATION_FALLBACK_SERVICE_KEYS = Object.freeze([
   'sonarr',
   'radarr',

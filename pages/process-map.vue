@@ -6,6 +6,7 @@ import { useStatusStore } from '~/stores/status.js'
 import useService from '~/services/useService.js'
 import { serviceBrandUrl, serviceSymbol, serviceSymbolColor } from '~/helper/serviceBrands.js'
 import { serviceDisplayName } from '~/helper/cliDebridIdentity.js'
+import { dependencyGraphAggregateSupported } from '~/helper/backendCapabilities.js'
 import { useDashboardPreferences } from '~/composables/useDashboardPreferences.js'
 import { feedLabel } from '~/helper/stackStatus.js'
 
@@ -20,13 +21,14 @@ const graphError = ref('')
 const graphLoading = ref(false)
 const graph = ref(null)
 const startupStatus = ref(null)
+const backendCapabilities = ref(null)
 const graphProgress = ref({ completed: 0, total: 0, failed: 0 })
-const graphMetrics = ref({ apiCalls: 0, successfulCalls: 0, failedCalls: 0, cacheHits: 0, lastLoadMs: null })
+const graphMetrics = ref({ apiCalls: 0, successfulCalls: 0, failedCalls: 0, unsupportedCalls: 0, cacheHits: 0, lastLoadMs: null })
 const activityEvents = ref([])
 const selectedProcessName = ref('')
 const searchQuery = ref('')
 const showDisabled = ref(false)
-const showAllPaths = ref(false)
+const showAllPaths = ref(true)
 const scope = ref('all')
 const mapView = ref(defaultView.value === 'list' ? 'list' : 'map')
 const mapPanelRef = ref(null)
@@ -266,9 +268,35 @@ const signalLabels = {
   conditional_startup_map: 'Conditional startup',
   documented_integration: 'Documented integration',
 }
-const edgeSignals = edge => (Array.isArray(edge?.signals) ? edge.signals : []).map(signal => signalLabels[signal] || signal)
+const edgeSignals = edge => (Array.isArray(edge?.signals) ? edge.signals : [])
+  .filter(signal => Object.prototype.hasOwnProperty.call(signalLabels, signal))
+  .map(signal => signalLabels[signal])
 const edgeKindLabel = edge => edge?.strength === 'soft_linkage' ? 'Optional or documented link'
   : edge?.strength === 'hard_configured' ? 'Configured dependency' : 'Runtime dependency'
+const safeGraphNode = (node) => {
+  const id = String(node?.process_name || node?.id || '').trim()
+  if (!id) return null
+  return {
+    id,
+    process_name: id,
+    key: String(node?.key || '').trim(),
+    state: String(node?.state || '').trim(),
+  }
+}
+const safeGraphEdge = (edge) => {
+  const source = String(edge?.source || '').trim()
+  const target = String(edge?.target || '').trim()
+  if (!source || !target || source === target) return null
+  const allowedStrengths = new Set(['soft_linkage', 'hard_configured', 'hard_runtime'])
+  return {
+    source,
+    target,
+    strength: allowedStrengths.has(edge?.strength) ? edge.strength : 'hard_runtime',
+    classification: edge?.classification === 'linkage' ? 'linkage' : 'hard',
+    signals: (Array.isArray(edge?.signals) ? edge.signals : [])
+      .filter(signal => Object.prototype.hasOwnProperty.call(signalLabels, signal)),
+  }
+}
 const visibleFamilies = computed(() => layout.value.groups.map(group => ({
   ...group,
   nodes: visibleNodes.value.filter(node => node.workflowId === group.id),
@@ -286,7 +314,12 @@ const brandUrl = node => serviceBrandUrl({ config_key: node?.configKey, process_
 const isServiceEnabled = (service) => service?.enabled === true
   || String(service?.enabled ?? service?.config?.enabled ?? '').toLowerCase() === 'true'
 const graphServices = computed(() => showDisabled.value ? services.value : services.value.filter(isServiceEnabled))
-const graphKey = computed(() => JSON.stringify([scope.value, graphServices.value.map(s => s.process_name || s.name)]))
+const aggregateGraphSupported = computed(() => dependencyGraphAggregateSupported(backendCapabilities.value))
+const graphKey = computed(() => JSON.stringify([
+  scope.value,
+  aggregateGraphSupported.value,
+  graphServices.value.map(s => s.process_name || s.name),
+]))
 const graphCacheIsFresh = (snapshot) => {
   const age = Date.now() - Number(snapshot?.fetched_at)
   return Number.isFinite(age) && age >= 0 && age < GRAPH_CACHE_TTL_MS
@@ -339,7 +372,7 @@ const loadGraph = (processName, { force = false, preserveCache = false } = {}) =
   const loadPromise = Promise.resolve().then(async () => {
     try {
       const targets = [...new Set(graphServices.value.map(service => service?.process_name || service?.name).filter(Boolean))]
-      const responses = new Array(targets.length)
+      const responses = []
       let nextIndex = 0
       let completed = 0
       let failed = 0
@@ -362,9 +395,43 @@ const loadGraph = (processName, { force = false, preserveCache = false } = {}) =
           }
         }
       }
+      const loadRelationshipGraphs = async () => {
+        if (targets.length && aggregateGraphSupported.value && typeof processService.getDependencyGraphAll === 'function') {
+          graphMetrics.value.apiCalls += 1
+          try {
+            const response = await processService.getDependencyGraphAll(
+              scope.value,
+              showDisabled.value,
+              { signal: abortController.signal },
+            )
+            if (!Array.isArray(response?.nodes) || !Array.isArray(response?.edges)) {
+              throw new Error('DUMB returned an invalid aggregate dependency graph.')
+            }
+            responses.push(response)
+            for (const result of Array.isArray(response.results) ? response.results : []) {
+              const status = String(result?.status || '').toLowerCase()
+              if (status === 'failed') failed += 1
+              const resultGraph = result?.graph && typeof result.graph === 'object' ? result.graph : result
+              if (Array.isArray(resultGraph?.nodes) || Array.isArray(resultGraph?.edges)) responses.push(resultGraph)
+            }
+            graphMetrics.value.successfulCalls += 1
+            completed = targets.length
+            if (requestId === graphRequestId) graphProgress.value = { completed, total: targets.length, failed }
+            return
+          } catch (error) {
+            if (abortController.signal.aborted) throw error
+            if (![404, 405].includes(Number(error?.response?.status))) {
+              graphMetrics.value.failedCalls += 1
+              throw error
+            }
+            graphMetrics.value.unsupportedCalls += 1
+          }
+        }
+        await Promise.all(Array.from({ length: Math.min(GRAPH_CONCURRENCY, targets.length) }, runWorker))
+      }
       graphMetrics.value.apiCalls += 1
       const [, startup] = await Promise.all([
-        Promise.all(Array.from({ length: Math.min(GRAPH_CONCURRENCY, targets.length) }, runWorker)),
+        loadRelationshipGraphs(),
         processService.getStartupStatus({ signal: abortController.signal }).then((result) => {
           graphMetrics.value.successfulCalls += 1
           return result
@@ -389,21 +456,20 @@ const loadGraph = (processName, { force = false, preserveCache = false } = {}) =
       let updatedAt = null
       for (const response of responses) {
         for (const node of (Array.isArray(response?.nodes) ? response.nodes : [])) {
-          const id = String(node?.process_name || node?.id || '').trim()
-          if (id && !nodeById.has(id)) nodeById.set(id, node)
+          const safeNode = safeGraphNode(node)
+          if (safeNode && !nodeById.has(safeNode.id)) nodeById.set(safeNode.id, safeNode)
         }
         for (const edge of (Array.isArray(response?.edges) ? response.edges : [])) {
-          const source = String(edge?.source || '').trim()
-          const target = String(edge?.target || '').trim()
-          if (!source || !target || source === target) continue
-          const key = `${source}\u0000${target}`
+          const safeEdge = safeGraphEdge(edge)
+          if (!safeEdge) continue
+          const key = `${safeEdge.source}\u0000${safeEdge.target}`
           const existing = edgeByPair.get(key)
-          if (!existing) edgeByPair.set(key, { ...edge, signals: [...new Set(edge?.signals || [])] })
+          if (!existing) edgeByPair.set(key, safeEdge)
           else {
-            existing.signals = [...new Set([...(existing.signals || []), ...(edge?.signals || [])])]
-            if ((strengthRank[edge?.strength] ?? 0) > (strengthRank[existing.strength] ?? 0)) {
-              existing.strength = edge.strength
-              existing.classification = edge.classification
+            existing.signals = [...new Set([...(existing.signals || []), ...(safeEdge.signals || [])])]
+            if ((strengthRank[safeEdge.strength] ?? 0) > (strengthRank[existing.strength] ?? 0)) {
+              existing.strength = safeEdge.strength
+              existing.classification = safeEdge.classification
             }
           }
         }
@@ -504,7 +570,20 @@ const selectInitialService = () => {
 const loadInventory = async () => {
   inventoryError.value = ''
   try {
-    await processesStore.getProcesses()
+    await Promise.all([
+      processesStore.getProcesses(),
+      (async () => {
+        if (typeof processService.getCapabilities !== 'function') {
+          backendCapabilities.value = null
+          return
+        }
+        try {
+          backendCapabilities.value = await processService.getCapabilities({ timeout: 15000 })
+        } catch {
+          backendCapabilities.value = null
+        }
+      })(),
+    ])
     graphCache.clear()
     if (!services.value.some((service) => service?.process_name === selectedProcessName.value)) {
       selectedProcessName.value = ''
@@ -520,7 +599,7 @@ watch(showDisabled, visible => {
   if (!visible && selectedNode.value?.enabled === false) selectedProcessName.value = ''
   selectInitialService()
   if (!minimalMode.value && services.value.some(service => !isServiceEnabled(service))) {
-    void loadGraph(selectedProcessName.value, { preserveCache: true })
+    void loadGraph(selectedProcessName.value, { force: aggregateGraphSupported.value, preserveCache: true })
   }
 })
 watch(scope, () => {
@@ -641,6 +720,7 @@ onBeforeUnmount(() => {
                 <span v-if="graph"><strong>{{ workflowClusters.length }}</strong> connected groups</span>
                 <span v-if="graph"><strong>{{ graphProgress.completed }}/{{ graphProgress.total }}</strong> services checked</span>
                 <span v-if="!minimalMode || graph" :title="`${graphMetrics.successfulCalls} succeeded · ${graphMetrics.failedCalls} failed`"><strong>{{ graphMetrics.apiCalls }}</strong> map API calls</span>
+                <span v-if="graphMetrics.unsupportedCalls"><strong>{{ graphMetrics.unsupportedCalls }}</strong> legacy fallbacks</span>
                 <span v-if="!minimalMode || graph"><strong>{{ graphMetrics.cacheHits }}</strong> cache hits</span>
                 <span v-if="graphMetrics.lastLoadMs != null && (!minimalMode || graph)"><strong>{{ graphMetrics.lastLoadMs }} ms</strong> last graph load</span>
               </div>

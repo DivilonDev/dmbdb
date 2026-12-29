@@ -63,6 +63,24 @@ support (Safari 17.4 or newer), as described in
 Mermaid loads when Flow opens. Use **Details** to inspect dependency information
 if your browser cannot render Flow.
 
+## Live service map
+
+The dashboard's Live service map shows **All paths** by default so selecting a
+service does not hide unrelated DUMB-reported connections. Disable that control
+to focus the canvas on the selected service and its direct links. When the
+backend advertises `dependency_graph_aggregate: true` with
+`dependency_graph_aggregate_protocol: 1`, the map requests the bounded
+`GET /api/process/dependency-graph/aggregate` contract once per refresh. The
+request carries the selected scope and the **Show disabled** setting. Older
+backends continue to use the compatible per-service route, but the frontend
+only falls back after an explicit `404` or `405`; authorization, rate-limit,
+timeout, malformed, and partial transport failures are surfaced without
+fanning out additional requests.
+
+The map renders only safe graph fields (service identifiers, state, edge
+classification, and known signal labels). Addresses, paths, credentials, raw
+error bodies, and unknown signal text are not displayed.
+
 ## Local development
 
 Requirements:
