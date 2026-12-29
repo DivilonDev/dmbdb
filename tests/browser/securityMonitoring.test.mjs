@@ -353,6 +353,8 @@ for (const [name, engine] of [['Chromium', chromium], ['Firefox', firefox]]) {
       state: 'estimating', private_field: 'not-for-display' }
     const grouped = { ...socket, id: 8, section: 'network', status: 'grouped', occurrences: 5000, count: 25,
       direction: 'outbound', pid: 40, start_ticks: 555, port: 443, first_seen: 1767225600, last_seen: 1767225800 }
+    const resolver = { ...grouped, id: 9, dns_resolver_socket: true, protocol: 'UDP', state: 'PEER', scope: 'host-local',
+      summary: 'UDP local resolver', direction: 'unknown', port: 53, occurrences: 64, count: 101 }
     state = {
       supported: true, available: true, calls: [], installation: 'fixture-monitor', revision: 'a',
       settings: { ...presets.standard, integrity_sec: 900, files_sec: 60 }, storage,
@@ -360,7 +362,7 @@ for (const [name, engine] of [['Chromium', chromium], ['Firefox', firefox]]) {
         network: [{ ...socket, pid: 40, local_port: 57422, port: 443 }],
         processes: [{ key: 'p', service: 'DUMB health check', summary: 'Controller health probe', pid: 12,
           ownership: 'healthcheck', context: 'Packaged controller probe', arguments: 'not-for-display' }] },
-      records: [grouped, finding],
+      records: [grouped, resolver, finding],
     }
     const browser = await engine.launch()
     t.after(() => browser.close())
@@ -424,6 +426,11 @@ for (const [name, engine] of [['Chromium', chromium], ['Firefox', firefox]]) {
     await detail('PID', '40')
     await detail('Start ticks', '555')
     await detail('Remote port', '443')
+    await summary('64 sockets').click()
+    await detail('Samples', '101')
+    await detail('Resolver port', '53')
+    await detail('Direction', 'unknown')
+    await main.getByText(/Samples count observations, not DNS queries/).waitFor()
     await fits()
     await click('Network')
     await summary(socket.summary).click()

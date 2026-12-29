@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { evidence, findingObservation, formatTime, groupCounts, groupedNetwork, historyQuery, historyStorage, integrityCheck, integrityCounts, localTime, matchingRows, securitySupported } from '../helper/securityMonitoring.js'
+import { evidence, findingObservation, formatTime, groupCounts, groupedNetwork, groupedResolver, historyQuery, historyStorage, integrityCheck, integrityCounts, localTime, matchingRows, securitySupported } from '../helper/securityMonitoring.js'
 
 test('requires an explicit v1 feature, not a version guess or truthy flag', () => {
   for (const input of [null, {}, { security_monitoring: true }, { security_monitoring: 1, security_monitoring_protocol: 1 }, { security_monitoring: true, security_monitoring_protocol: '1' }]) {
@@ -131,4 +131,18 @@ test('only grouped network records label sample counts and retain the fixed serv
   }
   assert.deepEqual(evidence({ port: 443, local_port: 57812, count: 2 }, 'network'),
     [['Local port', '57812'], ['Port', '443'], ['Count', '2']])
+})
+
+test('grouped local resolver sockets retain the peer port without inferring UDP direction', () => {
+  const row = { status: 'grouped', dns_resolver_socket: true, protocol: 'UDP', state: 'PEER', scope: 'host-local',
+    direction: 'unknown', port: 53, local_port: 49218, count: 21 }
+  assert.equal(groupedResolver(row, 'network'), true)
+  assert.deepEqual(evidence(row, 'network'), [
+    ['Protocol', 'UDP'], ['Direction', 'unknown'], ['Scope', 'host-local'], ['State', 'PEER'],
+    ['Resolver port', '53'], ['Samples', '21'],
+  ])
+  for (const changes of [{ section: 'audit' }, { status: 'observed' }, { dns_resolver_socket: undefined },
+    { dns_resolver_socket: '1' }, { protocol: 'TCP' }, { state: 'BOUND' }, { scope: 'public' }, { port: 54 }]) {
+    assert.equal(groupedResolver({ ...row, ...changes }, 'network'), false)
+  }
 })

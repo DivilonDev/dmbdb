@@ -1,18 +1,19 @@
 <script setup>
 import { computed } from 'vue'
-import { evidence, findingObservation, formatTime, groupedNetwork, integrityCheck, processLineage, readable, sections } from '~/helper/securityMonitoring.js'
+import { evidence, findingObservation, formatTime, groupedNetwork, groupedResolver, integrityCheck, processLineage, readable, sections } from '~/helper/securityMonitoring.js'
 
 const props = defineProps({ rows: { type: Array, required: true }, section: String, busy: Boolean, processes: Array })
 const emit = defineEmits(['related', 'action'])
 const records = computed(() => props.rows.map(row => ({
   row, observation: findingObservation(row, props.section),
   check: integrityCheck(row, props.section), grouped: groupedNetwork(row, props.section),
+  resolver: groupedResolver(row, props.section),
 })))
 </script>
 
 <template>
   <div v-if="rows.length" class="records">
-    <details v-for="{ row, observation, check, grouped } in records" :key="row.id ?? row.key">
+    <details v-for="{ row, observation, check, grouped, resolver } in records" :key="row.id ?? row.key">
       <summary>
         <span class="sec-badge" :data-tone="row.severity">{{ readable(row.severity || 'info') }}</span>
         <span class="subject">
@@ -32,7 +33,7 @@ const records = computed(() => props.rows.map(row => ({
           </template>
           <template v-else-if="grouped">
             Grouped
-            <small v-if="Number.isSafeInteger(row.occurrences) && row.occurrences > 1">{{ row.occurrences }} sessions</small>
+            <small v-if="Number.isSafeInteger(row.occurrences) && row.occurrences > 1">{{ row.occurrences }} {{ resolver ? 'sockets' : 'sessions' }}</small>
           </template>
           <template v-else>{{ readable(row.status || row.result || row.ownership || row.direction || '') }}</template>
           <small v-if="row.last_seen"><template v-if="observation">Last seen: </template>{{ formatTime(row.last_seen) }}</small>
@@ -41,7 +42,8 @@ const records = computed(() => props.rows.map(row => ({
       </summary>
       <div class="details">
         <p v-if="observation">{{ observation.detail }}</p>
-        <p v-if="grouped">These sessions share a process and endpoint. Samples count observations, not individual connections.</p>
+        <p v-if="resolver">These UDP sockets share a process and a local resolver endpoint. Samples count observations, not DNS queries.</p>
+        <p v-else-if="grouped">These sessions share a process and endpoint. Samples count observations, not individual connections.</p>
         <p v-if="row.remediation"><strong>Recommendation:</strong> {{ row.remediation }}</p>
         <div v-if="section === 'processes' && !row.section && processes" class="sec-flow">
           <strong>Observed ancestry</strong>

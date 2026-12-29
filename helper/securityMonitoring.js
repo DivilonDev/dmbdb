@@ -115,6 +115,13 @@ export function groupedNetwork(row, section) {
   return (row.section || section) === 'network' && row.status === 'grouped'
 }
 
+// Only the controller can attest the resolver configuration for this observation.
+export function groupedResolver(row, section) {
+  return groupedNetwork(row, section) && row.dns_resolver_socket === true
+    && row.protocol === 'UDP' && row.state === 'PEER' && row.scope === 'host-local'
+    && row.direction === 'unknown' && row.port === 53
+}
+
 const nonnegative = value => Number.isSafeInteger(value) && value >= 0
 const daysLabel = days => days + (days === 1 ? ' day' : ' days')
 
@@ -158,11 +165,12 @@ const fields = [
 ]
 export function evidence(row, section) {
   const grouped = groupedNetwork(row, section)
+  const resolver = groupedResolver(row, section)
   const target = ['integrity', 'files'].includes(row.section || section)
-  const labels = grouped ? { count: 'Samples', port: 'Remote port', local_port: 'Local port' } : target ? { path: 'Target' } : {}
+  const labels = grouped ? { count: 'Samples', port: resolver ? 'Resolver port' : 'Remote port', local_port: 'Local port' } : target ? { path: 'Target' } : {}
   return fields.filter(key => {
     if (grouped && key === 'local_port' && row.direction !== 'inbound') return false
-    if (grouped && key === 'port' && row.direction !== 'outbound') return false
+    if (grouped && key === 'port' && !resolver && row.direction !== 'outbound') return false
     if (target && ['path', 'reason'].includes(key) && /[\\/]/.test(row[key])) return false
     return ['number', 'string', 'boolean'].includes(typeof row[key]) && row[key] !== ''
   }).map(key => [
