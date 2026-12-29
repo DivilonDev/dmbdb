@@ -67,6 +67,9 @@ export default defineNuxtPlugin(() => {
 
       // If error is 401 and we haven't tried to refresh yet
       if (error.response?.status === 401 && !originalRequest._retry) {
+        // A session-bound operation must not start or join a refresh that replays it.
+        if (originalRequest.skipAuthReplay === true) return Promise.reject(error)
+
         // Don't handle 401s from external URLs or auth endpoints
         if (isExternalUrl || originalRequest.url?.includes('/api/auth/')) {
           return Promise.reject(error)

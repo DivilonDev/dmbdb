@@ -86,6 +86,13 @@ const SVELTEKIT_SPA_SERVICES = new Set(['riven_frontend']);
 // (NeutArr uses /static/; InfiniDysk and legacy NzbDAV are React SPAs that need a base for assets;
 // Kavita derives its API and hub prefixes from the document base URL.)
 const STATIC_PATH_SERVICES = new Set(['neutarr', 'infinidysk', 'nzbdav', 'kavita']);
+const DUMB_PROVIDER_API_PATHS = new Set([
+  '/api/auth/provider',
+  '/api/integrations/authelia/status',
+  '/api/integrations/authelia/tpa-domains',
+  '/api/integrations/authelia/tpa-route',
+  '/api/integrations/authelia/link-dumb',
+]);
 const DUMB_AUTH_API_PATHS = new Set([
   '/api/auth/login',
   '/api/auth/refresh',
@@ -995,6 +1002,16 @@ export default defineEventHandler(async (event) => {
     }
     reqUrl = explicitContext.path;
     event.node.req.url = reqUrl;
+  }
+
+  // Honor deliberate iframe context above, but never let a retained service
+  // cookie or session cache choose the destination of dashboard provider calls.
+  if (!explicitContext && DUMB_PROVIDER_API_PATHS.has(reqUrl.split('?', 1)[0].replace(/\/$/, ''))) {
+    delete event.node.req.headers.cookie;
+    event.node.res.setHeader('Cache-Control', 'private, no-store');
+    return new Promise((resolve, reject) => {
+      apiProxy(event.node.req, event.node.res, error => error ? reject(error) : resolve());
+    });
   }
 
   // NOTE: WebSocket upgrades are now handled in server/plugins/websocket.ts
