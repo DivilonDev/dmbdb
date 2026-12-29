@@ -36,8 +36,8 @@ export default () => ({
       return plan
     },
     async startSetupRun(payload) { record('start', payload); return run() },
-    async getSetupRun(id) { record('get', id); if (input.setupReadDelay) await new Promise(resolve => setTimeout(resolve, input.setupReadDelay)); return run() },
-    async getLatestSetupRun() { record('latest'); if (input.setupReadDelay) await new Promise(resolve => setTimeout(resolve, input.setupReadDelay)); return run() },
+    async getSetupRun(id) { record('get', id); if (input.setupReadGate) await input.setupReadGate(); return run() },
+    async getLatestSetupRun() { record('latest'); if (input.setupReadGate) await input.setupReadGate(); return run() },
     async applySetupAction(id, action, values) {
       record('action', { id, action, values })
       if (input.actionDelay) await new Promise(resolve => setTimeout(resolve, input.actionDelay))
