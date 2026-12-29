@@ -1,6 +1,8 @@
 <script setup>
 import { computed, nextTick, onUnmounted, reactive, ref, watch } from 'vue'
 import SecuritySettings from '~/components/SecuritySettings.vue'
+import SecurityIntegrity from '~/components/SecurityIntegrity.vue'
+import SecurityStorage from '~/components/SecurityStorage.vue'
 import SecurityRecords from '~/components/SecurityRecords.vue'
 import { useSecurityMonitor } from '~/composables/useSecurityMonitor.js'
 import {
@@ -27,7 +29,10 @@ const livePage = ref(0)
 const inventory = computed(() => overview.value?.inventory || {})
 const onDemand = computed(() => !overview.value?.settings.network_sec && overview.value?.settings.profile !== 'disabled')
 const rows = computed(() => {
-  if (tab.value === 'integrity') return [...(inventory.value.integrity || []), ...(inventory.value.files || [])]
+  if (tab.value === 'integrity') {
+    const targets = overview.value?.settings.integrity_sec === 0 ? [] : inventory.value.integrity || []
+    return [...targets, ...(inventory.value.files || []).map(row => ({ ...row, section: 'files' }))]
+  }
   if (tab.value === 'network' && scan.value) return scan.value.rows
   return inventory.value[tab.value] || []
 })
@@ -202,7 +207,9 @@ async function save(payload, revision) {
                 <dt>{{ readable(key) }}</dt><dd>{{ value }}</dd>
               </div>
             </dl>
+            <SecurityIntegrity :overview="overview" />
             <div class="sec-flow">
+              <button v-if="active" type="button" @click="selectTab('integrity')">Inspect targets</button>
               <button type="button" @click="selectTab('activity', { section: 'baseline' })">Review baseline</button>
               <button type="button" @click="selectTab('activity', { section: 'exceptions' })">Review exceptions</button>
               <button type="button" @click="selectTab('settings')">Collector health and settings</button>
@@ -278,7 +285,10 @@ async function save(payload, revision) {
         <section v-else-if="tab !== 'settings' && active" class="sec-panel">
           <h2>{{ sections[tab] }} snapshot</h2>
           <p>{{ (tab === 'network' && scan?.coverage) || coverage[tab] || 'Coverage not reported' }}</p>
-          <p v-if="tab === 'integrity'">{{ coverage.files }} An open descriptor does not prove a read. A change alone does not identify the writer.</p>
+          <template v-if="tab === 'integrity'">
+            <SecurityIntegrity :overview="overview" />
+            <p>{{ coverage.files }} Watchers can miss events. An open descriptor does not prove a read. A change alone does not identify the writer.</p>
+          </template>
           <p v-if="tab === 'network'">Direction may be inferred. A listener does not prove Internet exposure. Shared network traffic is not included.</p>
           <p v-if="tab === 'network' && onDemand">Connections are on demand. {{ scan ? 'Snapshot taken ' + formatTime(scan.time) : 'No on-demand snapshot yet.' }}</p>
           <div class="sec-flow">
@@ -295,6 +305,7 @@ async function save(payload, revision) {
         <div v-show="tab === 'settings'">
           <SecuritySettings ref="settings" :overview="overview" :busy="busy || saving" @save="save" @action="ask" />
         </div>
+        <SecurityStorage v-if="tab === 'overview' || tab === 'settings'" :overview="overview" />
       </div>
       <dialog ref="dialog" aria-labelledby="security-confirm" class="sec-panel" @close="request = null">
         <form v-if="request" @submit.prevent="confirmAction">

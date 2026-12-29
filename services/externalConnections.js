@@ -1,4 +1,6 @@
+import { administration } from './externalAdministration.js'
 import { mappingOptions, mappingPreview, mappingResult, mappingSelection } from '../helper/externalMappings.js'
+import { remoteAgents } from './remoteAgents.js'
 
 import { editFields, enrollmentFamilies, extendedInventory, knownFamily, supportsArrTools } from '../helper/externalFamilies.js'
 import { definitionTransfer } from './externalTransfer.js'
@@ -112,6 +114,7 @@ export function externalConnections(bearer, signal, capabilities) {
     })
   }
   return {
+    admin: administration(request),
     async mappings(row) { return mappingOptions(await mappingRequest(row)) },
     async previewMapping(row, option, clientId) {
       const selection = mappingSelection(option, clientId)
@@ -155,6 +158,7 @@ export function externalConnections(bearer, signal, capabilities) {
       const result = await request('/' + id + '/activity', { headers: { 'If-Match': '"' + revision + '"' } })
       return activitySummary(result, service_key)
     },
+    agents: remoteAgents(request),
     async disconnect(row) {
       const { id, revision } = reference(row)
       await request('/' + id, {
@@ -166,6 +170,14 @@ export function externalConnections(bearer, signal, capabilities) {
 
 export function connectionFailureMessage(status, action) {
   if (status === 401) return 'Your session changed or expired. Sign in again and reload connections.'
+  if (action.startsWith('admin')) {
+    if (status === 403) return 'Administration requires management access and explicit local operator approval.'
+    if (status === 409 || status === 412 || status === 428) return 'Settings or permissions changed. Reload connections before reviewing again.'
+    if (status === 413 || status === 422) return 'Invalid or oversized settings. Check the accounts, entries and approved paths.'
+    if (action === 'adminCheck') return 'Check incomplete. Verify temporary file cleanup on the controller before retrying.'
+    if (action === 'adminSave') return 'Save result uncertain. Reload and verify the current settings before making another change.'
+    return 'Administration is unavailable. Check the local policy and private storage.'
+  }
   if (action === 'activity' && status === 403) return 'Activity access is unavailable. Check management and activity permissions.'
   if (action === 'activity' && [0, 409, 502, 503].includes(status || 0)) return 'Activity unavailable. Reload connections and verify service compatibility and access.'
   if (action === 'mappingApply' && ![403, 404, 412, 422, 428].includes(status)) {
