@@ -12,6 +12,7 @@ import {
   shouldPreserveExternalServiceRedirect,
   shouldRouteEmbeddedServiceApi,
 } from '../utils/embeddedServiceRoutes.js';
+import { proxyExternalArrStatus } from '../utils/externalArrStatus.js';
 import { stripUiProxyCookies } from '../utils/proxyCookies.js';
 import { resolveTraefikTarget } from '../utils/traefikTarget.js';
 import { contextualizeEmbeddedRequest, embeddedRequestContext, normalizeEmbeddedService } from '../utils/embeddedRequestContext.js';
@@ -660,6 +661,11 @@ export default defineEventHandler(async (event) => {
         if (filtered.headers.cookie) proxyReq.setHeader('cookie', filtered.headers.cookie);
       } },
     });
+  }
+
+  // A status read must never follow a stale embedded app's routing context.
+  if (/^\/api\/process\/external-arr-services\/?(?:\?|$)/.test(event.node.req.url)) {
+    return proxyExternalArrStatus(event.node, apiUrl);
   }
 
   // Keep peer management separate from embedded apps, even when an agent
