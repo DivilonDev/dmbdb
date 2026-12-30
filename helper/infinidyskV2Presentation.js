@@ -1,10 +1,21 @@
 import { infinidyskV2PreparedSession } from './infinidyskV2Prepared.js'
 import { infinidyskV2ActivationExposed, infinidyskV2ConsumerRecovery, infinidyskCompatibilityAuthRequired, safeInfiniDyskV2Text as text } from './infinidyskV2.js'
 
+// The reviewed candidate's version takes precedence over the default offered
+// for a new migration. Explicit null (fresh) and malformed data are not legacy.
+export const nativeImporterVersion = (...sources) => {
+  for (const source of sources) {
+    if (!source || !Object.hasOwn(source, 'importer_version')) continue
+    const version = source.importer_version
+    return typeof version === 'string' && version.length <= 80 && /^v2\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*)?$/.test(version) ? version : null
+  }
+  return undefined
+}
+export const legacyImporter = 'v2.0.0-beta.6'
+const importerNotice = version => 'The v1 migration importer uses ' + version + ', can read NNTP, and requires a real contained rehearsal.'
 const knownNotes = new Map([
   ['The retained rclone owner will use --links and --dir-cache-time=20s because generation 2 does not send the old directory-refresh notifications.', { key: 'rclone', message: 'DUMB updates rclone’s link support and directory refresh settings for InfiniDysk 2.' }],
   ['The native beta import can read NNTP and requires a real contained rehearsal.', { key: 'native_test', message: 'The test migration runs the real importer and may contact your Usenet providers.' }],
-  ['The v1 migration importer uses v2.0.0-beta.6, can read NNTP, and requires a real contained rehearsal.', { key: 'native_test', importer_version: 'v2.0.0-beta.6', message: 'The v1 migration uses the pinned v2.0.0-beta.6 importer, which may contact your Usenet providers.' }],
   ["Fresh setup installs the selected official InfiniDysk 2 release directly; it does not install v1 or use the v1 migration importer. Review the selected release's features and stability.", { key: 'fresh_runtime', message: 'Fresh setup uses the selected official v2 release directly, without installing v1 or using its importer. Review that release’s feature coverage and stability.' }],
   ['Keep independent backups. A fresh v2 installation does not create v1 data to roll back to.', { key: 'rollback', important: true, message: 'Keep an independent backup. Fresh setup does not create v1 data to roll back to.' }],
   ['Fresh setup can temporarily stop affected managed services during guarded installation and mount changes.', { key: 'downtime', important: true, message: 'Affected managed apps may stop while DUMB prepares the new installation and its mount.' }],
@@ -20,16 +31,27 @@ const compatibilityNote = 'The retained backend compatibility listener requires 
 export const infinidyskV2ReviewNotes = (preview, { prepared = false, mode = '' } = {}) => {
   const fresh = (mode || preview?.mode) === 'fresh'
   const notes = [], additional = [], seen = new Set()
+  const reported = nativeImporterVersion(preview?.target, preview)
+  const importer = reported === undefined ? legacyImporter : reported
   for (const item of Array.isArray(preview?.warnings) ? preview.warnings : []) {
     const raw = typeof item === 'string' ? item : item?.message || item?.label || item?.code
     if (raw === compatibilityNote && infinidyskCompatibilityAuthRequired(preview?.target)) continue
-    const known = knownNotes.get(raw)
+    const known = importer && raw === importerNotice(importer)
+      ? { key: 'native_test', importer_version: importer }
+      : knownNotes.get(raw)
     if (known) {
       if (!seen.has(known.key)) notes.push({ ...known })
       seen.add(known.key)
     } else {
       const message = text(raw)
       additional.push(message || 'DUMB returned an additional migration notice that could not be displayed. Refresh status and review the backend logs.')
+    }
+  }
+  if (!fresh && reported && !seen.has('native_test')) notes.push({ key: 'native_test', importer_version: reported })
+  for (const note of notes) {
+    if (note.key === 'native_test' && !fresh && (reported || note.importer_version)) {
+      note.importer_version = reported || note.importer_version
+      note.message = 'The v1 migration uses the pinned ' + note.importer_version + ' importer, which may contact your Usenet providers.'
     }
   }
   if (preview?.rehearsal_required === true && !seen.has('downtime')) notes.push({ key: 'downtime', important: true, message: 'The test migration temporarily stops v1 and affected apps, then restores v1 before finishing.' })
@@ -44,7 +66,7 @@ export const infinidyskV2ReviewNotes = (preview, { prepared = false, mode = '' }
   if (prepared) {
     for (const note of notes) {
       if (note.key === 'downtime') note.message = fresh ? 'Affected apps stay stopped while you review; activate the prepared installation or restore the previous setup to end the session.' : 'Preparation stops v1 and affected apps. They stay stopped while you review; activate the prepared candidate or restore v1 to end the session.'
-      if (note.key === 'native_test' && !fresh) note.message = note.importer_version ? 'Preparation runs the pinned v2.0.0-beta.6 importer and may contact your Usenet providers.' : 'Preparation runs the real importer and may contact your Usenet providers.'
+      if (note.key === 'native_test' && !fresh) note.message = note.importer_version ? 'Preparation runs the pinned ' + note.importer_version + ' importer and may contact your Usenet providers.' : 'Preparation runs the real importer and may contact your Usenet providers.'
     }
   }
   return { notes: notes.filter(note => !note.important), important: notes.filter(note => note.important), additional }

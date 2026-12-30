@@ -86,7 +86,7 @@ const fieldValue = (field, row, event) => field.type === 'boolean' ? event.targe
       <p v-if="guided && guidance(field).defaultExplanation" class="text-sm text-gray-300">{{ guidance(field).defaultExplanation }}</p>
       <p v-if="unavailable(field)" :id="prefix + field.key + '-availability'" role="status" class="rounded border border-blue-400/50 p-3 text-sm text-gray-200" data-setup-choice-unavailable>
         <template v-if="guidance(field).unavailableKind === 'selection'">
-          {{ guidance(field).choiceHelp }} Go back to your app selections to add a compatible movie, TV or music app, then return here.
+          {{ guidance(field).choiceHelp }} Go back to your app selections to add a compatible library app, then return here.
           <span v-if="retainedChoices(field).length">Your saved selection will be kept until you change it.</span>
         </template>
         <template v-else>
