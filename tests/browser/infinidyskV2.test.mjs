@@ -102,7 +102,7 @@ const fixture = async (scenario = 'major') => {
     if (state.omitQueuedDownloads) state.plan += '-omit-queue'
     const sourceQueue = state.queueCount === undefined ? undefined : { policy: state.omitQueuedDownloads ? 'omit_from_v2' : 'require_empty', observed_count: state.queueCount, observed_at: state.queueCount === null ? null : Math.floor(Date.now() / 1000), observation: state.queueCount === null ? 'unavailable' : 'live', omitted_count: null, source_queue_preserved: true }
     const previewBlockers = [...(state.previewBlockers || []), ...(sourceQueue?.observed_count > 0 && !state.omitQueuedDownloads ? ['The source queue contains ' + sourceQueue.observed_count + ' queued downloads. Finish them or explicitly continue without queued downloads.'] : [])]
-    return { protocol: 1, ready: !previewBlockers.length, preview_token: 'private-fixture-preview', plan_fingerprint: state.plan, source_queue: sourceQueue, expires_at: state.previewExpiry ?? Math.floor(Date.now() / 1000) + 300, confirmation_text: body.mode === 'fresh' ? 'INSTALL INFINIDYSK V2' : 'MIGRATE INFINIDYSK TO V2', current: { mount_backend: 'rclone', mount_path: '/mnt/debrid/infinidysk' }, target: { mount_backend: body.mount_backend, mount_path: '/mnt/debrid/infinidysk', compatibility_auth_policy: state.targetAuthPolicy }, inventory: { symlinks: 25, consumers: ['arr', 'media'] }, capacity: state.capacity, backup_storage: body.backup_destination_id ? { mode: 'cold_archive', name: 'Example archive', path: '/mnt/backups', control_state_local: true, candidate_local: true, backups_retained: true } : undefined, source_storage: body.reclaim_source_space && !state.dropSourceStorage ? { mode: 'archive_recovery', reclaim_source_space: true, rollback_requires_archive: true, ...(body.offload_legacy_blobs && !state.dropOffloadEcho ? { offload_legacy_blobs: true } : {}) } : undefined, blockers: previewBlockers, warnings: state.previewWarnings || ['Fixture independent backup warning'], checks: [{ label: 'Fixture source review', passed: !(state.previewBlockers || []).length }], required_acknowledgements: ['backup', 'downtime', 'beta', 'oidc_policy', 'downstream', ...(body.reclaim_source_space ? ['archive_recovery'] : []), ...(body.offload_legacy_blobs ? ['external_blob_staging'] : [])], rehearsal_required: body.mode !== 'fresh' }
+    return { protocol: 1, ready: !previewBlockers.length, preview_token: 'private-fixture-preview', plan_fingerprint: state.plan, source_queue: sourceQueue, expires_at: state.previewExpiry ?? Math.floor(Date.now() / 1000) + 300, confirmation_text: body.mode === 'fresh' ? 'INSTALL INFINIDYSK V2' : 'MIGRATE INFINIDYSK TO V2', current: { mount_backend: 'rclone', mount_path: '/mnt/debrid/infinidysk' }, target: { mount_backend: body.mount_backend, mount_path: '/mnt/debrid/infinidysk', compatibility_auth_policy: state.targetAuthPolicy, importer_version: state.previewImporter }, inventory: { symlinks: 25, consumers: ['arr', 'media'] }, capacity: state.capacity, backup_storage: body.backup_destination_id ? { mode: 'cold_archive', name: 'Example archive', path: '/mnt/backups', control_state_local: true, candidate_local: true, backups_retained: true } : undefined, source_storage: body.reclaim_source_space && !state.dropSourceStorage ? { mode: 'archive_recovery', reclaim_source_space: true, rollback_requires_archive: true, ...(body.offload_legacy_blobs && !state.dropOffloadEcho ? { offload_legacy_blobs: true } : {}) } : undefined, blockers: previewBlockers, warnings: state.previewWarnings || ['Fixture independent backup warning'], checks: [{ label: 'Fixture source review', passed: !(state.previewBlockers || []).length }], required_acknowledgements: ['backup', 'downtime', 'beta', 'oidc_policy', 'downstream', ...(body.reclaim_source_space ? ['archive_recovery'] : []), ...(body.offload_legacy_blobs ? ['external_blob_staging'] : [])], rehearsal_required: body.mode !== 'fresh' }
   }
   const server = http.createServer(async (req, res) => {
     if (/^\/(process|auth|config|logs|metrics|health)(?:[/?]|$)/.test(req.url)) req.url = `/api${req.url}`
@@ -177,7 +177,13 @@ const fixture = async (scenario = 'major') => {
     if (req.url === `${base}/status`) {
       await state.majorStatusGate
       if (state.majorStatusOffline) { res.statusCode = 503; return send({ detail: 'Migration status is temporarily unavailable.' }) }
-      return send({ protocol: 1, runtime_generation: state.generation, mode: state.majorMode || (scenario === 'fresh' ? 'fresh' : 'migrate'), current: { mount_backend: 'rclone', mount_path: '/mnt/debrid/infinidysk', compatibility_auth_policy: state.currentAuthPolicy }, supported_mount_backends: ['rclone', 'fuse'], eligibility: { ready: !(state.blockers || []).length, blockers: state.blockers || [] }, job: state.job, ...(state.capabilities.infinidysk_v2_async_preview === true ? { preview_task: state.previewTask || null } : {}) })
+      return send({ protocol: 1, importer_version: state.importerVersion, runtime_generation: state.generation, mode: state.majorMode || (scenario === 'fresh' ? 'fresh' : 'migrate'), current: { mount_backend: 'rclone', mount_path: '/mnt/debrid/infinidysk', compatibility_auth_policy: state.currentAuthPolicy }, supported_mount_backends: ['rclone', 'fuse'], eligibility: { ready: !(state.blockers || []).length, blockers: state.blockers || [] }, job: state.job, ...(state.capabilities.infinidysk_v2_async_preview === true ? { preview_task: state.previewTask || null } : {}) })
+    }
+    if (req.url === base + '/setup-checks' && req.method === 'GET') return send(state.setupChecks)
+    if (req.url === base + '/rclone-refresh' && req.method === 'POST') {
+      if (state.refreshRejected) { res.statusCode = 409; return send({ detail: 'private fixture details' }) }
+      state.setupChecks = { ...state.setupChecks, review: null, rclone_refresh: 'configured', restart_required: true }
+      return send(state.setupChecks)
     }
     if (req.url === base + '/preview') {
       await state.syncPreviewGate
@@ -280,7 +286,7 @@ const fixture = async (scenario = 'major') => {
     if (req.url === `${base}/postgres/status`) {
       await state.pgStatusGate
       if (state.pgOffline) { res.statusCode = 503; return send({ detail: 'Native state unavailable' }) }
-      return send({ protocol: 1, provider: state.pgProvider ?? (state.pgJob?.status === 'completed' ? 'postgres' : 'sqlite'), job: state.pgJob, ready: state.pgReady ?? true, blockers: state.pgBlockers || [], actions: { start: !state.pgJob || state.pgJob.status === 'cancelled', cutover: state.syncing && state.pgCutoverAllowed !== false && state.pgJob?.status !== 'completed', cancel: state.pgJob?.status === 'copying', rollback: state.pgJob?.status === 'completed' }, confirmation_texts: { cutover: 'SWITCH TO POSTGRESQL', cancel: 'EMPTY MIGRATION TARGET', rollback: 'RESTORE SQLITE SNAPSHOT' } })
+      return send({ protocol: 1, protection: state.pgProtection, provider: state.pgProvider ?? (state.pgJob?.status === 'completed' ? 'postgres' : 'sqlite'), job: state.pgJob, ready: state.pgReady ?? true, blockers: state.pgBlockers || [], actions: { start: !state.pgJob || state.pgJob.status === 'cancelled', cutover: state.syncing && state.pgCutoverAllowed !== false && state.pgJob?.status !== 'completed', cancel: state.pgJob?.status === 'copying', rollback: state.pgJob?.status === 'completed' }, confirmation_texts: { cutover: 'SWITCH TO POSTGRESQL', cancel: 'EMPTY MIGRATION TARGET', rollback: 'RESTORE SQLITE SNAPSHOT' } })
     }
     if (req.url === `${base}/postgres/preview`) {
       if (state.pgPreviewError) { res.statusCode = 409; return send({ detail: state.pgPreviewError }) }
@@ -299,7 +305,17 @@ const fixture = async (scenario = 'major') => {
       if (state.pgStartHttpFailure) { res.statusCode = state.pgStartHttpFailure; return send({ detail: 'The Start response was lost; check saved status.' }) }
       return send({ job: state.pgJob })
     }
-    if (req.url === `${base}/postgres/cutover`) { state.pgJob = { ...state.pgJob, status: 'completed', can_rollback: true }; return send({ job: state.pgJob }) }
+    if (req.url === `${base}/postgres/cutover`) {
+      await state.pgCutoverGate
+      if (state.pgCutoverFailure) { res.statusCode = 409; return send({ detail: state.pgCutoverFailure }) }
+      if (state.pgDefer) {
+        state.pgProtection = state.pgDefer.review
+        res.statusCode = 409
+        return send({ detail: 'Library protection deferred PostgreSQL cutover. ' + (state.pgDefer.detail || '') })
+      }
+      state.pgJob = { ...state.pgJob, status: 'completed', can_rollback: true }
+      return send({ job: state.pgJob })
+    }
     if (state.bootstrap) return send(req.url.includes('/logs') ? { logs: [] } : {})
     res.statusCode = 404; send({ detail: 'Unknown fixture route' })
   })
@@ -450,6 +466,80 @@ const openPackagedNoticePage = async (app, type) => {
 }
 
 for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
+
+  test(name + ': setup checks require a current operator review and never replay refresh changes', { timeout: 60000 }, async () => {
+    const app = await fixture(); let browser
+    try {
+      app.state.generation = '2'
+      app.state.importerVersion = 'v2.4.0'
+      app.state.job = { job_id: 'installed', status: 'completed', mode: 'migrate', importer_version: 'v2.3.2', can_rollback: true }
+      const review = 'a'.repeat(64)
+      app.state.setupChecks = { protocol: 1, category_status: 'missing', missing_categories: 2, fuse_tuning: 'not_applicable', rclone_refresh: 'available', review, restart_required: false }
+      const calls = () => app.state.calls.filter(call => /\/(setup-checks|rclone-refresh)$/.test(call.path))
+      browser = await type.launch({ headless: true })
+      const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+      await page.goto(app.origin)
+      const section = page.getByTestId('v2-setup-checks')
+      const check = section.getByRole('button', { name: 'Check setup', exact: true })
+      const enable = section.getByRole('button', { name: 'Enable rclone refresh' })
+      const refresh = () => page.evaluate(async () => { await window.fixtureRefreshSettled() })
+      await page.getByTestId('infinidysk-importer-info').filter({ hasText: 'pinned v2.3.2 importer' }).waitFor()
+      assert.equal(await section.count(), 0)
+      Object.assign(app.state.capabilities, { infinidysk_v2_setup_checks: true, infinidysk_v2_setup_checks_protocol: 1 })
+      await refresh(); await check.waitFor()
+      assert.deepEqual(calls(), [], 'opening or polling never checks setup automatically')
+      await check.click(); await enable.waitFor()
+      assert.match(await section.innerText(), /2 missing/)
+      assert.match(await section.innerText(), /restart InfiniDysk manually when idle/)
+      assert.equal((await page.locator('body').innerText()).includes(review), false)
+      assert.equal(await page.evaluate(value => JSON.stringify(sessionStorage).includes(value), review), false)
+      assert.deepEqual(calls().map(call => call.method), ['GET'])
+      app.state.refreshRejected = true
+      await enable.click()
+      await section.getByRole('alert').filter({ hasText: 'Check setup again' }).waitFor()
+      assert.doesNotMatch(await section.innerText(), /private fixture details/)
+      assert.equal(await enable.count(), 0)
+      await refresh()
+      assert.deepEqual(calls().map(call => call.method), ['GET', 'POST'])
+      assert.deepEqual(calls()[1].body, { review, enable: true })
+      app.state.refreshRejected = false
+      app.state.setupChecks.review = 'b'.repeat(64)
+      await check.click(); await enable.click()
+      await section.getByText(/Restart InfiniDysk manually when idle to apply/).waitFor()
+      assert.deepEqual(calls().at(-1).body, { review: 'b'.repeat(64), enable: true })
+      assert.equal(await enable.count(), 0)
+      app.state.setupChecks = { ...app.state.setupChecks, rclone_refresh: 'custom', restart_required: false }
+      await check.click()
+      await section.getByText(/custom rclone refresh settings are preserved/).waitFor()
+      assert.equal(await enable.count(), 0)
+      app.state.job = consumerRecoveryJob()
+      await refresh()
+      await page.getByTestId('v2-consumer-recovery').waitFor()
+      assert.equal(await section.count(), 0)
+      app.state.job = { job_id: 'activated', status: 'completed', mode: 'prepare', prepare_mode: 'fresh', importer_version: null }
+      await refresh(); await check.waitFor()
+      assert.equal(await enable.count(), 0, 'a new activation cannot reuse a prior review')
+      assert.equal(await page.getByTestId('infinidysk-importer-info').count(), 0)
+      assert.deepEqual(calls().map(call => call.method), ['GET', 'POST', 'GET', 'POST', 'GET'])
+      assert.deepEqual(app.state.calls.filter(call => call.method !== 'GET').map(call => call.path), Array(2).fill('/api/process/infinidysk-v2/rclone-refresh'))
+    } finally { await browser?.close(); await app.close() }
+  })
+
+  test(name + ': setup checks use the reviewed importer instead of a moving default', { timeout: 60000 }, async () => {
+    const app = await fixture(); let browser
+    try {
+      app.state.importerVersion = 'v2.4.0'
+      app.state.previewImporter = 'v2.3.2'
+      browser = await type.launch({ headless: true })
+      const page = await browser.newPage(); await page.goto(app.origin)
+      const info = page.getByTestId('infinidysk-importer-info')
+      await info.filter({ hasText: 'pinned v2.4.0 importer' }).waitFor()
+      await page.getByTestId('v2-preview').click()
+      await page.getByTestId('v2-review').filter({ hasText: 'pinned v2.3.2 importer' }).waitFor()
+      assert.match(await info.innerText(), /pinned v2\.3\.2 importer/)
+      assert.equal(await page.getByTestId('v2-setup-checks').count(), 0)
+    } finally { await browser?.close(); await app.close() }
+  })
 
   test(name + ': packaged reload keeps unknown and empty migration or recovery notices quiet', { skip: process.env.DUMB_TEST_BUILT !== '1', timeout: 90000 }, async () => {
     const app = await fixture('fresh'); app.state.bootstrap = true; app.state.generation = '2'
@@ -3069,6 +3159,162 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
       await heading.filter({ hasText: 'Database operation completed' }).waitFor()
       assert.equal(app.state.calls.filter(call => call.path.endsWith('/postgres/cutover')).length, 1)
     } finally { await browser?.close(); await app.close() }
+  })
+
+  test(name + ': PG protection requires separate consent for this exact review and never replays a stop', { timeout: 60000 }, async () => {
+    const app = await fixture('postgres')
+    app.state.syncing = true
+    app.state.pgJob = { job_id: 'pg-review', operation: 'infinidysk_v2_postgres', status: 'syncing', stage: 'syncing' }
+    app.state.pgDefer = {} // Older backend: no override contract.
+    const cutovers = () => app.state.calls.filter(call => call.path.endsWith('/postgres/cutover'))
+    const safe = { job_id: 'pg-review', confirmation: 'SWITCH TO POSTGRESQL', acknowledge_backup: true, acknowledge_destructive_target: true }
+    let opened, browser
+    try {
+      const viewport = { width: 390, height: 844 }
+      let page
+      if (process.env.DUMB_TEST_BUILT === '1') {
+        app.state.bootstrap = true
+        opened = await openPackagedNoticePage(app, type)
+        page = opened.page
+        await page.setViewportSize(viewport)
+        await page.goto(opened.origin)
+        await page.getByTestId('v2-open-postgres').click()
+      } else {
+        browser = await type.launch({ headless: true })
+        page = await browser.newPage({ viewport })
+        await page.goto(app.origin + '/?postgres')
+      }
+      const consent = page.getByTestId('v2-pg-stop-consent')
+      const panel = page.getByTestId('v2-pg-protection')
+      const button = page.getByTestId('v2-pg-cutover')
+      const confirm = async () => {
+        await page.getByTestId('v2-pg-backup').check()
+        await page.getByTestId('v2-pg-target-ack').check()
+        await page.getByTestId('v2-pg-action-confirmation').fill(safe.confirmation)
+        await button.click()
+      }
+      await button.waitFor()
+      assert.match(await page.getByTestId('v2-job-next').innerText(), /Switch here in DUMB/)
+      await confirm()
+      await panel.filter({ hasText: 'Waiting alone will not switch' }).waitFor()
+      assert.equal(await consent.count(), 0)
+      assert.deepEqual(cutovers()[0].body, safe)
+      const review = { protocol: 1, job_id: 'pg-review', blocked: true, allow_stop_now: true, review_id: 'review-one',
+        media_servers: [{ key: 'silo', state: 'unknown', reason: 'not-for-display' }, { key: 'plex', state: 'busy' }] }
+      app.state.pgDefer = { review, detail: 'not-for-display' }
+      await confirm(); await consent.waitFor()
+      assert.match(await panel.innerText(), /Silo: Activity unknown/)
+      assert.match(await panel.innerText(), /Plex: Busy/)
+      assert.doesNotMatch(await page.locator('body').innerText(), /not-for-display|review-one/)
+      assert.equal(await consent.isChecked(), false)
+      await consent.check()
+      assert.equal(await button.isDisabled(), true)
+      await page.getByRole('button', { name: 'Close InfiniDysk 2 database conversion' }).click()
+      if (opened) await page.getByTestId('v2-open-postgres').click()
+      else await page.evaluate(() => window.fixtureOpen())
+      await consent.waitFor()
+      assert.equal(await consent.isChecked(), false)
+      await consent.check()
+      app.state.pgProtection = { ...review, review_id: 'review-two', media_servers: [{ key: 'silo', state: 'busy' }] }
+      await page.getByTestId('v2-pg-refresh-status').click()
+      await panel.filter({ hasText: 'Silo: Busy' }).waitFor()
+      assert.equal(await consent.isChecked(), false)
+      assert.equal(await button.innerText(), 'Switch to PostgreSQL')
+      assert.equal(cutovers().length, 2)
+      await confirm(); await panel.filter({ hasText: 'Silo: Activity unknown' }).waitFor()
+      assert.deepEqual(cutovers()[2].body, safe, 'Default retry never carries an override')
+      await consent.check()
+      assert.match(await button.innerText(), /Stop servers and switch/)
+      app.state.pgDefer = null
+      await confirm()
+      await page.getByTestId('v2-job-heading').filter({ hasText: 'Database operation completed' }).waitFor()
+      assert.deepEqual(cutovers().map(call => call.body), [safe, safe, safe, { ...safe, protection_override: 'stop_now', protection_review_id: 'review-one' }])
+      assert.doesNotMatch(await page.evaluate(() => JSON.stringify(sessionStorage)), /review-one|review-two|stop_now/)
+      assert.equal(await panel.count(), 0)
+    } finally { await opened?.close(); await browser?.close(); await app.close() }
+  })
+
+  test(name + ': a late cutover rejection cannot overwrite a reopened panel or its next preview', { timeout: 60000 }, async () => {
+    const app = await fixture('postgres')
+    app.state.syncing = true
+    app.state.pgJob = { job_id: 'pg-late', operation: 'infinidysk_v2_postgres', status: 'syncing', stage: 'syncing' }
+    let browser, release
+    try {
+      browser = await type.launch({ headless: true })
+      const page = await browser.newPage()
+      await page.goto(app.origin + '/?postgres')
+      const submitAndClose = async () => {
+        app.state.pgCutoverGate = new Promise(resolve => { release = resolve })
+        await page.getByTestId('v2-pg-backup').check()
+        await page.getByTestId('v2-pg-target-ack').check()
+        await page.getByTestId('v2-pg-action-confirmation').fill('SWITCH TO POSTGRESQL')
+        const sent = page.waitForRequest(request => request.url().endsWith('/postgres/cutover'))
+        await page.getByTestId('v2-pg-cutover').click(); await sent
+        await page.getByRole('button', { name: 'Close InfiniDysk 2 database conversion' }).click()
+      }
+      app.state.pgDefer = {}
+      await submitAndClose()
+      await page.evaluate(() => window.fixtureOpen())
+      await page.getByTestId('v2-postgres-panel').waitFor()
+      release()
+      await page.getByTestId('v2-pg-cutover').waitFor()
+      assert.equal(await page.getByTestId('v2-pg-protection').count(), 0, 'The old panel does not own a deferred decision here')
+
+      await submitAndClose()
+      app.state.pgCutoverFailure = 'Previous session refused the switch.'
+      app.state.pgJob = null; app.state.syncing = false
+      await page.evaluate(() => { window.fixtureReset(); window.fixtureOpen() })
+      await page.getByTestId('v2-pg-preview').click()
+      await page.getByTestId('v2-review').waitFor()
+      await page.getByTestId('v2-pg-confirmation').fill('COPY TO NEW POSTGRESQL DATABASE')
+      await page.getByTestId('v2-pg-backup').check()
+      const oldResponse = page.waitForResponse(response => response.url().endsWith('/postgres/cutover') && response.status() === 409)
+      release(); await oldResponse
+      await page.evaluate(() => window.fixtureRefreshSettled())
+      assert.equal(await page.getByRole('alert').count(), 0)
+      assert.equal(await page.getByTestId('v2-pg-confirmation').inputValue(), 'COPY TO NEW POSTGRESQL DATABASE')
+      assert.equal(await page.getByTestId('v2-pg-backup').isChecked(), true)
+      assert.equal(app.state.calls.filter(call => call.path.endsWith('/postgres/cutover')).length, 2)
+      assert.equal(app.state.calls.some(call => call.path.endsWith('/postgres/start')), false)
+    } finally { release?.(); await browser?.close(); await app.close() }
+  })
+
+  test(name + ': PG recovery shows evidence without phantom actions and distinguishes a verified external switch', { timeout: 60000 }, async () => {
+    const app = await fixture('postgres')
+    app.state.bootstrap = true
+    app.state.pgProvider = 'postgres'
+    app.state.pgJob = { job_id: 'pg-external', operation: 'infinidysk_v2_postgres', status: 'recovery_required',
+      recovery_required: true, stage: 'syncing', message: 'Native transfer disappeared; inspect retained evidence before continuing.' }
+    let opened, browser
+    try {
+      let page
+      if (process.env.DUMB_TEST_BUILT === '1') {
+        opened = await openPackagedNoticePage(app, type)
+        page = opened.page
+        await page.goto(opened.origin)
+        await page.getByTestId('v2-open-postgres').click()
+      } else {
+        browser = await type.launch({ headless: true })
+        page = await browser.newPage()
+        await page.goto(app.origin + '/?postgres')
+      }
+      const heading = page.getByTestId('v2-job-heading')
+      const panel = page.getByTestId('v2-postgres-panel')
+      await heading.filter({ hasText: 'PostgreSQL needs verification' }).waitFor()
+      assert.match(await panel.innerText(), /Keep DUMB running/)
+      assert.doesNotMatch(await panel.innerText(), /waiting for an explicit|available backend recovery action|choose a new database/i)
+      assert.equal(await panel.locator('input').count(), 0)
+      await page.getByTestId('v2-job-details').locator('summary').click()
+      assert.match(await panel.innerText(), /Native transfer disappeared/)
+      app.state.pgJob = { ...app.state.pgJob, status: 'completed', stage: 'completed', recovery_required: false,
+        external_cutover: true, can_rollback: false, message: 'PostgreSQL verified.' }
+      await page.getByTestId('v2-pg-refresh-status').click()
+      await heading.filter({ hasText: 'PostgreSQL switch verified' }).waitFor()
+      assert.match(await panel.innerText(), /rollback is not available/)
+      assert.equal(await page.getByTestId('v2-pg-rollback').count(), 0)
+      assert.equal(await panel.locator('input').count(), 0)
+      assert.equal(app.state.calls.some(call => call.method !== 'GET' && call.path.includes('/infinidysk-v2/')), false)
+    } finally { await opened?.close(); await browser?.close(); await app.close() }
   })
 
   test(`${name}: PG snapshot restarts keep real counts and suppress unreliable or stale estimates`, { timeout: 60000 }, async () => {

@@ -75,14 +75,17 @@ const fixture = async () => {
   server.listen(0, '127.0.0.1'); await once(server, 'listening')
   return { state, origin: 'http://127.0.0.1:' + server.address().port, close: () => new Promise(resolve => { server.close(resolve); server.closeAllConnections() }) }
 }
+const openPage = async (context, app) => {
+  const page = await context.newPage()
+  await page.route('**/*', route => new URL(route.request().url()).origin === app.origin ? route.continue() : route.abort())
+  await page.goto(app.origin)
+  await page.getByTestId('backup-storage-current-default').waitFor()
+  return page
+}
 const open = async (type, app) => {
   const browser = await type.launch({ headless: true })
   try {
-    const page = await browser.newPage()
-    await page.route('**/*', route => new URL(route.request().url()).origin === app.origin ? route.continue() : route.abort())
-    await page.goto(app.origin)
-    await page.getByTestId('backup-storage-current-default').waitFor()
-    return { browser, page }
+    return { browser, page: await openPage(browser, app) }
   } catch (error) { await browser.close(); throw error }
 }
 
@@ -129,12 +132,16 @@ for (const [name, type] of [['Chromium', chromium], ['Firefox', firefox]]) {
     } finally { await browser?.close(); await app.close() }
   })
 
-  test(name + ': pending storage responses cannot revive authority after support withdrawal', { timeout: 60000 }, async () => {
+  test(name + ': pending storage responses cannot revive authority after support withdrawal', { timeout: 60000 }, async t => {
+    // Keep storage and network state isolated without four cold browser starts.
+    const browser = await type.launch({ headless: true })
+    t.after(() => browser.close())
     for (const operation of ['equivalent_preview', 'preview', 'save', 'default']) {
       const kind = operation === 'equivalent_preview' ? 'preview' : operation
-      const app = await fixture(); let browser; let release
+      const app = await fixture(); let context; let release
       try {
-        const opened = await open(type, app); browser = opened.browser; const page = opened.page
+        context = await browser.newContext()
+        const page = await openPage(context, app)
         const instance = await page.evaluate(() => globalThis.fixtureStorageInstance())
         await page.getByText('Register a backup destination', { exact: true }).click()
         await page.getByTestId('backup-storage-id').fill('pending_draft')
@@ -170,7 +177,10 @@ for (const [name, type] of [['Chromium', chromium], ['Firefox', firefox]]) {
         assert.equal(app.state.calls.filter(call => call.method !== 'GET' && !call.path.endsWith('/preview')).length, kind === 'preview' ? 0 : 1, 'No write is retried automatically')
         await page.getByTestId('backup-storage-preview').click()
         await page.waitForFunction(() => !document.querySelector('[data-testid="backup-storage-register"]').disabled)
-      } finally { release?.(); await browser?.close(); await app.close() }
+      } finally {
+        release?.()
+        try { await context?.close() } finally { await app.close() }
+      }
     }
   })
 

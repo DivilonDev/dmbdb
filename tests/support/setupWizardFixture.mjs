@@ -12,7 +12,10 @@ const record = (method, payload) => globalThis.__setupWizardRequests.push({ meth
 const run = () => structuredClone(input.run)
 export default () => ({
   configService: {
-    async getConfig() { return {} },
+    async getConfig() {
+      if (input.configUnavailable) throw new Error('Config unavailable')
+      return structuredClone(input.config || {})
+    },
     async getServiceUiStatus() { return { enabled: !input.requireServiceUi, services: [] } },
     async setOnboardingComplete() { record('complete'); if (input.rejectOnboardingComplete) throw { response: { status: 503 } }; input.onboardingComplete = true; return {} },
     async getOnboardingStatus() { return true },
@@ -41,8 +44,8 @@ export default () => ({
       return plan
     },
     async startSetupRun(payload) { record('start', payload); return run() },
-    async getSetupRun(id) { record('get', id); if (input.setupReadDelay) await new Promise(resolve => setTimeout(resolve, input.setupReadDelay)); return run() },
-    async getLatestSetupRun() { record('latest'); if (input.setupReadDelay) await new Promise(resolve => setTimeout(resolve, input.setupReadDelay)); return run() },
+    async getSetupRun(id) { record('get', id); if (input.setupReadGate) await input.setupReadGate(); return run() },
+    async getLatestSetupRun() { record('latest'); if (input.setupReadGate) await input.setupReadGate(); return run() },
     async applySetupAction(id, action, values) {
       record('action', { id, action, values })
       if (input.actionDelay) await new Promise(resolve => setTimeout(resolve, input.actionDelay))

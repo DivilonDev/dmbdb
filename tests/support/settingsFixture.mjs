@@ -27,7 +27,7 @@ const capabilities = { media_library_protection: true, media_library_protection_
 const calls = [];
 globalThis.settingsBackend = {
  processService: {
-  getCapabilities: async () => capabilities,
+  getCapabilities: async () => { if (window.__settingsCapabilitiesUnavailable) throw new Error('Capabilities unavailable'); return capabilities },
   getUpdateNotices: async () => ({ available: [{ id: 'stale', process_name: 'DUMB Frontend', current_version: '1.90.0', available_version: 'v1.91.0' }] }),
   getMediaProtectionPolicy: async name => { calls.push({kind:'policy',name}); return { enabled:true, protected_mounts:[] } },
   getMediaProtectionStatus: async name => { calls.push({kind:'protection-status',name}); return {enabled:true,active:[]} },

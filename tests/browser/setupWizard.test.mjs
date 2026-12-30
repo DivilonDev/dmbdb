@@ -75,6 +75,148 @@ const nativeInput = (installed = false) => {
 }
 
 for (const [name, browserType] of [['chromium', chromium], ['firefox', firefox]]) {
+  test(name + ': Chaptarr only plans explicit book connections and returns to manual from review', { timeout: 90000 }, async () => {
+    const input = makeInput()
+    input.coreCatalog = [{ key: 'decypharr', name: 'Decypharr', service_options: {}, dependencies: [], debrid_providers: [] }]
+    input.coreServices = [{ name: 'decypharr' }]
+    input.config = { infinidysk: { enabled: true } }
+    input.optionalServices = ['chaptarr']
+    input.optionalCatalog = [{
+      key: 'chaptarr', name: 'Chaptarr',
+      service_options: {
+        core_service: '', audiobook_category: 'chaptarr', ebook_category: 'chaptarr-ebooks',
+        audiobook_root: '', ebook_root: '', use_prowlarr: false, use_audiobookshelf: false,
+      },
+      service_option_choices: { core_service: [
+        { value: '', label: 'Manual configuration' }, { value: 'decypharr', label: 'Decypharr' },
+        { value: 'infinidysk', label: 'InfiniDysk' }, { value: 'altmount', label: 'AltMount' },
+      ] },
+    }]
+    input.plan = { plan_id: 'books', actions: [], services: [{ id: 'chaptarr', name: 'Chaptarr', selected: true }], arrangement_schema: { fields: [] } }
+    const { browser, page, errors } = await open(browserType, input)
+    try {
+      const next = page.getByRole('button', { name: 'Next', exact: true })
+      const core = page.getByRole('combobox', { name: 'Chaptarr core service' })
+      const audio = page.getByLabel('Audiobook category', { exact: true })
+      await page.evaluate(() => setupWizard.jump('companions'))
+      await page.getByText('Chaptarr starts in manual mode').waitFor()
+      await next.click()
+      assert.equal(await core.inputValue(), '')
+      assert.equal(await core.locator('option:enabled').count(), 3)
+      assert.equal(await audio.count(), 0)
+      assert.equal(await page.getByText('Core service routing:', { exact: true }).count(), 0)
+      await core.selectOption('decypharr')
+      await page.getByLabel('Set up Audiobookshelf').check()
+      await page.getByText('DUMB reuses the Audiobookshelf setup key', { exact: false }).waitFor()
+      await page.evaluate(() => setupWizard.jump('services'))
+      const downloader = page.getByRole('checkbox', { name: 'Decypharr', exact: true })
+      await downloader.uncheck()
+      await downloader.check()
+      await page.evaluate(() => setupWizard.jump('options:chaptarr'))
+      assert.equal(await core.inputValue(), '')
+      assert.equal(await audio.count(), 0)
+      await core.selectOption('infinidysk')
+      await page.getByText('create one mixed book library', { exact: false }).waitFor()
+      assert.equal(await audio.inputValue(), 'chaptarr')
+      assert.equal(await page.getByLabel('Ebook category', { exact: true }).inputValue(), 'chaptarr-ebooks')
+      await audio.fill('Chaptarr-Ebooks')
+      await page.getByText('Choose different download categories', { exact: false }).waitFor()
+      assert.equal(await next.isDisabled(), true)
+      await audio.fill('spoken')
+      await page.getByLabel('Audiobook root (optional)').fill('/books')
+      await page.getByLabel('Ebook root (optional)').fill('/books')
+      await page.getByLabel('Set up Prowlarr').check()
+      await page.getByText('Choose Chaptarr in the intended Prowlarr', { exact: false }).waitFor()
+      await next.click()
+      await page.getByRole('button', { name: 'Review setup' }).click()
+      await page.getByText('Core service: InfiniDysk').waitFor()
+      const options = (await snapshot(page)).requests.filter(row => row.method === 'plan').at(-1).payload.optional_service_options.chaptarr
+      assert.deepEqual(options, {
+        core_service: 'infinidysk', audiobook_category: 'spoken', ebook_category: 'chaptarr-ebooks',
+        audiobook_root: '/books', ebook_root: '/books', use_prowlarr: true, use_audiobookshelf: false,
+      })
+      await page.getByRole('button', { name: 'Edit Chaptarr options' }).click()
+      assert.equal(await core.inputValue(), 'infinidysk')
+      await core.selectOption('')
+      assert.equal(await audio.count(), 0)
+      await next.click()
+      await page.getByRole('button', { name: 'Review setup' }).click()
+      await page.getByText('Manual configuration. DUMB will not set up book downloads', { exact: false }).waitFor()
+      await page.getByRole('button', { name: 'Start services' }).click()
+      await page.waitForFunction(() => setupWizard.snapshot().requests.some(request => request.method === 'start'))
+      const requests = (await snapshot(page)).requests
+      assert.deepEqual(requests.filter(row => row.method === 'plan').at(-1).payload.optional_service_options.chaptarr, { core_service: '' })
+      assert.equal(requests.some(row => ['legacy-start', 'action'].includes(row.method)), false)
+      assert.deepEqual(errors, [])
+    } finally { await browser.close() }
+  })
+
+  test(name + ': existing Chaptarr offers connection review only on a supporting backend', { timeout: 90000 }, async () => {
+    for (const supported of [false, true]) {
+      const input = makeInput()
+      input.coreServices = []
+      input.config = { decypharr: { enabled: true }, chaptarr: {
+        enabled: true, core_service: 'decypharr', port: 8890, audiobook_category: 'spoken', ebook_category: 'print',
+        audiobook_root: '/books', ebook_root: '/books', use_prowlarr: false, use_audiobookshelf: false,
+      } }
+      input.optionalCatalog = [{
+        key: 'chaptarr', name: 'Chaptarr',
+        service_options: { port: 8789, ...(supported ? {
+          core_service: '', audiobook_category: 'chaptarr', ebook_category: 'chaptarr-ebooks',
+          audiobook_root: '', ebook_root: '', use_prowlarr: false, use_audiobookshelf: false,
+        } : {}) },
+        service_option_choices: supported ? { core_service: [{ value: 'decypharr', label: 'Decypharr' }] } : {},
+      }]
+      const { browser, page, errors } = await open(browserType, input)
+      try {
+        await page.evaluate(() => setupWizard.jump('companions'))
+        await page.getByRole('button', { name: 'Expand all', exact: true }).click()
+        const review = page.getByRole('checkbox', { name: 'Review Chaptarr connections' })
+        assert.equal(await review.count(), supported ? 1 : 0)
+        assert.deepEqual((await snapshot(page)).payload.optional_services, [])
+        if (!supported) continue
+        const next = page.getByRole('button', { name: 'Next', exact: true })
+        await review.check()
+        await next.click()
+        const core = page.getByRole('combobox', { name: 'Chaptarr core service' })
+        assert.equal(await core.inputValue(), 'choose')
+        assert.equal(await next.isDisabled(), true)
+        assert.equal(await page.getByText('port', { exact: true }).count(), 0)
+        await core.selectOption('decypharr')
+        assert.equal(await page.getByLabel('Audiobook category').inputValue(), 'spoken')
+        await page.getByLabel('Ebook category', { exact: true }).fill('books-new')
+        assert.deepEqual((await snapshot(page)).payload.optional_service_options.chaptarr, { core_service: 'decypharr', ebook_category: 'books-new' })
+        assert.deepEqual(errors, [])
+      } finally { await browser.close() }
+    }
+  })
+
+  test(name + ': a failed inventory cannot overwrite a saved Chaptarr route with the new-install default', { timeout: 90000 }, async () => {
+    const input = makeInput()
+    input.coreServices = []
+    input.configUnavailable = true
+    input.config = { chaptarr: { enabled: true, core_service: 'decypharr' }, decypharr: { enabled: true } }
+    input.optionalServices = ['chaptarr']
+    input.optionalCatalog = [{
+      key: 'chaptarr', name: 'Chaptarr', service_options: { core_service: '' },
+      service_option_choices: { core_service: [{ value: 'decypharr', label: 'Decypharr' }] },
+    }]
+    const { browser, page } = await open(browserType, input)
+    try {
+      await page.evaluate(() => setupWizard.jump('companions'))
+      await page.getByText('Chaptarr starts in manual mode').waitFor()
+      const next = page.getByRole('button', { name: 'Next', exact: true })
+      await next.click()
+      await page.getByText('DUMB could not confirm the current Chaptarr configuration', { exact: false }).waitFor()
+      assert.equal((await snapshot(page)).requests.some(row => ['plan', 'start', 'legacy-start'].includes(row.method)), false)
+      await page.evaluate(() => { window.__setupWizardInput.configUnavailable = false })
+      await next.click()
+      assert.equal(await page.getByRole('combobox', { name: 'Chaptarr core service' }).inputValue(), 'choose')
+      assert.equal(await next.isDisabled(), true)
+      assert.deepEqual((await snapshot(page)).payload.optional_service_options, {})
+    } finally { await browser.close() }
+  })
+
   test(name + ': native setup hands admitted FUSE choices to the guarded wizard without starting services', { timeout: 90000 }, async () => {
     const input = nativeInput()
     const { browser, page, errors } = await open(browserType, input)
