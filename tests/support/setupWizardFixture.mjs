@@ -12,7 +12,10 @@ const record = (method, payload) => globalThis.__setupWizardRequests.push({ meth
 const run = () => structuredClone(input.run)
 export default () => ({
   configService: {
-    async getConfig() { return {} },
+    async getConfig() {
+      if (input.configUnavailable) throw new Error('Config unavailable')
+      return structuredClone(input.config || {})
+    },
     async getServiceUiStatus() { return { enabled: !input.requireServiceUi, services: [] } },
     async setOnboardingComplete() { record('complete'); if (input.rejectOnboardingComplete) throw { response: { status: 503 } }; input.onboardingComplete = true; return {} },
     async getOnboardingStatus() { return true },
