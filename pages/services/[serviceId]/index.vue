@@ -30,7 +30,7 @@ import SelectComponent from "~/components/SelectComponent.vue"
 import { serviceTypeLP } from "~/helper/ServiceTypeLP.js"
 import { isCliDebridIdentity, resolveCliDebridProcessName, serviceDisplayName } from '~/helper/cliDebridIdentity.js'
 import { mergeProfilarrLogEntries } from '~/helper/attachedServiceLogsParser.js'
-import { extractRestartInfo } from "~/helper/restartInfo.js"
+import { extractRestartInfo, restartPressure, restartRecovery, serviceRestartEntry } from "~/helper/restartInfo.js"
 import { configFromUpdateResponse, configUpdateErrorText, normalizeJsonEditorValue } from '~/helper/configEditor.js'
 import WhisparrVersionPanel from '~/components/WhisparrVersionPanel.vue'
 import BackupStorageSelector from '~/components/BackupStorageSelector.vue'
@@ -2195,6 +2195,9 @@ const processConfigSaveBlocked = computed(() =>
   )
 )
 
+const recovery = computed(() => restartRecovery(restartInfo.value))
+const pressure = computed(() => restartPressure(restartInfo.value))
+
 const restartStats = computed(() => {
   const info = restartInfo.value
   if (!info || typeof info !== 'object') return null
@@ -2359,9 +2362,12 @@ const getConfig = async (processName) => {
 const refreshUpdateStatus = async () => {
   if (!updateSupported.value || !service.value?.process_name) return
   const processName = service.value.process_name
-  if (serviceUpdateOperationBusy(serviceUpdateOperationFor(serviceUpdateOperations.value, processName))) return
+  const previous = serviceUpdateOperationFor(serviceUpdateOperations.value, processName)
+  if (serviceUpdateOperationBusy(previous)) return
   try {
     const response = await processService.getUpdateStatus(processName)
+    // A manual check or install may have superseded this initial status read.
+    if (previous !== serviceUpdateOperationFor(serviceUpdateOperations.value, processName)) return
     const refreshedStatus = response?.update_status
     if (refreshedStatus && typeof refreshedStatus === 'object') {
       updateStatus.value = refreshedStatus
@@ -2386,32 +2392,25 @@ const runUpdateCheck = async () => {
     started_at: startedAt,
     completed_at: null,
   })
+  let payload
   try {
-    const payload = await processService.runUpdateCheck(processName, true)
-    updateStatus.value = payload
-    setServiceUpdateOperation(processName, {
-      operation: 'idle',
-      progress: '',
-      update_status: payload,
-      error: '',
-      completed_at: Date.now(),
-    })
+    payload = await processService.runUpdateCheck(processName, true)
   } catch (error) {
-    const message = String(
-      error?.response?.data?.detail
-      || error?.response?.data?.message
-      || error?.message
-      || 'Failed to check for updates.'
-    )
-    updateError.value = message
-    setServiceUpdateOperation(processName, {
-      operation: 'error',
-      progress: '',
-      error: message,
-      completed_at: Date.now(),
-    })
+    payload = {
+      status: 'error',
+      message: error?.response?.data?.detail || error?.response?.data?.message || error?.message,
+    }
     console.error('Update check failed:', error)
   }
+  // The controller also reports version-check failures in a successful HTTP response.
+  const failed = !payload?.status || payload.status === 'error'
+  setServiceUpdateOperation(processName, {
+    operation: failed ? 'error' : 'idle',
+    progress: '',
+    update_status: payload?.status ? payload : { status: 'error' },
+    error: failed ? String(payload?.message || 'Failed to check for updates.') : '',
+    completed_at: Date.now(),
+  })
 }
 
 const executeUpdateInstall = async (allowOverride, target, protectionOverride) => {
@@ -5291,7 +5290,7 @@ const saveAutoRestartSettings = async (persist) => {
           autoRestartError.value = 'Service backoff seconds must be a comma-separated list of non-negative numbers.'
           return
         }
-        const entry = { process_name: serviceName, ...overrides }
+        const entry = serviceRestartEntry(serviceName, overrides, services[existingIndex])
         if (existingIndex >= 0) {
           services.splice(existingIndex, 1, entry)
         } else {
@@ -6362,6 +6361,15 @@ onMounted(async () => {
             <span v-if="geekModeEnabled && service?.config_key" class="dumb-badge font-mono !text-[10px]">
               {{ service.config_key }}:{{ service.process_name }}
             </span>
+          </div>
+          <div v-if="recovery || (restartEnabledDisplay && pressure)" class="flex flex-col gap-1 text-xs" data-testid="restart-status">
+            <div v-if="recovery" class="flex flex-wrap items-center gap-2">
+              <span class="dumb-badge" :class="recovery.state === 'recovered' ? 'dumb-badge--signal' : '!text-[color:var(--app-warning)]'" role="status">{{ recovery.label }}</span>
+              <span v-if="recovery.reason">{{ recovery.reason }}</span>
+              <span v-if="recovery.nextCheck">Next check: {{ recovery.nextCheck }}</span>
+              <span v-if="recovery.deadline">Deadline: {{ recovery.deadline }}</span>
+            </div>
+            <span v-if="pressure" class="text-[color:var(--app-text-muted)]">{{ pressure }}</span>
           </div>
           <div v-if="restartEnabledDisplay === true" class="dumb-page-description flex flex-wrap items-center gap-2 text-xs">
             <span

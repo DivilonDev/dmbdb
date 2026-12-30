@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { createInfiniDyskV2Controller, initialInfiniDyskV2State } from '../helper/infinidyskV2Controller.js'
 import { infinidyskV2PostgresProgress, infinidyskV2PostgresCutoverReady as ready } from '../helper/infinidyskV2PostgresProgress.js'
 import { infinidyskV2JobPresentation as present } from '../helper/infinidyskV2Presentation.js'
+import { postgresProtectionReview, postgresCutoverRequestAllowed } from '../helper/infinidyskV2PostgresProtection.js'
 
 const capabilities = { api_version: '2.24.0', infinidysk_v2: true, infinidysk_v2_migration: true, infinidysk_v2_migration_protocol: 1, infinidysk_v2_postgres: true }
 const tick = () => new Promise(resolve => setImmediate(resolve))
@@ -195,4 +196,62 @@ test('the next measured phase starts with its own restart history and counters',
       estimate_reliable: true, restarts: 0, rate_per_second: 5, eta_seconds: 180 } }, { confirmed: true, now: 100000 })
   assert.equal(result.unit, 'bytes'); assert.equal(result.done, 100); assert.equal(result.restarts, 0)
   assert.equal(result.rate, 5); assert.equal(result.remainingSeconds, 180)
+})
+
+const syncingJob = { ...job, status: 'syncing', stage: 'syncing' }
+const protection = { protocol: 1, job_id: job.job_id, blocked: true, allow_stop_now: true, review_id: 'safe-review-id',
+  media_servers: [{ key: 'silo', state: 'unknown' }, { key: 'plex', state: 'idle' }] }
+const protectedStatus = { protocol: 1, ready: true, provider: 'sqlite', job: syncingJob, actions: { cutover: true },
+  protection, confirmation_texts: { cutover: 'SWITCH TO POSTGRESQL' } }
+const switchRequest = { job_id: job.job_id, confirmation: protectedStatus.confirmation_texts.cutover, acknowledge_backup: true, acknowledge_destructive_target: true }
+
+test('protection projects only known server and activity values from one complete review', () => {
+  const review = overrides => postgresProtectionReview({ ...protectedStatus, protection: { ...protection, ...overrides } }, syncingJob)
+  assert.ok(review({}).consentKey)
+  for (const change of [
+    { job_id: 'other' }, { blocked: 'true' }, { protocol: 2 }, { media_servers: null }, { media_servers: [] },
+    { media_servers: [{ key: 'plex', state: 'busy' }, { key: 'plex', state: 'idle' }] },
+    { media_servers: [{ key: 'constructor', state: 'busy' }] }, { media_servers: [{ key: 'silo', state: 'toString' }] },
+    { media_servers: [{ key: 'silo', state: 'unknown' }, null] },
+  ]) assert.equal(review(change), null)
+  for (const change of [
+    { review_id: null }, { review_id: 'unexpected value' }, { allow_stop_now: 'true' }, { allow_stop_now: false },
+    { media_servers: [{ key: 'emby', state: 'idle' }] }, { media_servers: [{ key: 'jellyfin', state: 'stop_failed' }] },
+  ]) assert.equal(review(change).consentKey, null)
+  const failure = review({ media_servers: [{ key: 'jellyfin', state: 'stop_failed', reason: 'private details' }] })
+  assert.match(failure.entries[0].activity, /Could not stop/)
+  assert.doesNotMatch(JSON.stringify(failure), /private details/)
+})
+
+test('cutover admits safe retries without a review but requires exact consent and fresh status to interrupt', () => {
+  const state = { postgres: protectedStatus, postgresJob: syncingJob, postgresStatusConfirmed: true, postgresObservedAt: Date.now() }
+  const consent = postgresProtectionReview(protectedStatus, syncingJob).consentKey
+  const stop = { ...switchRequest, protection_override: 'stop_now', protection_review_id: protection.review_id }
+  const allowed = (payload, key, changes) => postgresCutoverRequestAllowed({ ...state, ...changes }, true, payload, key)
+  assert.equal(allowed(switchRequest), true)
+  assert.equal(allowed(switchRequest, undefined, { postgres: { ...protectedStatus, protection: undefined } }), true)
+  assert.equal(allowed(stop, consent), true)
+  assert.equal(allowed(stop), false)
+  assert.equal(allowed(stop, consent, { postgresObservedAt: Date.now() - 31000 }), false)
+  assert.equal(allowed(stop, consent, { postgresStatusConfirmed: false }), false)
+  for (const change of [
+    { protection_override: 'keep_running' }, { protection_review_id: 'old' }, { job_id: 'other' },
+    { confirmation: 'different' }, { acknowledge_backup: false }, { acknowledge_destructive_target: 'true' },
+  ]) assert.equal(allowed({ ...stop, ...change }, consent), false)
+})
+
+test('a refresh replacing the reviewed servers while cutover is queued prevents the stop POST', async () => {
+  let calls = 0
+  const app = fixture({ postgresStatus: async () => protectedStatus, postgresCutover: async () => { calls++ } })
+  await app.refresh()
+  const gate = deferred()
+  app.repository.postgresStatus = () => gate.promise
+  const refreshing = app.refresh({ force: true })
+  const consentKey = postgresProtectionReview(protectedStatus, syncingJob).consentKey
+  const switching = app.mutate('postgres', 'postgresCutover', { ...switchRequest, protection_override: 'stop_now', protection_review_id: protection.review_id }, { consentKey })
+  gate.resolve({ ...protectedStatus, protection: { ...protection, media_servers: [{ key: 'plex', state: 'busy' }] } })
+  await refreshing
+  await assert.rejects(switching, /protection review changed/)
+  assert.equal(calls, 0)
+  assert.doesNotMatch(app.storage.data, /safe-review-id|stop_now/)
 })

@@ -78,6 +78,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (pollTimer !== null) window.clearInterval(pollTimer)
   pollTimer = null
+  services.clearSession()
 })
 </script>
 

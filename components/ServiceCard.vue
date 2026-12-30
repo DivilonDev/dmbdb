@@ -5,7 +5,7 @@ import useService from "~/services/useService.js";
 import { useStatusStore } from "~/stores/status.js";
 import {PROCESS_STATUS, SERVICE_ACTIONS} from "~/constants/enums.js";
 import {performServiceAction} from "~/composables/serviceActions.js";
-import { extractRestartInfo } from "~/helper/restartInfo.js";
+import { extractRestartInfo, restartRecovery } from "~/helper/restartInfo.js";
 import { useConfigStore } from "~/stores/config.js";
 import { serviceBrandUrl, serviceSymbol, serviceSymbolColor } from '~/helper/serviceBrands.js'
 import { serviceDisplayName } from '~/helper/cliDebridIdentity.js'
@@ -63,6 +63,10 @@ const displayHealthLabel = computed(() => serviceHealthLabel(displayHealthStatus
 const displayHealthReason = computed(() => liveField('health_reason', healthReason.value))
 const displayHealthDetails = computed(() => liveField('health_details', healthDetails.value))
 const displayRestart = computed(() => liveField('restart', restartInfo.value))
+const activeRecovery = computed(() => {
+  const recovery = restartRecovery(displayRestart.value)
+  return recovery?.state === 'recovered' ? null : recovery
+})
 const normalizeName = (value) => String(value || '')
   .toLowerCase()
   .replace(/[^a-z0-9]+/g, '')
@@ -152,7 +156,7 @@ const updateAvailableLabel = computed(() => {
 })
 const serviceOpenLabel = computed(() => {
   const base = `Open ${serviceName.value}; status ${displayStatus.value}; health ${displayHealthLabel.value}`
-  return showUpdateAction.value ? `${base}; ${updateAvailableLabel.value}` : base
+  return [base, activeRecovery.value?.label, showUpdateAction.value && updateAvailableLabel.value].filter(Boolean).join('; ')
 })
 
 const pickRestartStat = (stats, keys) => {
@@ -401,6 +405,14 @@ watch(() => props.process?.process_name, () => {
           :data-health-status="displayHealthStatus || 'unknown'"
         >
           Health: {{ displayHealthLabel }}
+        </span>
+        <span
+          v-if="activeRecovery"
+          class="service-tile__badge !text-[color:var(--dashboard-warm)]"
+          :data-recovery-state="activeRecovery.state"
+          :title="activeRecovery.reason"
+        >
+          {{ activeRecovery.label }}
         </span>
         <span
           v-if="!expanded && showRestartBadge && restartCount > 0"

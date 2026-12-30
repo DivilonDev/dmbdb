@@ -1586,7 +1586,35 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
       const opened = await openBrowser(type, app.origin)
       browser = opened.browser
       const { page, errors } = opened
+      const desktop = page.viewportSize()
+      await page.setViewportSize({ width: 390, height: 700 })
       await page.goto(app.origin + '/')
+      // The cards are lazy-loaded. Visit each one rather than relying on the
+      // browser's preload margin or a second copy of the logo in the sidebar.
+      const cardLogos = new Set()
+      for (const service of ['DUMB API', ...brands]) {
+        const selector = `[data-service-name="${service}"] .service-tile__identity img`
+        const image = page.locator(selector)
+        await image.scrollIntoViewIfNeeded()
+        // Firefox can reject decode() before a lazy request has started.
+        await page.waitForFunction(selector => {
+          const img = document.querySelector(selector)
+          return img?.complete && img.naturalWidth > 0
+        }, selector)
+        const src = await image.evaluate(async img => {
+          await img.decode()
+          return img.currentSrc
+        })
+        const logo = new URL(src)
+        assert.equal(logo.origin, app.origin, service)
+        if (service === 'DUMB API') assert.equal(logo.pathname, '/images/dumb-logo.png')
+        else {
+          assert.ok(logo.pathname.startsWith('/images/service-logos/'), service)
+          cardLogos.add(logo.pathname)
+        }
+      }
+      assert.equal(cardLogos.size, brands.length)
+      await page.setViewportSize(desktop)
       await page.waitForFunction(() => {
         const logos = [...document.images].filter(img => img.getAttribute('src')?.startsWith('/images/service-logos/') && img.naturalWidth)
         const apiLogo = document.querySelector('.service-tile__identity img[src="/images/dumb-logo.png"]')
@@ -1606,7 +1634,11 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
       const notices = page.locator('[data-in-app-notices]:visible')
       for (const button of await nav.getByRole('button').all()) {
         await button.click()
-        await page.waitForFunction(() => document.activeElement?.matches('.settings-section-toggle'))
+        await button.and(nav.locator('[aria-current="page"]')).waitFor()
+        await page.waitForFunction(() => {
+          const target = document.getElementById(location.hash.slice(1))
+          return document.activeElement === target?.querySelector('.settings-section-toggle[aria-expanded="true"]')
+        })
         assert.equal(await notices.count(), /Notifications/.test(await button.innerText()) ? 1 : 0)
       }
       await page.getByLabel('Find a setting').fill('icon attribution')

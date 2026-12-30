@@ -140,6 +140,8 @@ in `package.json`. This minimum covers the locked Nuxt install/build requirement
 dmbdb is licensed under the
 [GNU General Public License version 3](LICENSE).
 
+Originally created by [nicocapalbo](https://github.com/nicocapalbo).
+
 ## Project links
 
 - [DUMB repository](https://github.com/I-am-PUID-0/DUMB)

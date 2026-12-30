@@ -85,6 +85,13 @@ export const useExternalArrServicesStore = defineStore('externalArrServices', {
   }),
 
   actions: {
+    clearSession() {
+      // Invalidate pending reads and disconnects before another user mounts.
+      const next = this.requestId + 1
+      this.$reset()
+      this.requestId = next
+    },
+
     async refresh() {
       if (this.loading || this.disconnectingId || this.supported === false) return this.services
       const requestId = this.requestId + 1
@@ -134,17 +141,19 @@ export const useExternalArrServicesStore = defineStore('externalArrServices', {
     async disconnect(id) {
       const service = this.services.find(item => item.id === id)
       if (!service || this.loading || this.disconnectingId) return false
+      const requestId = this.requestId
       this.disconnectingId = service.id
       this.disconnectErrorId = ''
       try {
         await processRepository().disconnectExternalArrService(service.stable_id)
+        if (requestId !== this.requestId) return false
         this.services = this.services.filter(item => item.id !== service.id)
         return true
       } catch {
-        this.disconnectErrorId = service.id
+        if (requestId === this.requestId) this.disconnectErrorId = service.id
         return false
       } finally {
-        this.disconnectingId = ''
+        if (requestId === this.requestId) this.disconnectingId = ''
       }
     },
   },
