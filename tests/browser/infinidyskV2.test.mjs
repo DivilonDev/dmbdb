@@ -102,7 +102,7 @@ const fixture = async (scenario = 'major') => {
     if (state.omitQueuedDownloads) state.plan += '-omit-queue'
     const sourceQueue = state.queueCount === undefined ? undefined : { policy: state.omitQueuedDownloads ? 'omit_from_v2' : 'require_empty', observed_count: state.queueCount, observed_at: state.queueCount === null ? null : Math.floor(Date.now() / 1000), observation: state.queueCount === null ? 'unavailable' : 'live', omitted_count: null, source_queue_preserved: true }
     const previewBlockers = [...(state.previewBlockers || []), ...(sourceQueue?.observed_count > 0 && !state.omitQueuedDownloads ? ['The source queue contains ' + sourceQueue.observed_count + ' queued downloads. Finish them or explicitly continue without queued downloads.'] : [])]
-    return { protocol: 1, ready: !previewBlockers.length, preview_token: 'private-fixture-preview', plan_fingerprint: state.plan, source_queue: sourceQueue, expires_at: state.previewExpiry ?? Math.floor(Date.now() / 1000) + 300, confirmation_text: body.mode === 'fresh' ? 'INSTALL INFINIDYSK V2' : 'MIGRATE INFINIDYSK TO V2', current: { mount_backend: 'rclone', mount_path: '/mnt/debrid/infinidysk' }, target: { mount_backend: body.mount_backend, mount_path: '/mnt/debrid/infinidysk', compatibility_auth_policy: state.targetAuthPolicy }, inventory: { symlinks: 25, consumers: ['arr', 'media'] }, capacity: state.capacity, backup_storage: body.backup_destination_id ? { mode: 'cold_archive', name: 'Example archive', path: '/mnt/backups', control_state_local: true, candidate_local: true, backups_retained: true } : undefined, source_storage: body.reclaim_source_space && !state.dropSourceStorage ? { mode: 'archive_recovery', reclaim_source_space: true, rollback_requires_archive: true, ...(body.offload_legacy_blobs && !state.dropOffloadEcho ? { offload_legacy_blobs: true } : {}) } : undefined, blockers: previewBlockers, warnings: state.previewWarnings || ['Fixture independent backup warning'], checks: [{ label: 'Fixture source review', passed: !(state.previewBlockers || []).length }], required_acknowledgements: ['backup', 'downtime', 'beta', 'oidc_policy', 'downstream', ...(body.reclaim_source_space ? ['archive_recovery'] : []), ...(body.offload_legacy_blobs ? ['external_blob_staging'] : [])], rehearsal_required: body.mode !== 'fresh' }
+    return { protocol: 1, ready: !previewBlockers.length, preview_token: 'private-fixture-preview', plan_fingerprint: state.plan, source_queue: sourceQueue, expires_at: state.previewExpiry ?? Math.floor(Date.now() / 1000) + 300, confirmation_text: body.mode === 'fresh' ? 'INSTALL INFINIDYSK V2' : 'MIGRATE INFINIDYSK TO V2', current: { mount_backend: 'rclone', mount_path: '/mnt/debrid/infinidysk' }, target: { mount_backend: body.mount_backend, mount_path: '/mnt/debrid/infinidysk', compatibility_auth_policy: state.targetAuthPolicy, importer_version: state.previewImporter }, inventory: { symlinks: 25, consumers: ['arr', 'media'] }, capacity: state.capacity, backup_storage: body.backup_destination_id ? { mode: 'cold_archive', name: 'Example archive', path: '/mnt/backups', control_state_local: true, candidate_local: true, backups_retained: true } : undefined, source_storage: body.reclaim_source_space && !state.dropSourceStorage ? { mode: 'archive_recovery', reclaim_source_space: true, rollback_requires_archive: true, ...(body.offload_legacy_blobs && !state.dropOffloadEcho ? { offload_legacy_blobs: true } : {}) } : undefined, blockers: previewBlockers, warnings: state.previewWarnings || ['Fixture independent backup warning'], checks: [{ label: 'Fixture source review', passed: !(state.previewBlockers || []).length }], required_acknowledgements: ['backup', 'downtime', 'beta', 'oidc_policy', 'downstream', ...(body.reclaim_source_space ? ['archive_recovery'] : []), ...(body.offload_legacy_blobs ? ['external_blob_staging'] : [])], rehearsal_required: body.mode !== 'fresh' }
   }
   const server = http.createServer(async (req, res) => {
     if (/^\/(process|auth|config|logs|metrics|health)(?:[/?]|$)/.test(req.url)) req.url = `/api${req.url}`
@@ -177,7 +177,13 @@ const fixture = async (scenario = 'major') => {
     if (req.url === `${base}/status`) {
       await state.majorStatusGate
       if (state.majorStatusOffline) { res.statusCode = 503; return send({ detail: 'Migration status is temporarily unavailable.' }) }
-      return send({ protocol: 1, runtime_generation: state.generation, mode: state.majorMode || (scenario === 'fresh' ? 'fresh' : 'migrate'), current: { mount_backend: 'rclone', mount_path: '/mnt/debrid/infinidysk', compatibility_auth_policy: state.currentAuthPolicy }, supported_mount_backends: ['rclone', 'fuse'], eligibility: { ready: !(state.blockers || []).length, blockers: state.blockers || [] }, job: state.job, ...(state.capabilities.infinidysk_v2_async_preview === true ? { preview_task: state.previewTask || null } : {}) })
+      return send({ protocol: 1, importer_version: state.importerVersion, runtime_generation: state.generation, mode: state.majorMode || (scenario === 'fresh' ? 'fresh' : 'migrate'), current: { mount_backend: 'rclone', mount_path: '/mnt/debrid/infinidysk', compatibility_auth_policy: state.currentAuthPolicy }, supported_mount_backends: ['rclone', 'fuse'], eligibility: { ready: !(state.blockers || []).length, blockers: state.blockers || [] }, job: state.job, ...(state.capabilities.infinidysk_v2_async_preview === true ? { preview_task: state.previewTask || null } : {}) })
+    }
+    if (req.url === base + '/setup-checks' && req.method === 'GET') return send(state.setupChecks)
+    if (req.url === base + '/rclone-refresh' && req.method === 'POST') {
+      if (state.refreshRejected) { res.statusCode = 409; return send({ detail: 'private fixture details' }) }
+      state.setupChecks = { ...state.setupChecks, review: null, rclone_refresh: 'configured', restart_required: true }
+      return send(state.setupChecks)
     }
     if (req.url === base + '/preview') {
       await state.syncPreviewGate
@@ -460,6 +466,80 @@ const openPackagedNoticePage = async (app, type) => {
 }
 
 for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
+
+  test(name + ': setup checks require a current operator review and never replay refresh changes', { timeout: 60000 }, async () => {
+    const app = await fixture(); let browser
+    try {
+      app.state.generation = '2'
+      app.state.importerVersion = 'v2.4.0'
+      app.state.job = { job_id: 'installed', status: 'completed', mode: 'migrate', importer_version: 'v2.3.2', can_rollback: true }
+      const review = 'a'.repeat(64)
+      app.state.setupChecks = { protocol: 1, category_status: 'missing', missing_categories: 2, fuse_tuning: 'not_applicable', rclone_refresh: 'available', review, restart_required: false }
+      const calls = () => app.state.calls.filter(call => /\/(setup-checks|rclone-refresh)$/.test(call.path))
+      browser = await type.launch({ headless: true })
+      const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+      await page.goto(app.origin)
+      const section = page.getByTestId('v2-setup-checks')
+      const check = section.getByRole('button', { name: 'Check setup', exact: true })
+      const enable = section.getByRole('button', { name: 'Enable rclone refresh' })
+      const refresh = () => page.evaluate(async () => { await window.fixtureRefreshSettled() })
+      await page.getByTestId('infinidysk-importer-info').filter({ hasText: 'pinned v2.3.2 importer' }).waitFor()
+      assert.equal(await section.count(), 0)
+      Object.assign(app.state.capabilities, { infinidysk_v2_setup_checks: true, infinidysk_v2_setup_checks_protocol: 1 })
+      await refresh(); await check.waitFor()
+      assert.deepEqual(calls(), [], 'opening or polling never checks setup automatically')
+      await check.click(); await enable.waitFor()
+      assert.match(await section.innerText(), /2 missing/)
+      assert.match(await section.innerText(), /restart InfiniDysk manually when idle/)
+      assert.equal((await page.locator('body').innerText()).includes(review), false)
+      assert.equal(await page.evaluate(value => JSON.stringify(sessionStorage).includes(value), review), false)
+      assert.deepEqual(calls().map(call => call.method), ['GET'])
+      app.state.refreshRejected = true
+      await enable.click()
+      await section.getByRole('alert').filter({ hasText: 'Check setup again' }).waitFor()
+      assert.doesNotMatch(await section.innerText(), /private fixture details/)
+      assert.equal(await enable.count(), 0)
+      await refresh()
+      assert.deepEqual(calls().map(call => call.method), ['GET', 'POST'])
+      assert.deepEqual(calls()[1].body, { review, enable: true })
+      app.state.refreshRejected = false
+      app.state.setupChecks.review = 'b'.repeat(64)
+      await check.click(); await enable.click()
+      await section.getByText(/Restart InfiniDysk manually when idle to apply/).waitFor()
+      assert.deepEqual(calls().at(-1).body, { review: 'b'.repeat(64), enable: true })
+      assert.equal(await enable.count(), 0)
+      app.state.setupChecks = { ...app.state.setupChecks, rclone_refresh: 'custom', restart_required: false }
+      await check.click()
+      await section.getByText(/custom rclone refresh settings are preserved/).waitFor()
+      assert.equal(await enable.count(), 0)
+      app.state.job = consumerRecoveryJob()
+      await refresh()
+      await page.getByTestId('v2-consumer-recovery').waitFor()
+      assert.equal(await section.count(), 0)
+      app.state.job = { job_id: 'activated', status: 'completed', mode: 'prepare', prepare_mode: 'fresh', importer_version: null }
+      await refresh(); await check.waitFor()
+      assert.equal(await enable.count(), 0, 'a new activation cannot reuse a prior review')
+      assert.equal(await page.getByTestId('infinidysk-importer-info').count(), 0)
+      assert.deepEqual(calls().map(call => call.method), ['GET', 'POST', 'GET', 'POST', 'GET'])
+      assert.deepEqual(app.state.calls.filter(call => call.method !== 'GET').map(call => call.path), Array(2).fill('/api/process/infinidysk-v2/rclone-refresh'))
+    } finally { await browser?.close(); await app.close() }
+  })
+
+  test(name + ': setup checks use the reviewed importer instead of a moving default', { timeout: 60000 }, async () => {
+    const app = await fixture(); let browser
+    try {
+      app.state.importerVersion = 'v2.4.0'
+      app.state.previewImporter = 'v2.3.2'
+      browser = await type.launch({ headless: true })
+      const page = await browser.newPage(); await page.goto(app.origin)
+      const info = page.getByTestId('infinidysk-importer-info')
+      await info.filter({ hasText: 'pinned v2.4.0 importer' }).waitFor()
+      await page.getByTestId('v2-preview').click()
+      await page.getByTestId('v2-review').filter({ hasText: 'pinned v2.3.2 importer' }).waitFor()
+      assert.match(await info.innerText(), /pinned v2\.3\.2 importer/)
+      assert.equal(await page.getByTestId('v2-setup-checks').count(), 0)
+    } finally { await browser?.close(); await app.close() }
+  })
 
   test(name + ': packaged reload keeps unknown and empty migration or recovery notices quiet', { skip: process.env.DUMB_TEST_BUILT !== '1', timeout: 90000 }, async () => {
     const app = await fixture('fresh'); app.state.bootstrap = true; app.state.generation = '2'
