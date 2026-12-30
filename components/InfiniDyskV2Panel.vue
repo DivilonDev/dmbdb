@@ -5,6 +5,8 @@ import { useInfiniDyskV2State } from '~/composables/useInfiniDyskV2State.js'
 import BackupStorageSelector from '~/components/BackupStorageSelector.vue'
 import InfiniDyskV2Cleanup from '~/components/InfiniDyskV2Cleanup.vue'
 import InfiniDyskVersionInfo from '~/components/InfiniDyskVersionInfo.vue'
+import InfiniDyskV2SetupChecks from '~/components/InfiniDyskV2SetupChecks.vue'
+import { nativeSetupAvailable } from '~/helper/infinidyskV2SetupChecks.js'
 import { backupDestinationFields, backupStorageSupported } from '~/helper/backupStorage.js'
 import {
   INFINIDYSK_V2_ACKNOWLEDGEMENTS, infinidyskV2AcknowledgementKeys, infinidyskV2AcknowledgementsReady,
@@ -21,7 +23,7 @@ import InfiniDyskV2Review from '~/components/InfiniDyskV2Review.vue'
 import InfiniDyskV2Job from '~/components/InfiniDyskV2Job.vue'
 import InfiniDyskV2PreviewTask from '~/components/InfiniDyskV2PreviewTask.vue'
 import { infinidyskV2AmbiguousRequest, infinidyskV2RunningBlocker } from '~/helper/infinidyskV2Status.js'
-import { infinidyskV2JobPresentation, infinidyskV2PreviewIsLatest } from '~/helper/infinidyskV2Presentation.js'
+import { infinidyskV2JobPresentation, infinidyskV2PreviewIsLatest, nativeImporterVersion, legacyImporter } from '~/helper/infinidyskV2Presentation.js'
 import { infinidyskV2AsyncPreviewSupported, infinidyskV2ClientError, infinidyskV2PreviewBlocked, infinidyskV2PreviewOptionsMatch, infinidyskV2PreviewTaskActive } from '~/helper/infinidyskV2Preview.js'
 
 const props = defineProps({ open: { type: Boolean, default: false } })
@@ -81,6 +83,12 @@ const status = computed(() => state.value.major)
 const job = computed(() => state.value.majorJob)
 const workflowMode = computed(() => job.value?.mode === 'prepare' && ['fresh', 'migrate'].includes(job.value?.prepare_mode) ? job.value.prepare_mode : ['fresh', 'migrate'].includes(job.value?.mode) ? job.value.mode : preview.value?.mode || status.value?.mode)
 const freshInstallation = computed(() => workflowMode.value === 'fresh')
+const importerVersion = computed(() => {
+  if (freshInstallation.value || !state.value.majorStatusConfirmed) return null
+  const retained = status.value?.runtime_generation === '2' || infinidyskV2NeedsAttention(job.value)
+  const version = nativeImporterVersion(retained && job.value, preview.value?.target, preview.value, status.value)
+  return version === undefined ? legacyImporter : version
+})
 const knownRunning = computed(() => state.value.majorStatusConfirmed && infinidyskV2JobPresentation(job.value)?.active === true)
 const eligibilityBlockers = computed(() => (status.value?.eligibility?.blockers || []).filter(blocker => !(knownRunning.value && infinidyskV2RunningBlocker(blocker))))
 const runningBlocksNewWork = computed(() => knownRunning.value && (status.value?.eligibility?.blockers || []).some(infinidyskV2RunningBlocker))
@@ -447,11 +455,12 @@ const recoverConsumers = async action => {
   <div v-if="open" ref="panelElement" @pointerdown.capture="releaseIntentViewport" @wheel.passive="releaseIntentViewport" @touchmove.passive="releaseIntentViewport" @keydown="releaseIntentViewport" class="fixed inset-0 z-[1100] overflow-y-auto bg-black/70 p-4" role="dialog" aria-modal="true" aria-labelledby="infinidysk-v2-title" data-testid="v2-panel">
     <div class="mx-auto max-w-4xl space-y-4 rounded-lg border border-slate-600 bg-slate-900 p-5 text-slate-100">
       <div class="flex items-center justify-between gap-3"><h2 id="infinidysk-v2-title" class="text-xl font-semibold">{{ freshInstallation ? 'InfiniDysk 2 installation' : 'InfiniDysk 2 migration' }}</h2><button class="button-small" aria-label="Close InfiniDysk 2 wizard" @click="emit('close')">Close</button></div>
-      <p>{{ freshInstallation ? 'Prepare and validate a new InfiniDysk 2 installation, review the retained result, then activate that same setup.' : preparedActivationSupported ? 'Prepare and validate the migration once, review the retained result, then activate that same InfiniDysk 2 installation. Your existing library paths are preserved.' : 'Choose where to keep the v1 recovery copy and how v2 will mount your library. Test the migration before upgrading; your existing library paths are preserved.' }}</p>
-      <InfiniDyskVersionInfo :mode="workflowMode" :installed="status?.runtime_generation === '2'" />
+      <p v-if="status?.runtime_generation !== '2'">{{ freshInstallation ? 'Prepare and validate a new InfiniDysk 2 installation, review the retained result, then activate that same setup.' : preparedActivationSupported ? 'Prepare and validate the migration once, review the retained result, then activate that same InfiniDysk 2 installation. Your existing library paths are preserved.' : 'Choose where to keep the v1 recovery copy and how v2 will mount your library. Test the migration before upgrading; your existing library paths are preserved.' }}</p>
+      <InfiniDyskVersionInfo :mode="workflowMode" :importer-version="importerVersion" :installed="status?.runtime_generation === '2'" />
       <p v-if="!support.migration" class="text-amber-200">Starting or changing a migration requires DUMB API 2.24.0 or newer and the explicit protocol 1 capabilities. Retained recovery information stays visible.</p>
       <p v-if="status?.runtime_generation === '2'" class="text-emerald-200">{{ job?.status === 'rolling_back' ? 'The requested rollback is restoring the previous installation. Wait for its final result before changing the database provider.' : 'InfiniDysk 2 is already selected. ' + (consumerRecovery && job?.status !== 'completed' ? 'Resolve the current service recovery before changing its database provider.' : 'Use its separate database tool for a provider conversion.') }}</p>
-      <p v-if="status?.mode === 'fresh'" class="text-blue-200">Fresh installation: the backend must verify that no existing library data will be replaced.</p>
+      <InfiniDyskV2SetupChecks v-if="nativeSetupAvailable(state)" :key="JSON.stringify([job?.job_id, status.current?.mount_backend, status.current?.mount_path])" />
+      <p v-if="status?.mode === 'fresh' && status?.runtime_generation !== '2'" class="text-blue-200">Fresh installation: the backend must verify that no existing library data will be replaced.</p>
       <p v-for="(blocker, index) in eligibilityBlockers" :key="index" class="text-rose-200">{{ text(typeof blocker === 'string' ? blocker : blocker.message) }}</p>
       <p v-if="runningBlocksNewWork" class="text-sm text-slate-300" data-testid="v2-running-admission">{{ stageRetryPaused ? 'This migration is paused for your decision. Retry this step or restore ' + restoreTarget + ' before starting another operation.' : preparedSession ? 'This prepared session owns the paused services. Activate it or restore v1 before starting another operation.' : 'Another migration cannot start while this operation is running. Its status updates automatically.' }}</p>
       <p v-if="error || state.error" tabindex="-1" data-testid="v2-request-error" role="alert" class="text-rose-200">{{ error || state.error }}</p>
