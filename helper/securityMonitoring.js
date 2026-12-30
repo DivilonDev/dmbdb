@@ -122,22 +122,45 @@ export function groupedResolver(row, section) {
     && row.direction === 'unknown' && row.port === 53
 }
 
+export function groupedLocalPeer(row, section) {
+  const peer = row.local_peer
+  return groupedNetwork(row, section) && row.scope === 'installation'
+    && ['TCP', 'TCP6'].includes(row.protocol) && row.direction === 'unknown'
+    && row.state === 'ESTABLISHED' && row.confidence === 'unknown'
+    && row.endpoint === (row.protocol === 'TCP' ? '127.0.0.1' : '::1') && row.local_address === row.endpoint
+    && Number.isInteger(row.port) && row.port >= 1024 && row.port <= 65535
+    && typeof peer?.service === 'string' && !!peer.service.trim() && peer.pid !== row.pid
+    && [row.pid, row.start_ticks, row.user, peer.pid, peer.start_ticks, peer.user].every(n => Number.isSafeInteger(n) && n > 0)
+}
+
 const nonnegative = value => Number.isSafeInteger(value) && value >= 0
 const daysLabel = days => days + (days === 1 ? ' day' : ' days')
 
 // Estimates belong to the controller. In particular, never compare a saved
 // sample to the browser clock or project a window from the configured limit.
-export function historyStorage(storage, enabled) {
+function pressureEvent(event) {
+  if (!event || !nonnegative(event.at) || !event.at
+    || !Number.isFinite(new Date(event.at * 1000).valueOf())
+    || !nonnegative(event.before_bytes) || !nonnegative(event.after_bytes)
+    || !nonnegative(event.evicted)) return null
+  return {
+    at: formatTime(event.at), before: formatBytes(event.before_bytes),
+    after: formatBytes(event.after_bytes), evicted: event.evicted,
+  }
+}
+
+export function historyStorage(storage, enabled, stale = false) {
   if (!storage || typeof storage !== 'object' || Array.isArray(storage)) return null
   const { used_bytes: used, budget_bytes: budget, history_days: days, oldest_activity: oldest,
     growth_bytes_per_day: growth, estimated_days: estimate, measured_seconds: seconds } = storage
-  const state = !enabled || days === 0 ? 'off' : storage.state
+  const state = !enabled || days === 0 ? 'off' : stale ? 'stale' : storage.state
   const measured = nonnegative(seconds) && seconds > 0
   const hasRate = state === 'estimating' && measured && nonnegative(growth) && growth > 0
   const estimating = hasRate && nonnegative(used) && nonnegative(budget) && budget > 0
     && nonnegative(days) && Number.isFinite(estimate) && estimate >= 0 && estimate <= days
   let explanation = 'A retention estimate is not available.'
   if (state === 'off') explanation = 'Activity recording is off. Previously saved records may still be retained.'
+  if (state === 'stale') explanation = 'The last snapshot is stale. Refresh for current retention estimates.'
   if (state === 'limited') explanation = 'Expired records or storage pressure limit the measurement. No reliable estimate yet.'
   if (state === 'measuring') explanation = 'Measuring storage growth. More samples are needed for an estimate.'
   if (state === 'stable') explanation = 'No sustained growth measured. A retention estimate is not available.'
@@ -150,6 +173,10 @@ export function historyStorage(storage, enabled) {
     growth: hasRate ? formatBytes(growth) + '/day' : 'Unavailable',
     measured: state !== 'off' && measured ? (seconds < 60 ? seconds + ' s' : formatUptime(seconds)) : 'Unavailable',
     estimate: estimating ? (estimate < 1 ? 'Less than 1 day' : 'About ' + daysLabel(Number(estimate.toFixed(1)))) : 'Unavailable',
+    untilBudget: estimating && used < budget && nonnegative(storage.seconds_to_budget) && storage.seconds_to_budget > 0
+      ? (storage.seconds_to_budget < 60 ? 'Less than 1 minute' : 'About ' + formatUptime(storage.seconds_to_budget))
+      : null,
+    pressure: pressureEvent(storage.last_pressure),
     explanation,
   }
 }
@@ -166,17 +193,21 @@ const fields = [
 export function evidence(row, section) {
   const grouped = groupedNetwork(row, section)
   const resolver = groupedResolver(row, section)
+  const peer = groupedLocalPeer(row, section)
   const target = ['integrity', 'files'].includes(row.section || section)
-  const labels = grouped ? { count: 'Samples', port: resolver ? 'Resolver port' : 'Remote port', local_port: 'Local port' } : target ? { path: 'Target' } : {}
-  return fields.filter(key => {
+  const labels = grouped ? { count: 'Samples', port: resolver ? 'Resolver port' : peer ? 'Peer port' : 'Remote port', local_port: 'Local port' } : target ? { path: 'Target' } : {}
+  const details = fields.filter(key => {
     if (grouped && key === 'local_port' && row.direction !== 'inbound') return false
-    if (grouped && key === 'port' && !resolver && row.direction !== 'outbound') return false
+    if (grouped && key === 'port' && !resolver && !peer && row.direction !== 'outbound') return false
     if (target && ['path', 'reason'].includes(key) && /[\\/]/.test(row[key])) return false
     return ['number', 'string', 'boolean'].includes(typeof row[key]) && row[key] !== ''
   }).map(key => [
     labels[key] ?? (['pid', 'uid', 'gid'].includes(key) ? key.toUpperCase() : readable(key)),
     ['first_seen', 'last_seen', 'timestamp', 'started', 'expires', 'expires_at'].includes(key) ? formatTime(row[key]) : String(row[key]),
   ])
+  if (peer) details.push(['Peer service', row.local_peer.service], ['Peer PID', String(row.local_peer.pid)],
+    ['Peer start ticks', String(row.local_peer.start_ticks)], ['Peer user', String(row.local_peer.user)])
+  return details
 }
 
 // Do not join retained observations to today's process IDs. For a live row,
