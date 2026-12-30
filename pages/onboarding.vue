@@ -101,7 +101,9 @@ const stepIssue = computed(() => {
   if (component === 'services' && !supportsOptionalOnly.value && !coreServices.value.length) return 'Choose at least one core service to continue.'
   if (store._instanceNameBlocked) return 'Give each instance a unique name.'
   if (currentServiceKey.value === 'chaptarr' && store.chaptarrDecisionRequired) {
-    return store.chaptarrSetup.error || 'Choose a download service or keep Chaptarr in manual mode.'
+    return store.chaptarrSetup.error
+      ? 'Review the highlighted Chaptarr connection settings to continue.'
+      : 'Choose a download service or keep Chaptarr in manual mode.'
   }
   if (component === 'preflight') {
     if (store.preflightRunning) return 'Waiting for readiness checks…'
