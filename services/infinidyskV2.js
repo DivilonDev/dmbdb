@@ -1,5 +1,6 @@
 import axios from 'axios'
 import { capabilitiesRepository, createCapabilitiesRepository } from './capabilities.js'
+import { validRefreshReview } from '../helper/infinidyskV2SetupChecks.js'
 
 // These workflows never fall back to the v1 namespace or database endpoints.
 export const infinidyskV2Repository = (client = axios) => {
@@ -12,6 +13,11 @@ export const infinidyskV2Repository = (client = axios) => {
   return {
     capabilities: () => capabilities.getCapabilities(15000),
     status: () => get('/status'),
+    setupChecks: async () => (await client.get(base + '/setup-checks', { timeout: 15000, skipAuthReplay: true })).data,
+    enableRcloneRefresh: async review => {
+      if (!validRefreshReview(review)) throw new Error('Check the active installation before enabling directory refresh.')
+      return (await client.post(base + '/rclone-refresh', { review, enable: true }, { timeout: 60000, skipAuthReplay: true })).data
+    },
     // Legacy previews can inventory a large library. Modern backends use the
     // short admission + polling API; neither path imposes a total scan deadline.
     preview: payload => post('/preview', payload, 0),
