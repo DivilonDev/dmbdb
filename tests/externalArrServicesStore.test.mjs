@@ -50,7 +50,7 @@ test('clear on panel unmount invalidates a late read or disconnect response', as
   let done
   backend.fetchExternalArrServices = () => new Promise(resolve => { done = resolve })
   const reading = store.refresh()
-  store.clearSnapshot()
+  store.clearSession()
   done({ services: [row] })
   await reading
   assert.deepEqual(store.services, [])

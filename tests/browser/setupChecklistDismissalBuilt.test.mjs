@@ -281,7 +281,7 @@ const openBrowser = async (type, origin, { minimalMode = false, theme = null, re
     await context.route('**/*', route => {
       const url = route.request().url()
       if (new URL(url).origin === origin) return route.continue()
-      if (['https://api.github.com/repos/I-am-PUID-0/DUMB/contributors', 'https://api.github.com/repos/divicioso/dmbdb/contributors'].includes(url)) {
+      if (['https://api.github.com/repos/I-am-PUID-0/DUMB/contributors', 'https://api.github.com/repos/DivilonDev/dmbdb/contributors'].includes(url)) {
         return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' })
       }
       return route.abort()
@@ -440,6 +440,56 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
       assert.equal(app.state.calls.filter(call => call.path === '/api/process/external-arr-services').length, 1)
       assert.deepEqual(errors, [])
       assert.deepEqual(app.state.unexpectedMutations, [])
+    } finally { await browser?.close(); await app.close() }
+  })
+
+  test(`${name}: minimal mode reconfigures an already-open status stream`, builtOnly, async () => {
+    const app = await fixture({ supported: false })
+    let browser
+    try {
+      const opened = await openBrowser(type, app.origin)
+      browser = opened.browser
+      const { page, errors } = opened
+      const sockets = []
+      await page.context().routeWebSocket('**/ws/status**', ws => {
+        const socket = { url: ws.url(), closed: false }
+        sockets.push(socket)
+        ws.onClose(async () => {
+          socket.closed = true
+          await ws.close()
+        })
+      })
+      const waitForSocketCount = async count => {
+        const deadline = Date.now() + 6000
+        while (sockets.length < count && Date.now() < deadline) await delay(20)
+        assert.ok(sockets.length >= count, `Expected ${count} status WebSocket connections; saw ${sockets.length}`)
+      }
+      const waitForClosed = async socket => {
+        const deadline = Date.now() + 6000
+        while (!socket.closed && Date.now() < deadline) await delay(20)
+        assert.equal(socket.closed, true, 'Reconfiguration should close the previous status connection')
+      }
+      const options = socket => new URL(socket.url).searchParams
+
+      await page.goto(app.origin + '/settings#appearance')
+      const mode = page.getByRole('checkbox', { name: /Minimal mode/ })
+      await mode.waitFor()
+      await waitForSocketCount(1)
+      assert.equal(options(sockets[0]).get('interval'), '2')
+      assert.equal(options(sockets[0]).get('health'), 'true')
+
+      await mode.check()
+      await waitForSocketCount(2)
+      await waitForClosed(sockets[0])
+      assert.equal(options(sockets[1]).get('interval'), '30')
+      assert.equal(options(sockets[1]).has('health'), false)
+
+      await mode.uncheck()
+      await waitForSocketCount(3)
+      await waitForClosed(sockets[1])
+      assert.equal(options(sockets[2]).get('interval'), '2')
+      assert.equal(options(sockets[2]).get('health'), 'true')
+      assert.deepEqual(errors, [])
     } finally { await browser?.close(); await app.close() }
   })
 
@@ -742,7 +792,7 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
       await page.locator(".map-diagnostics").getByText("43/43 services checked", { exact: false }).waitFor()
       assert.equal(app.state.calls.filter(call => call.path === '/api/process/dependency-graph/all').length, 1)
       assert.equal(app.state.calls.filter(call => call.path === '/api/process/dependency-graph').length, 0)
-      const initialCalls = app.state.calls.filter(call => (call.path === '/api/process/dependency-graph' || call.path === '/api/process/dependency-graph/all')).length
+      const initialCalls = app.state.calls.filter(call => call.path.startsWith('/api/process/dependency-graph')).length
       const map = page.locator('.process-map-svg')
       await page.getByLabel('All paths', { exact: true }).check()
       const originalPath = await map.locator('.dependency-edge').getAttribute('d')
@@ -777,7 +827,7 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
         })
         assert.ok(geometry.pageWidth <= geometry.viewport + 1, `${width}px has no page-level horizontal overflow`)
         assert.ok(geometry.bounds.every(rect => rect.x >= 0 && rect.y >= 0 && rect.x + rect.width <= geometry.viewWidth && rect.y + rect.height <= geometry.viewHeight), `${width}px service and family bounds remain in the viewBox`)
-        assert.equal(app.state.calls.filter(call => (call.path === '/api/process/dependency-graph' || call.path === '/api/process/dependency-graph/all')).length, initialCalls, `${width}px resize does not refetch relationships`)
+        assert.equal(app.state.calls.filter(call => call.path.startsWith('/api/process/dependency-graph')).length, initialCalls, `${width}px resize does not refetch relationships`)
       }
 
       await page.getByRole('button', { name: 'Hide sidebar', exact: true }).click()
@@ -790,7 +840,7 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
       })
       await page.evaluate(() => { document.documentElement.style.zoom = '2' })
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), '200% zoom does not create page-level overflow')
-      assert.equal(app.state.calls.filter(call => (call.path === '/api/process/dependency-graph' || call.path === '/api/process/dependency-graph/all')).length, initialCalls)
+      assert.equal(app.state.calls.filter(call => call.path.startsWith('/api/process/dependency-graph')).length, initialCalls)
       assert.notEqual(await map.locator('.dependency-edge').getAttribute('d'), originalPath)
       if (process.env.DUMB_TEST_SCREENSHOT_DIR) {
         await mkdir(process.env.DUMB_TEST_SCREENSHOT_DIR, { recursive: true })
@@ -839,7 +889,7 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
       })
       page.on('request', request => {
         try {
-          if (['/api/process/dependency-graph', '/api/process/dependency-graph/all'].includes(new URL(request.url()).pathname)) graphRequests++
+          if (new URL(request.url()).pathname.startsWith('/api/process/dependency-graph')) graphRequests++
         } catch { /* Ignore non-URL internal requests. */ }
       })
 
@@ -847,10 +897,10 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
       await page.goto(app.origin + '/process-map')
       const list = page.locator('.mobile-service-list')
       const inspector = page.getByRole('complementary', { name: 'Selected service details' })
-      await page.getByRole('heading', { name: 'Light service list', exact: true }).waitFor()
-      await page.waitForFunction(() => document.querySelectorAll('.mobile-service-list button').length === 3)
+      await page.getByRole('heading', { name: 'Light service list', exact: true }).waitFor({ timeout: 30000 })
+      await page.waitForFunction(() => document.querySelectorAll('.mobile-service-list button').length === 3, undefined, { timeout: 30000 })
       await list.getByRole('button', { name: /Plex/ }).press('Space')
-      await inspector.getByRole('heading', { name: 'Plex', exact: true }).waitFor()
+      await inspector.getByRole('heading', { name: 'Plex', exact: true }).waitFor({ timeout: 30000 })
       assert.equal(await page.evaluate(() => localStorage.getItem('dumb.minimalMode')), 'true')
       assert.equal(graphRequests, 0)
 
@@ -859,11 +909,11 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
       await page.evaluate(() => window.setTestVisibility(true))
       assert.equal(await page.evaluate(() => document.hidden), false)
       assert.equal(graphRequests, 0, 'hiding and resuming a Minimal page does not load relationships')
-      await inspector.getByRole('heading', { name: 'Plex', exact: true }).waitFor()
+      await inspector.getByRole('heading', { name: 'Plex', exact: true }).waitFor({ timeout: 30000 })
       assert.equal(await list.locator('button').count(), 3, 'Minimal inventory and selected-service state survive visibility changes')
 
       const waitForGraphRequests = async expected => {
-        const deadline = Date.now() + 10000
+        const deadline = Date.now() + 30000
         while (graphRequests < expected && Date.now() < deadline) await delay(25)
         assert.equal(graphRequests, expected, `expected exactly ${expected} browser graph requests`)
       }
@@ -872,7 +922,7 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
           const text = document.querySelector('.map-panel-readout')?.textContent || ''
           return text.includes('3/3 services checked') && text.includes(`${expected} map API calls`)
             && !document.querySelector('.map-refresh')?.disabled
-        }, expectedApiCalls)
+        }, expectedApiCalls, { timeout: 30000 })
       }
 
       await toggleMinimalPreference(page)

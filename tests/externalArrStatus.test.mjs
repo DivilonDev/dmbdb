@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import http from 'node:http'
 import { once } from 'node:events'
 import test from 'node:test'
-import { externalArrRegistrySnapshot, externalArrSnapshot, observationAge, observationFreshness } from '../helper/externalArrStatus.js'
+import { externalArrRegistrySnapshot, externalArrSnapshot, observationAge, observationFreshness, setupArrSnapshot } from '../helper/externalArrStatus.js'
 import { loadProxyHarness } from './support/proxyHarness.mjs'
 
 const checked_at = '2026-01-01T00:00:00Z'
@@ -41,6 +41,27 @@ test('the fork registry has a separate read-only projection without inferred rev
     ...[{ total: 99 }, { errors: '60' }, { warnings: -1 }, { truncated: 1 }, { status: 'healthy' }, { checked_at: null }]
       .map(change => ({ health: { ...registryRow.health, ...change } })),
   ]) assert.throws(() => project([{ ...registryRow, ...patch }]))
+})
+
+const registered = {
+  id: 'external_arr.books', service_key: 'lidarr', label: 'Music', external: true,
+  status: 'connected', version: '2.0.0-beta', checked_at, freshness: 'fresh',
+  health: { status: 'issues', checked_at, total: 100, ...counts, truncated: true },
+}
+
+test('setup registry projection keeps the four Arr families isolated from revisioned connections', () => {
+  for (const service_key of ['lidarr', 'whisparr', 'sonarr', 'radarr']) {
+    const entry = { ...registered, service_key }
+    const data = { services: [{ ...entry, ...privateData, health: { ...entry.health, ...privateData } }] }
+    assert.deepEqual(setupArrSnapshot(data), { services: [entry] })
+    assert.throws(() => externalArrSnapshot(data))
+  }
+  for (const invalid of [row, { ...registered, label: privateData.url },
+    { ...registered, id: 'external_arr.unsafe/..' }, { ...registered, health: { ...registered.health, total: 0 } },
+    { ...registered, revision: 'r' }, { ...registered, capabilities: { disconnect: true } }]) {
+    assert.throws(() => setupArrSnapshot({ services: [invalid] }))
+  }
+  assert.throws(() => setupArrSnapshot({ services: [registered, registered] }))
 })
 
 test('status projection is all-or-nothing and does not pass through private fields', () => {
@@ -128,14 +149,14 @@ test('only a bounded status GET reaches DUMB regardless of embedded context; no 
     referer: origin + '/ui/radarr/', 'x-dumb-ui-service': 'radarr', 'x-api-key': 'example-private',
   }
   const url = origin + '/api/process/external-arr-services'
-  const read = async (expected, options = {}, suffix = '', registry = false) => {
+  const read = async (expected, options = {}, suffix = '', registry = false, setup = false) => {
     const endpoint = registry ? origin + '/api/process/external-arr-registry-status' : url
     const response = await fetch(endpoint + suffix, { headers, ...options })
     assert.equal(response.status, expected)
     assert.equal(response.headers.get('cache-control'), 'private, no-store')
-    assert.equal(response.headers.get('vary'), 'Authorization')
+    assert.equal(response.headers.get('vary'), 'Authorization, Accept')
     for (const key of ['location', 'set-cookie', 'x-diagnostic']) assert.equal(response.headers.get(key), null)
-    assert.deepEqual(await response.json(), expected === 200 ? { services: [registry ? registryRow : row] } : {})
+    assert.deepEqual(await response.json(), expected === 200 ? { services: [setup ? registered : registry ? registryRow : row] } : {})
   }
   await read(401, { headers: {} })
   await read(405, { method: 'POST' })
@@ -143,25 +164,27 @@ test('only a bounded status GET reaches DUMB regardless of embedded context; no 
   await read(400, {}, '?target=example')
   assert.equal(calls.length, 0)
   await read(200)
+  body = { services: [{ ...registered, ...privateData, health: { ...registered.health, ...privateData } }] }
+  await read(200, { headers: { ...headers, accept: 'application/vnd.dumb.setup-arr+json' } }, '', false, true)
+  assert.notEqual(calls.at(-1).headers.accept, 'application/vnd.dumb.setup-arr+json')
   body = privateData
   await read(502)
   body = { services: [row], ignored: 'x'.repeat(131072) }
   await read(502)
   body = privateData
   for (status of [401, 403, 404, 503, 302, 500]) await read([302, 500].includes(status) ? 502 : status)
-  assert.equal(calls.length, 9)
-
+  assert.equal(calls.length, 10)
   status = 200
   body = { services: [{ ...registryRow, ...privateData }] }
   await read(401, { headers: {} }, '', true)
   await read(405, { method: 'DELETE' }, '', true)
   await read(400, {}, '?target=example', true)
-  assert.equal(calls.length, 9)
+  assert.equal(calls.length, 10)
   await read(200, {}, '', true)
   await read(502)
   body = { services: [row] }
   await read(502, {}, '', true)
-  assert.equal(calls.length, 12)
+  assert.equal(calls.length, 13)
   for (const call of calls) {
     assert.equal(call.path, '/process/external-arr-services')
     assert.equal(call.method, 'GET')

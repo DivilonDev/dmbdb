@@ -15,6 +15,7 @@ const savedChoice = () => readSettingsSectionChoice(storage(), props.sectionId, 
 const hasOpened = ref(false)
 watch(isOpen, value => { if (value) { hasOpened.value = true; emit('opened') } }, { immediate: true })
 const contentId = computed(() => `settings-section-${props.sectionId}`)
+const titleId = computed(() => `settings-section-label-${props.sectionId}`)
 const storage = () => { try { return typeof window === 'undefined' ? null : window.localStorage } catch { return null } }
 const applyHash = hash => { navigationOpen.value = settingsSectionHashMatches(hash, props.sectionId) }
 const toggle = () => {
@@ -37,13 +38,13 @@ onUnmounted(() => { window.removeEventListener('hashchange', hashChanged); windo
 </script>
 
 <template>
-  <section v-show="visible" :id="sectionId" :data-testid="`settings-section-${sectionId}`">
-    <div class="settings-section-heading" :class="isOpen ? 'mb-6' : ''">
+  <section v-show="visible" :id="sectionId" :aria-labelledby="titleId" :data-testid="`settings-section-${sectionId}`">
+    <h2 class="settings-section-heading" :class="isOpen ? 'mb-6' : ''">
       <button type="button" class="settings-section-toggle" :aria-expanded="isOpen" :aria-controls="contentId" @click="toggle">
-        <span class="min-w-0"><span class="block text-2xl font-medium sm:text-3xl">{{ title }}</span><span v-if="description" class="settings-section-description mt-1 block text-sm">{{ description }}</span></span>
+        <span class="min-w-0"><span :id="titleId" class="block text-2xl font-medium sm:text-3xl">{{ title }}</span><span v-if="description" class="settings-section-description mt-1 block text-sm">{{ description }}</span></span>
         <span class="material-symbols-rounded settings-section-description shrink-0 transition-transform" :class="isOpen ? 'rotate-180' : ''" aria-hidden="true">expand_more</span>
       </button>
-    </div>
+    </h2>
     <div v-show="isOpen" :id="contentId"><slot v-if="!lazy || hasOpened" :open="isOpen" /></div>
   </section>
 </template>

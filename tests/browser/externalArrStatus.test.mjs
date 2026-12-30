@@ -54,7 +54,7 @@ async function assertRowLayout(panel, expectedColumns) {
 }
 
 async function dashboard(t, engine, {
-  capability = true, registry, enabled = true, authenticated = true, minimal = false, mode = 'local', viewport = mobile,
+  capability = true, registry = false, enabled = true, authenticated = true, minimal = false, mode = 'local', viewport = mobile,
 } = {}) {
   const browser = await engine.launch()
   t.after(() => browser.close())
@@ -73,18 +73,19 @@ async function dashboard(t, engine, {
   }, { enabled, authenticated, minimal, mode, capabilities: {
     ...existing,
     ...(capability === null ? {} : { external_arr_status: capability }),
-    ...(registry === undefined ? {} : { external_arr_registry_status: registry }),
+    external_arr_registry_status: registry,
   } })
-  const state = { calls: [], errors, messages, status: 200, services: [row, sameLabel, series] }
+  const registryRow = {
+    id: 'external_arr.music', label: 'Music', external: true, service_key: 'lidarr', version: '2.0',
+    status: 'connected', freshness: 'fresh', checked_at, url: marker,
+    health: { status: 'issues', checked_at, total: 3, errors: 1, warnings: 2, notices: 0, other: 0, truncated: false },
+  }
+  const services = registry && !capability ? [registryRow] : [row, sameLabel, series]
+  const state = { calls: [], errors, messages, status: 200, services }
   await page.route(/\/api\/process\/external-arr-(?:services|registry-status)(?:$|\?)/, async route => {
     const request = route.request()
     const { status, services, hold } = state
     const path = new URL(request.url()).pathname
-    const registryRow = {
-      id: 'external_arr.music', label: 'Music', external: true, service_key: 'lidarr', version: '2.0',
-      status: 'connected', freshness: 'fresh', checked_at, url: marker,
-      health: { status: 'issues', checked_at, total: 3, errors: 1, warnings: 2, notices: 0, other: 0, truncated: false },
-    }
     const json = { services: path.endsWith('registry-status') ? [registryRow] : services, detail: marker }
     state.calls.push({ path, method: request.method(), headers: await request.allHeaders() })
     if (hold) {
@@ -325,7 +326,7 @@ test('unsupported, unauthenticated and minimal dashboards make no extra status r
   }
 })
 
-test('registry-only dashboards read one legacy snapshot and prefer the current protocol when both exist', async t => {
+test('registry-only dashboards use the setup projection and prefer revisioned status when both exist', async t => {
   for (const capability of [null, true]) {
     const { page, state } = await dashboard(t, chromium, { capability, registry: true })
     const panel = statusPanel(page)
@@ -333,21 +334,20 @@ test('registry-only dashboards read one legacy snapshot and prefer the current p
       await panel.getByText('Last known: Remote access denied', { exact: true }).waitFor()
       assert.equal(await panel.getByRole('listitem').count(), 3)
     } else {
-      const heading = panel.getByRole('heading', { name: 'Music', level: 3, exact: true })
+      const setupPanel = page.getByTestId('external-arr-services')
+      const heading = setupPanel.getByRole('heading', { name: 'Music', level: 3, exact: true })
       await heading.waitFor()
-      assert.equal(await panel.getByRole('listitem').count(), 1)
+      assert.equal(await setupPanel.locator('article').count(), 1)
+      assert.match(await setupPanel.innerText(), /1 error\s*2 warnings/)
     }
-    assert.equal(await panel.getByRole('button').count(), 1)
+    assert.equal(await panel.getByRole('button').count(), capability ? 1 : 2)
     assert.equal(await panel.getByRole('link').count(), 0)
-    if (!capability) {
-      assert.match(await panel.innerText(), /Lidarr/)
-      assert.match(await panel.innerText(), /1 errors · 2 warnings/)
-    }
+    if (!capability) assert.match(await panel.innerText(), /Lidarr/)
     assert.doesNotMatch(await panel.innerText(), /private-remote-example/)
-    assert.deepEqual(state.calls.map(call => call.path), capability
-      ? ['/api/process/external-arr-services'] : ['/api/process/external-arr-registry-status'])
+    assert.deepEqual(state.calls.map(call => call.path), ['/api/process/external-arr-services'])
     assert.equal(state.calls[0].method, 'GET')
     assert.equal(state.calls[0].headers.authorization, 'Bearer first-token')
+    assert.equal(state.calls[0].headers.accept === 'application/vnd.dumb.setup-arr+json', !capability)
     assert.deepEqual(state.errors, [])
     await page.close()
   }

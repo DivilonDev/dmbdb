@@ -8,6 +8,7 @@ import {
   isMediaStormNavigationPath,
   shouldRouteNzbDavPlaybackNavigation,
   shouldPreferDumbApiRoute,
+  isDumbProcessApiPath,
   isDumbCleanuparrApiPath,
   shouldPreserveExternalServiceRedirect,
   shouldRouteEmbeddedServiceApi,
@@ -115,42 +116,6 @@ const DUMB_CONFIG_API_PATHS = new Set([
   '/api/config/service-ui',
   '/api/config/service-ui-map',
 ]);
-const DUMB_PROCESS_API_PATHS = new Set([
-  '/api/process/',
-  '/api/process/service-status',
-  '/api/process/processes',
-  '/api/process/start-service',
-  '/api/process/stop-service',
-  '/api/process/restart-service',
-  '/api/process/start-core-service',
-  '/api/process/core-services',
-  '/api/process/dependency-graph',
-  '/api/process/dependency-graph/aggregate',
-  '/api/process/dependency-graph/all',
-  '/api/process/optional-services',
-  '/api/process/capabilities',
-  '/api/process/startup-status',
-  '/api/process/startup-status/recheck',
-  '/api/process/runtime-log-level',
-  '/api/process/update-status',
-  '/api/process/update-notices',
-  '/api/process/update-check',
-  '/api/process/update-install',
-  '/api/process/auto-update/reschedule',
-  '/api/process/symlink-backup-status',
-  '/api/process/symlink-backup-manifests',
-  '/api/process/symlink-manifest-files',
-  '/api/process/symlink-backup/reschedule',
-  '/api/process/symlink-repair',
-  '/api/process/symlink-repair-async',
-  '/api/process/symlink-manifest/backup',
-  '/api/process/symlink-manifest/backup-async',
-  '/api/process/symlink-job-status',
-  '/api/process/symlink-job-latest',
-  '/api/process/symlink-manifest/restore',
-  '/api/process/symlink-manifest/restore-async',
-  '/api/process/symlink-manifest/compare',
-]);
 const DUMB_SEERR_SYNC_API_PATHS = new Set([
   '/api/seerr-sync/status',
   '/api/seerr-sync/failed',
@@ -185,7 +150,7 @@ const isDumbApiPath = (pathname) => {
     isDumbAuthApiPath(pathname) ||
     DUMB_CONFIG_API_PATHS.has(pathname) ||
     pathname.startsWith('/api/config/embedded-ui-routing/') ||
-    DUMB_PROCESS_API_PATHS.has(pathname) ||
+    isDumbProcessApiPath(pathname) ||
     ['/api/process/installation-backups', '/api/process/backup-storage', '/api/process/setup', '/api/process/infinidysk-v2']
       .some(prefix => pathname === prefix || pathname.startsWith(prefix + '/')) ||
     DUMB_SEERR_SYNC_API_PATHS.has(pathname);
@@ -672,11 +637,20 @@ export default defineEventHandler(async (event) => {
     });
   }
 
-  // Status reads and legacy mutation attempts must never follow embedded context.
-  const externalArrRoute = classifyExternalArrStatusRequest(event.node.req.url);
+  // Status reads are sanitized; only the validated record deletion is routed
+  // to DUMB. Neither path may inherit an embedded service context.
+  const externalArrRoute = classifyExternalArrStatusRequest(event.node.req.url, event.node.req.method);
   if (externalArrRoute === 'legacy') return rejectLegacyExternalArrStatus(event.node.res);
   if (externalArrRoute === 'status' || externalArrRoute === 'registry') {
     return proxyExternalArrStatus(event.node, apiUrl, externalArrRoute);
+  }
+  if (externalArrRoute === 'disconnect') {
+    delete event.node.req.headers.cookie;
+    delete event.node.req.headers['x-dumb-ui-service'];
+    event.node.res.setHeader('Cache-Control', 'private, no-store');
+    return new Promise((resolve, reject) => {
+      apiProxy(event.node.req, event.node.res, error => error ? reject(error) : resolve());
+    });
   }
 
   // Keep peer management separate from embedded apps, even when an agent

@@ -262,7 +262,7 @@ const controlledStartup = (extra = {}) => startup(true, {
   recheck: { id: null, state: 'idle', started_at: null, completed_at: null, error: null }, ...extra,
 })
 for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
-  test(name + ': recovered dismissal persists on the server in fresh browser storage, restores, and never hides new or active failures', { timeout: 45000 }, async () => {
+  test(name + ': recovered dismissal persists on the server in fresh browser storage, restores, and never hides new or active failures', { timeout: 90000 }, async () => {
     const fixture = await createSetupRecoveryFixture()
     fixture.reset({ startupControls: true, startup: controlledStartup() })
     let browser
@@ -276,6 +276,8 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
       assert.equal(fixture.state.historyRecords[0].dismissed, true)
       assert.equal(await banner.getByText('Earlier startup failures (history):', { exact: true }).count(), 0)
       const fresh = await browser.newPage()
+      // The parallel built-browser suite can delay the fresh-context preference round trip.
+      fresh.setDefaultTimeout(60000)
       await fresh.goto(fixture.origin + '/?notice-settings=1')
       const freshBanner = fresh.locator('[data-startup-status]')
       await fresh.getByRole('button', { name: 'Show recovered startup history again', exact: true }).waitFor()

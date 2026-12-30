@@ -1,13 +1,14 @@
-import { externalArrRegistrySnapshot, externalArrSnapshot } from '../../helper/externalArrStatus.js'
+import { externalArrRegistrySnapshot, externalArrSnapshot, setupArrSnapshot } from '../../helper/externalArrStatus.js'
 
 const statusPath = '/api/process/external-arr-services'
 const registryPath = '/api/process/external-arr-registry-status'
 
-export function classifyExternalArrStatusRequest(url) {
+export function classifyExternalArrStatusRequest(url, method = 'GET') {
   if (typeof url !== 'string') return null
   const raw = url.split('?', 1)[0]
   if (raw === statusPath || raw === statusPath + '/') return 'status'
   if (raw === registryPath || raw === registryPath + '/') return 'registry'
+  if (method === 'DELETE' && url === raw && /^\/api\/process\/external-arr-services\/[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(raw)) return 'disconnect'
   const inNamespace = path => path === statusPath || path.startsWith(statusPath + '/') ||
     path === registryPath || path.startsWith(registryPath + '/')
   // Everything except the exact published read path is unavailable. Check
@@ -38,7 +39,7 @@ export function rejectLegacyExternalArrStatus(res) {
 // details or response headers. This endpoint has no client-supplied target.
 export async function proxyExternalArrStatus({ req, res }, apiUrl, source = 'status') {
   res.setHeader('Cache-Control', 'private, no-store')
-  res.setHeader('Vary', 'Authorization')
+  res.setHeader('Vary', 'Authorization, Accept')
   res.setHeader('Content-Type', 'application/json')
   const fail = status => {
     res.statusCode = status
@@ -69,7 +70,8 @@ export async function proxyExternalArrStatus({ req, res }, apiUrl, source = 'sta
       chunks.push(chunk)
     }
     const data = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-    const project = source === 'registry' ? externalArrRegistrySnapshot : externalArrSnapshot
+    const project = source === 'registry' ? externalArrRegistrySnapshot
+      : req.headers.accept === 'application/vnd.dumb.setup-arr+json' ? setupArrSnapshot : externalArrSnapshot
     res.end(JSON.stringify(project(data)))
   } catch {
     fail(502)

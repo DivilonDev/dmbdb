@@ -44,6 +44,7 @@ const SetupStatusPanel = defineAsyncComponent(() => import('~/components/SetupSt
 const StartupReadinessAction = defineAsyncComponent(() => import('~/components/StartupReadinessAction.vue'))
 const MediaProtectionDecisionModal = defineAsyncComponent(() => import('~/components/MediaProtectionDecisionModal.vue'))
 const StackOverview = defineAsyncComponent(() => import('~/components/StackOverview.vue'))
+const ExternalArrServicesPanel = defineAsyncComponent(() => import('~/components/ExternalArrServicesPanel.vue'))
 const ExternalArrStatus = defineAsyncComponent(() => import('~/components/ExternalArrStatus.vue'))
 const ServiceCard = defineAsyncComponent(() => import('~/components/ServiceCard.vue'))
 const BridgeSignal = defineAsyncComponent(() => import('~/components/BridgeSignal.vue'))
@@ -171,16 +172,13 @@ const dashboardServiceHref = (service) => ({
   params: { serviceId: service.process_name },
 })
 const geekModeEnabled = computed(() => !!uiStore.sidebarPreferences?.geek_mode)
-const externalStatusSource = computed(() => {
-  if (minimalMode.value || !authStore.isAuthEnabled || !authStore.isAuthenticated) return null
-  const caps = backendCapabilities.value
-  if (caps?.external_arr_status === true) return 'status'
-  if (caps?.external_arr_registry_status === true && (caps.external_arr_status === undefined || caps.external_arr_status === false)) {
-    return 'registry'
-  }
-  return null
-})
-const externalStatusEnabled = computed(() => externalStatusSource.value !== null)
+const canReadExternalStatus = computed(() => !minimalMode.value && authStore.isAuthEnabled && authStore.isAuthenticated)
+const externalStatusEnabled = computed(() => canReadExternalStatus.value && backendCapabilities.value?.external_arr_status === true)
+// The setup registry and the revisioned connection inventory are different
+// contracts. Never poll both for the same dashboard.
+const registryStatusEnabled = computed(() => canReadExternalStatus.value && !externalStatusEnabled.value
+  && backendCapabilities.value?.external_arr_registry_status === true
+  && (backendCapabilities.value.external_arr_status === undefined || backendCapabilities.value.external_arr_status === false))
 const dashboardUpdatesSupported = computed(() => backendCapabilities.value?.dashboard_bulk_updates === true)
 const updateTimingSupported = computed(() => backendCapabilities.value?.update_timing_metrics === true)
 const dashboardMediaProtectionSupported = computed(() => backendCapabilities.value?.media_library_protection === true)
@@ -1092,7 +1090,7 @@ onUnmounted(() => {
 
     <div v-if="!minimalMode && (inventoryViewState === 'ready' || dashboardUpdatesSupported)" class="dashboard-toolbar">
       <div>
-        <h2 class="text-xl font-semibold">{{ externalStatusEnabled ? 'Local services' : 'Services' }} · {{ displayedProcesses.length }}</h2>
+        <h2 class="text-xl font-semibold">{{ (externalStatusEnabled || registryStatusEnabled) ? 'Local services' : 'Services' }} · {{ displayedProcesses.length }}</h2>
         <p v-if="inventoryViewState === 'ready'" class="dashboard-reorder-hint">
           <span class="hidden md:inline">Use the arrows to reorder services.</span>
           <span class="md:hidden">{{ touchReorderUnlocked ? 'Touch reorder is on. Drag a handle to move a service.' : 'Touch reorder is locked. Use the arrows to move services.' }}</span>
@@ -1284,24 +1282,21 @@ onUnmounted(() => {
     <section v-else-if="inventoryViewState === 'empty'" role="status" class="dashboard-empty">
       <span class="material-symbols-rounded dashboard-empty__icon" aria-hidden="true">stacks</span>
       <div>
-        <h2>{{ externalStatusEnabled ? 'No local services are enabled yet' : 'No services are enabled yet' }}</h2>
+        <h2>{{ (externalStatusEnabled || registryStatusEnabled) ? 'No local services are enabled yet' : 'No services are enabled yet' }}</h2>
         <p>Choose the media tools you want to run, then return here to manage their status and updates.</p>
       </div>
       <NuxtLink :to="{ name: 'onboarding' }" class="dashboard-empty__link">Open setup guide</NuxtLink>
     </section>
 
-    <ExternalArrStatus
-      v-if="externalStatusEnabled"
-      :key="externalStatusSource + ':' + authStore.user?.username"
-      :registry="externalStatusSource === 'registry'"
-    />
+    <ExternalArrServicesPanel v-if="registryStatusEnabled" :key="authStore.user?.username" />
+    <ExternalArrStatus v-if="externalStatusEnabled" :key="authStore.user?.username" />
     <p
       v-if="!minimalMode && authStore.isAuthEnabled && authStore.isAuthenticated
         && backendCapabilities?.external_connections === true && backendCapabilities.external_connections_protocol === 1"
       class="mt-2 text-sm text-slate-400"
     >
       Manage external connections in <NuxtLink :to="{ name: 'settings' }" class="underline">Settings</NuxtLink> under Onboarding.
-      <span v-if="!externalStatusEnabled">External status is not available on this backend.</span>
+      <span v-if="!externalStatusEnabled && !registryStatusEnabled">External status is not available on this backend.</span>
     </p>
 
     <dialog
