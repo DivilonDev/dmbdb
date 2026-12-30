@@ -4,6 +4,7 @@ import SecuritySettings from '~/components/SecuritySettings.vue'
 import SecurityIntegrity from '~/components/SecurityIntegrity.vue'
 import SecurityStorage from '~/components/SecurityStorage.vue'
 import SecurityRecords from '~/components/SecurityRecords.vue'
+import SecurityFindings from '~/components/SecurityFindings.vue'
 import SecurityOverview from '~/components/SecurityOverview.vue'
 import SecurityServices from '~/components/SecurityServices.vue'
 import { useSecurityMonitor } from '~/composables/useSecurityMonitor.js'
@@ -12,7 +13,7 @@ import {
 } from '~/helper/securityMonitoring.js'
 
 const {
-  overview, history, scan, error, message, busy, refreshing, reading, lastSync, refresh, loadHistory, submit,
+  overview, history, scan, stale, error, message, busy, refreshing, reading, lastSync, refresh, loadHistory, submit,
 } = useSecurityMonitor()
 const tabs = ['overview', 'activity', 'network', 'processes', 'accounts', 'integrity', 'posture', 'audit', 'findings', 'settings']
 const icons = {
@@ -94,7 +95,8 @@ function selectTab(key, preset = null) {
   message.value = ''
   if (isHistory.value) savedFilters.set(tab.value, { ...filters })
   tab.value = key
-  serviceFilter.value = ''
+  serviceFilter.value = key === 'network' ? preset?.service || '' : ''
+  if (serviceFilter.value) search.network = ''
   livePage.value = 0
   if (isHistory.value) {
     const defaults = key === 'activity' ? {} : { section: key }
@@ -171,8 +173,8 @@ async function save(payload, revision) {
     <p v-if="!overview && refreshing" role="status">Checking monitoring access…</p>
     <template v-if="overview">
       <div class="sec-flow status-line">
-        <strong class="state" :class="{ live: active && !error && overview.health.state === 'monitoring' }">
-          {{ error.startsWith('Live data') ? 'Stale snapshot' : readable(overview.health.state || 'unknown') }}
+        <strong class="state" :class="{ live: active && !error && !stale && overview.health.state === 'monitoring' }">
+          {{ stale ? 'Stale snapshot' : readable(overview.health.state || 'unknown') }}
         </strong>
         <span>{{ readable(overview.settings.profile) }} profile</span>
         <span>Last scan: {{ formatTime(overview.health.last_scan) }}</span>
@@ -195,7 +197,7 @@ async function save(payload, revision) {
           <button type="button" class="sec-primary" @click="selectTab('settings')">Configure monitoring</button>
         </section>
 
-        <SecurityOverview v-if="tab === 'overview'" :overview="overview" :busy="busy"
+        <SecurityOverview v-if="tab === 'overview'" :overview="overview" :busy="busy" :stale="stale"
           @inspect="selectTab" @related="related" @action="ask" />
 
         <section v-else-if="isHistory" class="sec-panel">
@@ -259,7 +261,8 @@ async function save(payload, revision) {
                 <strong>{{ count }}</strong>
               </div>
             </details>
-            <SecurityRecords :rows="history.items" :section="lastQuery?.section" :busy="busy || !active" @related="related" @action="ask" />
+            <SecurityFindings v-if="lastQuery?.section === 'findings'" :rows="history.items" :busy="busy || !active" @related="related" @action="ask" />
+            <SecurityRecords v-else :rows="history.items" :section="lastQuery?.section" :busy="busy || !active" @related="related" @action="ask" />
           </template>
         </section>
 
@@ -288,7 +291,7 @@ async function save(payload, revision) {
         <div v-show="tab === 'settings'">
           <SecuritySettings ref="settings" :overview="overview" :busy="busy || saving" @save="save" @action="ask" />
         </div>
-        <SecurityStorage v-if="tab === 'overview' || tab === 'settings'" :overview="overview" />
+        <SecurityStorage v-if="tab === 'overview' || tab === 'settings'" :overview="overview" :stale="stale" />
       </div>
       <dialog ref="dialog" aria-labelledby="security-confirm" class="sec-panel" @close="request = null">
         <form v-if="request" @submit.prevent="confirmAction">

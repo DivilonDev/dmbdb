@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue'
-import { evidence, findingObservation, formatTime, groupedNetwork, groupedResolver, integrityCheck, processLineage, readable, sections } from '~/helper/securityMonitoring.js'
+import { evidence, findingObservation, formatTime, groupedNetwork, groupedLocalPeer, groupedResolver, integrityCheck, processLineage, readable, sections } from '~/helper/securityMonitoring.js'
 
 import { recordNotes } from '~/helper/securityPresentation.js'
 import { serviceBrandUrl, serviceSymbol } from '~/helper/serviceBrands.js'
@@ -10,7 +10,7 @@ const emit = defineEmits(['related', 'action'])
 const records = computed(() => props.rows.map(row => ({
   row, observation: findingObservation(row, props.section),
   check: integrityCheck(row, props.section), grouped: groupedNetwork(row, props.section),
-  resolver: groupedResolver(row, props.section),
+  resolver: groupedResolver(row, props.section), localPeer: groupedLocalPeer(row, props.section),
   notes: recordNotes(row, props.section),
   logo: serviceBrandUrl({ process_name: row.service }),
   icon: serviceSymbol({ process_name: row.service }),
@@ -19,7 +19,7 @@ const records = computed(() => props.rows.map(row => ({
 
 <template>
   <div v-if="rows.length" class="records" :class="{ gallery: processes && section !== 'findings' }">
-    <details v-for="{ row, observation, check, grouped, resolver, notes, logo, icon } in records" :key="row.id ?? row.key">
+    <details v-for="{ row, observation, check, grouped, resolver, localPeer, notes, logo, icon } in records" :key="row.id ?? row.key">
       <summary :data-tone="row.severity">
         <span class="service-icon" aria-hidden="true">
           <img v-if="logo" :src="logo" width="23" height="23" alt="" loading="lazy" />
@@ -42,7 +42,7 @@ const records = computed(() => props.rows.map(row => ({
             </template>
             <template v-else-if="grouped">
               <span>Grouped</span>
-              <span v-if="Number.isSafeInteger(row.occurrences) && row.occurrences > 1">{{ row.occurrences }} {{ resolver ? 'sockets' : 'sessions' }}</span>
+              <span v-if="Number.isSafeInteger(row.occurrences) && row.occurrences > 1">{{ row.occurrences }} {{ resolver || localPeer ? 'sockets' : 'sessions' }}</span>
             </template>
             <span v-else-if="row.status || row.result || row.ownership || row.direction">
               {{ readable(row.status || row.result || row.ownership || row.direction) }}
@@ -56,6 +56,7 @@ const records = computed(() => props.rows.map(row => ({
         <p v-for="note in notes" :key="note.label">{{ note.detail }}</p>
         <p v-if="observation">{{ observation.detail }}</p>
         <p v-if="resolver">These UDP sockets share a process and a local resolver endpoint. Samples count observations, not DNS queries.</p>
+        <p v-else-if="localPeer">These sockets share a local process pair and peer port. Samples count observations, not connections. Traffic direction is unknown.</p>
         <p v-else-if="grouped">These sessions share a process and endpoint. Samples count observations, not individual connections.</p>
         <p v-if="row.remediation"><strong>Recommendation:</strong> {{ row.remediation }}</p>
         <div v-if="section === 'processes' && !row.section && processes" class="sec-flow">

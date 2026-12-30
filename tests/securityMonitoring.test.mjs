@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { findingPreview, recordNotes, severitySummary, shareOf } from '../helper/securityPresentation.js'
-import { evidence, findingObservation, formatTime, groupCounts, groupedNetwork, groupedResolver, historyQuery, historyStorage, integrityCheck, integrityCounts, localTime, matchingRows, securitySupported } from '../helper/securityMonitoring.js'
+import { findingPreview, incidentGroups, operationalSnapshot, recordNotes, severitySummary, shareOf } from '../helper/securityPresentation.js'
+import { evidence, findingObservation, formatTime, groupCounts, groupedNetwork, groupedLocalPeer, groupedResolver, historyQuery, historyStorage, integrityCheck, integrityCounts, localTime, matchingRows, securitySupported } from '../helper/securityMonitoring.js'
 
 test('requires an explicit v1 feature, not a version guess or truthy flag', () => {
   for (const input of [null, {}, { security_monitoring: true }, { security_monitoring: 1, security_monitoring_protocol: 1 }, { security_monitoring: true, security_monitoring_protocol: '1' }]) {
@@ -145,6 +145,117 @@ test('grouped local resolver sockets retain the peer port without inferring UDP 
   for (const changes of [{ section: 'audit' }, { status: 'observed' }, { dns_resolver_socket: undefined },
     { dns_resolver_socket: '1' }, { protocol: 'TCP' }, { state: 'BOUND' }, { scope: 'public' }, { port: 54 }]) {
     assert.equal(groupedResolver({ ...row, ...changes }, 'network'), false)
+  }
+})
+
+const listener = { infinidysk_native: true, managed_socket: true, direction: 'listener', state: 'LISTEN', protocol: 'TCP' }
+
+test('page-local incident grouping is reversible and does not pool dissimilar evidence or decisions', () => {
+  const row = { service: 'Media', rule: 'unexpected-listener', section: 'findings', severity: 'medium',
+    observation_state: 'historical', status: 'open', pid: 3, start_ticks: 111, last_seen: 10 }
+  const rows = [
+    { ...row, id: 1 }, { ...row, id: 2, severity: 'high' },
+    { ...row, ...listener, id: 3, last_seen: 18, ffprobe_match: 'next_sample', ffprobe_at: 20 },
+    ...[{ status: 'resolved' }, { observation_state: 'current' }, { service: 'Other' }, { rule: 'other' },
+      { pid: 19 }, { start_ticks: 222 }, { guest_process: 'guest' }, { registration_service: 'Media' },
+      { status: 'acknowledged' }, { rule: '' }, { rule: '' }].map((patch, index) => ({ ...row, id: index + 4, ...patch })),
+  ]
+  const before = structuredClone(rows)
+  const groups = incidentGroups(rows)
+  assert.equal(groups.length, rows.length - 1)
+  assert.deepEqual(groups[0].items.map(item => item.id), [1, 3])
+  assert.equal(groups[0].matched, 1)
+  assert.equal(groups[0].latest, 18)
+  assert.equal(groups[1].items[0], rows[1])
+  assert.deepEqual(incidentGroups(rows.slice(2))[0].items, [rows[2]])
+  assert.deepEqual(rows, before)
+})
+
+test('FFprobe and launch evidence explain observations without guessing or renaming the service', () => {
+  for (const kind of ['same_sample', 'previous_sample', 'next_sample']) {
+    const note = recordNotes({ ...listener, ffprobe_match: kind, ffprobe_at: 1767225600 }, kind === 'same_sample' ? 'network' : 'findings')[0]
+    assert.match(note.label, /FFprobe/)
+    assert.match(note.detail, /FFprobe/)
+  }
+  for (const launch_origin of ['controller_child', 'controller_descendant', 'external_candidate', 'unknown']) {
+    const note = recordNotes({ launch_origin }, 'processes')[0]
+    assert.ok(note.label)
+    assert.deepEqual(recordNotes({ launch_origin }, 'network'), [note])
+    assert.match(note.detail, /not|No verified/)
+    if (launch_origin === 'external_candidate') assert.match(note.detail, /process chain/)
+  }
+  for (const patch of [{ ...listener, ffprobe_match: 'previous_sample' }, { ...listener, ffprobe_match: 'next_sample', ffprobe_at: -1 },
+    { ...listener, managed_socket: false, ffprobe_match: 'same_sample' }, { ...listener, direction: 'outbound', ffprobe_match: 'same_sample' },
+    { ffprobe_match: 'later', ffprobe_at: 12 }, { launch_origin: 'toString' }, { launch_origin: ['controller_child'] }]) {
+    assert.deepEqual(recordNotes(patch, 'findings'), [])
+  }
+  assert.deepEqual(recordNotes({ launch_origin: 'unknown', ffprobe_match: 'same_sample' }, 'audit'), [])
+})
+
+test('operational anomalies require current typed evidence; missing data cannot imply a clear sample', () => {
+  const signal = { service: 'Media', kind: 'close_wait', count: 4, seconds: 900 }
+  const report = { state: 'monitoring', items: [{ ...signal, private_payload: 7 }], total: 4 }
+  assert.deepEqual(operationalSnapshot(report), { state: 'monitoring', items: [signal], total: 4 })
+  assert.equal(operationalSnapshot(report, true).state, 'unavailable')
+  assert.deepEqual(operationalSnapshot({ ...report, state: 'warming_up' }), { state: 'warming_up', items: [] })
+  for (const value of [undefined, {}, { ...report, items: null }, { ...report, items: [] }, { ...report, total: 0 },
+    ...[{ count: 0 }, { kind: 'unknown' }, { seconds: '30' }, { service: ' ' }].map(patch => ({ ...report, items: [{ ...signal, ...patch }] }))]) {
+    assert.equal(operationalSnapshot(value).state, 'unavailable')
+  }
+})
+
+test('socket health distinguishes process generations and unavailable turnover from legacy coverage', () => {
+  const waiting = { service: 'Media', kind: 'close_wait', count: 4, seconds: 900 }
+  const signal = { ...waiting, pid: 12, start_ticks: 150, user: 0 }
+  const second = { ...signal, pid: 19, start_ticks: 320, user: 1000 }
+  const report = { state: 'monitoring', items: [{ ...signal, guest_process: 'not-for-display' }, second] }
+  const legacy = operationalSnapshot(report)
+  assert.deepEqual(legacy.items, [signal, second])
+  assert.equal(legacy.churn_available, undefined)
+  assert.equal(operationalSnapshot({ ...report, churn_available: true }).churn_available, true)
+  const limited = operationalSnapshot({ ...report, churn_available: false })
+  assert.equal(limited.churn_available, false)
+  assert.deepEqual(limited.items, [signal, second])
+  assert.equal(operationalSnapshot({ state: 'warming_up', churn_available: false }).churn_available, false)
+  assert.equal(operationalSnapshot({ ...report, churn_available: false }, true).churn_available, undefined)
+  for (const patch of [{ pid: 0 }, { start_ticks: '150' }, { start_ticks: null }, { pid: -1 }]) {
+    const result = operationalSnapshot({ ...report, items: [{ ...signal, ...patch }] })
+    assert.deepEqual(result.items, [waiting])
+  }
+})
+
+test('time to budget and prior pressure are separate controller measurements', () => {
+  const last_pressure = { at: 1767225600, before_bytes: 105 * 1024 ** 2, after_bytes: 90 * 1024 ** 2, evicted: 125 }
+  const storage = { state: 'estimating', used_bytes: 90 * 1024 ** 2, budget_bytes: 100 * 1024 ** 2,
+    history_days: 7, growth_bytes_per_day: 20 * 1024 ** 2, estimated_days: 5, measured_seconds: 7200,
+    seconds_to_budget: 43200, last_pressure }
+  const summary = historyStorage(storage, true)
+  assert.equal(summary.untilBudget, 'About 12h 0m')
+  assert.equal(summary.estimate, 'About 5 days')
+  assert.deepEqual(summary.pressure, { at: formatTime(last_pressure.at), before: '105 MB', after: '90 MB', evicted: 125 })
+  for (const patch of [{ seconds_to_budget: null }, { seconds_to_budget: '43200' }, { seconds_to_budget: -1 }, { seconds_to_budget: 0 },
+    { state: 'limited' }, { state: 'stable' }, { measured_seconds: 0 }, { used_bytes: storage.budget_bytes }]) {
+    assert.equal(historyStorage({ ...storage, ...patch }, true).untilBudget, null)
+  }
+  assert.equal(historyStorage(storage, false).untilBudget, null)
+  assert.equal(historyStorage(storage, true, true).untilBudget, null)
+  assert.equal(historyStorage(storage, true, true).estimate, 'Unavailable')
+  for (const event of [null, { ...last_pressure, evicted: -1 }, { ...last_pressure, at: 1e20 }]) {
+    assert.equal(historyStorage({ ...storage, last_pressure: event }, true).pressure, null)
+  }
+})
+
+test('grouped local sockets preserve peer generation without inferring direction or leaking unrelated fields', () => {
+  const local_peer = { service: 'Media', pid: 12, start_ticks: 200, user: 1000, hidden: 'ignored' }
+  const row = { section: 'network', status: 'grouped', protocol: 'TCP', scope: 'installation',
+    state: 'ESTABLISHED', direction: 'unknown', confidence: 'unknown', port: 8096, local_peer,
+    local_address: '127.0.0.1', endpoint: '127.0.0.1', pid: 8, start_ticks: 110, user: 1000 }
+  assert.equal(groupedLocalPeer(row), true)
+  assert.deepEqual(evidence(row).slice(-5), [['Peer port', '8096'], ['Peer service', 'Media'],
+    ['Peer PID', '12'], ['Peer start ticks', '200'], ['Peer user', '1000']])
+  for (const patch of [{ scope: 'public' }, { section: 'findings' }, { local_peer: {} }, { local_peer: null },
+    { pid: local_peer.pid }, { endpoint: '192.0.2.8' }, { port: 80 }, { direction: 'outbound' }, { state: 'SYN_SENT' }]) {
+    assert.equal(groupedLocalPeer({ ...row, ...patch }), false)
   }
 })
 
