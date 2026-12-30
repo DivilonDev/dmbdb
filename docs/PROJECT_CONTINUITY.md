@@ -166,3 +166,18 @@ available for interaction in this Work session.
   after panel unmount. Focused store and routing tests (21) passed, and the
   browser fixture compiled locally without a browser run. Hosted browser,
   production build, rendered review and dashboard documentation are pending.
+
+### Fork synchronization · in progress
+
+- Reconcile fork dev at d962029 with upstream dev at a5d24e7, preserving the
+  setup, map and request-sharing work. Keep the upstream reviewed sign-in
+  flow, authenticated status view and revisioned connection management.
+- In the full dashboard, prefer `external_arr_status`. Only the explicit
+  `external_arr_registry_status` flag permits the alternate read-only snapshot
+  when the current protocol is absent or disabled. It uses the same fixed
+  backend endpoint with a separate projection. Never retry by changing
+  protocols or forward a legacy disconnect. Check both flags, missing flags,
+  signed-out sessions and minimal mode before shipping.
+- Verify Firefox and Chromium in both browser suites, including backup
+  storage support withdrawal and minimal dashboard mode. Separate map
+  changes remain on dedicated branches. No deployment is part of this sync.

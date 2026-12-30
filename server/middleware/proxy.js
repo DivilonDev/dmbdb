@@ -12,6 +12,7 @@ import {
   shouldPreserveExternalServiceRedirect,
   shouldRouteEmbeddedServiceApi,
 } from '../utils/embeddedServiceRoutes.js';
+import { classifyExternalArrStatusRequest, proxyExternalArrStatus, rejectLegacyExternalArrStatus } from '../utils/externalArrStatus.js';
 import { stripUiProxyCookies } from '../utils/proxyCookies.js';
 import { resolveTraefikTarget } from '../utils/traefikTarget.js';
 import { contextualizeEmbeddedRequest, embeddedRequestContext, normalizeEmbeddedService } from '../utils/embeddedRequestContext.js';
@@ -85,6 +86,13 @@ const SVELTEKIT_SPA_SERVICES = new Set(['riven_frontend']);
 // (NeutArr uses /static/; InfiniDysk and legacy NzbDAV are React SPAs that need a base for assets;
 // Kavita derives its API and hub prefixes from the document base URL.)
 const STATIC_PATH_SERVICES = new Set(['neutarr', 'infinidysk', 'nzbdav', 'kavita']);
+const DUMB_PROVIDER_API_PATHS = new Set([
+  '/api/auth/provider',
+  '/api/integrations/authelia/status',
+  '/api/integrations/authelia/tpa-domains',
+  '/api/integrations/authelia/tpa-route',
+  '/api/integrations/authelia/link-dumb',
+]);
 const DUMB_AUTH_API_PATHS = new Set([
   '/api/auth/login',
   '/api/auth/refresh',
@@ -111,7 +119,6 @@ const DUMB_PROCESS_API_PATHS = new Set([
   '/api/process/',
   '/api/process/service-status',
   '/api/process/processes',
-  '/api/process/external-arr-services',
   '/api/process/start-service',
   '/api/process/stop-service',
   '/api/process/restart-service',
@@ -143,7 +150,6 @@ const DUMB_PROCESS_API_PATHS = new Set([
   '/api/process/symlink-manifest/restore-async',
   '/api/process/symlink-manifest/compare',
 ]);
-const EXTERNAL_ARR_DISCONNECT_PATH = /^\/api\/process\/external-arr-services\/[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const DUMB_SEERR_SYNC_API_PATHS = new Set([
   '/api/seerr-sync/status',
   '/api/seerr-sync/failed',
@@ -178,7 +184,7 @@ const isDumbApiPath = (pathname) => {
     isDumbAuthApiPath(pathname) ||
     DUMB_CONFIG_API_PATHS.has(pathname) ||
     pathname.startsWith('/api/config/embedded-ui-routing/') ||
-    DUMB_PROCESS_API_PATHS.has(pathname) || EXTERNAL_ARR_DISCONNECT_PATH.test(pathname) ||
+    DUMB_PROCESS_API_PATHS.has(pathname) ||
     ['/api/process/installation-backups', '/api/process/backup-storage', '/api/process/setup', '/api/process/infinidysk-v2']
       .some(prefix => pathname === prefix || pathname.startsWith(prefix + '/')) ||
     DUMB_SEERR_SYNC_API_PATHS.has(pathname);
@@ -665,9 +671,32 @@ export default defineEventHandler(async (event) => {
     });
   }
 
+  // Status reads and legacy mutation attempts must never follow embedded context.
+  const externalArrRoute = classifyExternalArrStatusRequest(event.node.req.url);
+  if (externalArrRoute === 'legacy') return rejectLegacyExternalArrStatus(event.node.res);
+  if (externalArrRoute === 'status' || externalArrRoute === 'registry') {
+    return proxyExternalArrStatus(event.node, apiUrl, externalArrRoute);
+  }
+
+  // Keep peer management separate from embedded apps, even when an agent
+  // and a service share a name. Host identity comes only from the controller.
+  if (/^\/api\/process\/external-connections\/nodes(?:\/[a-z][a-z0-9_-]{0,63}(?:\/(?:read|preview|apply))?)?\/?(?:\?|$)/.test(event.node.req.url)) {
+    delete event.node.req.headers.cookie;
+    delete event.node.req.headers['x-dumb-ui-service'];
+    event.node.res.setHeader('Cache-Control', 'private, no-store');
+    return new Promise((resolve, reject) => {
+      apiProxy(event.node.req, event.node.res, error => error ? reject(error) : resolve());
+    });
+  }
+
   // Management sends credentials. Resolve the exact dashboard routes before
   // any embedded context and never let a stale service cookie select a target.
-  if (/^\/api\/process\/external-connections(?:\/(?:preview|confirm|[0-9a-f]{32}(?:\/(?:activity|mappings(?:\/(?:preview|apply))?))?))?$/.test(event.node.req.url)) {
+  const externalPath = event.node.req.url?.split('?', 1)[0].replace(/\/$/, '').match(/^\/api\/process\/external-connections(.*)$/)?.[1];
+  if (externalPath !== undefined && (
+    /^(?:\/(?:preview|confirm))?$/.test(externalPath) ||
+    /^\/admin(?:\/(?:diagnostics|(?:access|storage)(?:\/preview)?))?$/.test(externalPath) ||
+    /^\/[0-9a-f]{32}(?:\/(?:activity|mappings(?:\/(?:preview|apply))?))?$/.test(externalPath)
+  )) {
     delete event.node.req.headers.cookie;
     delete event.node.req.headers['x-dumb-ui-service'];
     event.node.res.setHeader('Cache-Control', 'private, no-store');
@@ -976,6 +1005,16 @@ export default defineEventHandler(async (event) => {
     }
     reqUrl = explicitContext.path;
     event.node.req.url = reqUrl;
+  }
+
+  // Honor deliberate iframe context above, but never let a retained service
+  // cookie or session cache choose the destination of dashboard provider calls.
+  if (!explicitContext && DUMB_PROVIDER_API_PATHS.has(reqUrl.split('?', 1)[0].replace(/\/$/, ''))) {
+    delete event.node.req.headers.cookie;
+    event.node.res.setHeader('Cache-Control', 'private, no-store');
+    return new Promise((resolve, reject) => {
+      apiProxy(event.node.req, event.node.res, error => error ? reject(error) : resolve());
+    });
   }
 
   // NOTE: WebSocket upgrades are now handled in server/plugins/websocket.ts

@@ -32,6 +32,7 @@
           v-if="!loading && statusMode !== 'unknown' && setupExpanded"
           type="button"
           class="dumb-button text-sm"
+          :disabled="busy || linkFlow.needsRefresh"
           @click="collapseSetup"
         >
           Collapse setup
@@ -106,7 +107,7 @@
             v-if="status?.managed?.configured && canEnsureAutheliaTpaRoute"
             type="button"
             class="dumb-button w-full shrink-0 sm:w-auto"
-            :disabled="busy"
+            :disabled="busy || linkFlow.needsRefresh"
             @click="ensureAutheliaRoute"
           >
             Create/reuse Authelia route
@@ -416,7 +417,7 @@
           </div>
           <button
             class="dumb-button dumb-button--primary w-full justify-self-start sm:w-auto"
-            :disabled="busy || (tpaRouteWillConfigure && !tpaRouteCompatible)"
+            :disabled="busy || linkFlow.needsRefresh || (tpaRouteWillConfigure && !tpaRouteCompatible)"
           >
             {{ busy ? 'Bootstrapping…' : 'Bootstrap and start Authelia' }}
           </button>
@@ -435,7 +436,7 @@
         <button
           type="button"
           class="dumb-button mt-3 w-full sm:w-auto"
-          :disabled="busy"
+          :disabled="busy || linkFlow.needsRefresh"
           @click="ensureAutheliaRoute"
         >
           {{ busy ? 'Configuring route…' : 'Create/reuse Authelia route in TPA' }}
@@ -546,7 +547,7 @@
       <details
         v-if="oidcSupported"
         class="wizard-step"
-        :open="status?.managed?.configured && !status?.managed?.clients?.includes('dumb')"
+        :open="Boolean(linkFlow.feedback || linkFlow.needsRefresh || (status?.managed?.configured && !status?.managed?.clients?.includes('dumb')))"
       >
         <summary><strong>2. Recommended — Use Authelia for DUMB sign-in</strong></summary>
         <p class="mt-3 text-sm text-[var(--app-text-muted)]">
@@ -560,48 +561,52 @@
             Test Authelia carefully before enabling SSO-only authentication.
           </template>
         </p>
-        <form class="mt-4 grid gap-3 lg:grid-cols-2" @submit.prevent="linkDumb">
-          <label class="field">
-            <span>DUMB public HTTPS URL</span>
-            <input
-              v-model="dumbForm.dumb_public_url"
-              class="dumb-control input"
-              placeholder="https://dumb.example.com"
-              required
-            />
-            <small>
-              The normal browser URL for DUMB, such as <code>https://dumb.example.com</code>.
-              Do not use localhost or an embedded service URL.
-            </small>
-          </label>
-          <label class="field">
-            <span>DUMB auth mode</span>
-            <select v-model="dumbForm.mode" class="dumb-control input">
-              <option v-if="hybridSupported" value="hybrid">SSO + local fallback (recommended)</option>
-              <option value="oidc">SSO only</option>
-            </select>
-          </label>
-          <div
-            v-if="tpaSupportsApplicationRoute('dumb') && tpaDomains.length"
-            class="lg:col-span-2 rounded border border-[var(--app-accent)] bg-[var(--app-accent-soft)] p-3"
+        <form class="mt-4 grid gap-3 lg:grid-cols-2" @submit.prevent="reviewDumbLink">
+          <fieldset class="contents" :disabled="busy || linkFlow.needsRefresh">
+            <label class="field">
+              <span>DUMB public HTTPS URL</span>
+              <input
+                v-model="dumbForm.dumb_public_url"
+                class="dumb-control input"
+                placeholder="https://dumb.example.com"
+                required
+              />
+              <small>
+                The normal browser URL for DUMB, such as <code>https://dumb.example.com</code>.
+                Do not use localhost or an embedded service URL.
+              </small>
+            </label>
+            <label class="field">
+              <span>DUMB auth mode</span>
+              <select v-model="dumbForm.mode" class="dumb-control input">
+                <option v-if="hybridSupported" value="hybrid">SSO + local fallback (recommended)</option>
+                <option value="oidc">SSO only</option>
+              </select>
+            </label>
+            <label class="field lg:col-span-2">
+              <span>Allowed Authelia groups <small>(blank allows every authenticated user)</small></span>
+              <input v-model="dumbAllowedGroups" class="dumb-control input" placeholder="admins, operators" />
+              <small>Use <code>admins</code> to restrict DUMB to the initial admin group.</small>
+            </label>
+            <div class="lg:col-span-2 rounded border border-[var(--app-border)] bg-[var(--app-panel-deep)] p-3 text-xs text-[var(--app-text-muted)]">
+              DUMB handles the callback URL, client ID, client secret, and Authelia's
+              internal token/userinfo addresses automatically.
+            </div>
+            <label v-if="dumbForm.mode === 'oidc'" class="lg:col-span-2 flex items-start gap-2 text-sm text-amber-100">
+              <input v-model="dumbForm.confirm_oidc_only" type="checkbox" class="mt-0.5" />
+              <span>I tested SSO and accept the lockout risk of removing local login.</span>
+            </label>
+          </fieldset>
+          <ManagedLinkReview
+            :flow="linkFlow"
+            :busy="busy"
+            :tpa-enabled="status?.tpa?.enabled"
+            :disabled="!status?.managed?.configured || (dumbForm.mode === 'oidc' && !dumbForm.confirm_oidc_only)"
           >
-            <div class="grid items-start gap-3 lg:grid-cols-2">
-              <label class="flex items-start gap-2 text-sm text-[var(--app-text-muted)]">
-                <input v-model="configureDumbRouteInTpa" type="checkbox" class="mt-0.5 accent-violet-500" />
-                <span>
-                  Ensure the Authelia portal route and create or reuse the DUMB public route in TPA
-                  <small class="mt-1 block text-[var(--app-text-faint)]">
-                    <template v-if="status?.dumb_frontend?.enabled">
-                      The route targets the DUMB-managed frontend over loopback.
-                    </template>
-                    <template v-else>
-                      This backend is not managing the frontend, so provide the
-                      external/dev frontend address Traefik can reach.
-                    </template>
-                    DUMB's own authentication remains responsible for protecting sign-in.
-                  </small>
-                </span>
-              </label>
+            <fieldset class="min-w-0 space-y-2" :disabled="busy || linkFlow.needsRefresh">
+              <p class="text-sm text-[var(--app-text-muted)]">
+                TPA will verify or create the Authelia portal route first, then the DUMB public route.
+              </p>
               <label class="field">
                 <span>TPA root FQDN for DUMB</span>
                 <select v-model="selectedTpaDomainId" class="dumb-control input" @change="applyDumbRouteSuggestion(true)">
@@ -610,67 +615,48 @@
                   </option>
                 </select>
               </label>
-            </div>
-            <div
-              v-if="!status?.dumb_frontend?.enabled && configureDumbRouteInTpa"
-              class="mt-3 grid gap-3 lg:grid-cols-2"
-            >
-              <label class="field">
-                <span>Frontend target host</span>
-                <input
-                  v-model="dumbRouteTargetHost"
-                  class="dumb-control input"
-                  placeholder="dmbdb_dev or a reachable IP"
-                  required
-                />
-                <small>
-                  Enter a hostname, container name, or IP reachable from Traefik.
-                  Containers must share a user-defined Docker network for container-name DNS.
-                </small>
-              </label>
-              <label class="field">
-                <span>Frontend target port</span>
-                <input
-                  v-model.number="dumbRouteTargetPort"
-                  type="number"
-                  min="1"
-                  max="65535"
-                  class="dumb-control input"
-                  required
-                />
-                <small>The dmbdb development server normally listens on port 3005.</small>
-              </label>
-            </div>
-            <p
-              v-if="dumbTpaRouteWillConfigure && !dumbTpaRouteCompatible"
-              class="mt-2 text-xs text-rose-300"
-            >
-              The DUMB public hostname must equal or be below the selected TPA root FQDN.
-            </p>
-            <p v-else class="mt-2 text-xs text-[var(--app-text-muted)]">
-              TPA preserves the selected domain's TLS settings and rejects hostname
-              conflicts without modifying the existing service.
-            </p>
-          </div>
-          <label class="field lg:col-span-2">
-            <span>Allowed Authelia groups <small>(blank allows every authenticated user)</small></span>
-            <input v-model="dumbAllowedGroups" class="dumb-control input" placeholder="admins, operators" />
-            <small>Use <code>admins</code> to restrict DUMB to the initial admin group.</small>
-          </label>
-          <div class="lg:col-span-2 rounded border border-[var(--app-border)] bg-[var(--app-panel-deep)] p-3 text-xs text-[var(--app-text-muted)]">
-            DUMB handles the callback URL, client ID, client secret, and Authelia's
-            internal token/userinfo addresses automatically.
-          </div>
-          <label v-if="dumbForm.mode === 'oidc'" class="lg:col-span-2 flex items-start gap-2 text-sm text-amber-100">
-            <input v-model="dumbForm.confirm_oidc_only" type="checkbox" class="mt-0.5" />
-            <span>I tested SSO and accept the lockout risk of removing local login.</span>
-          </label>
-          <button
-            class="dumb-button dumb-button--primary w-full justify-self-start sm:w-auto"
-            :disabled="busy || !status?.managed?.configured || (dumbTpaRouteWillConfigure && (!dumbTpaRouteCompatible || !dumbRouteTargetReady))"
-          >
-            Link DUMB authentication
-          </button>
+              <div
+                v-if="status?.dumb_frontend?.enabled === false"
+                class="mt-3 grid gap-3 lg:grid-cols-2"
+              >
+                <label class="field">
+                  <span>Frontend target host</span>
+                  <input
+                    v-model="dumbRouteTargetHost"
+                    class="dumb-control input"
+                    placeholder="dmbdb_dev or a reachable IP"
+                    required
+                  />
+                  <small>
+                    Enter a hostname, container name, or IP reachable from Traefik.
+                    Containers must share a user-defined Docker network for container-name DNS.
+                  </small>
+                </label>
+                <label class="field">
+                  <span>Frontend target port</span>
+                  <input
+                    v-model.number="dumbRouteTargetPort"
+                    type="number"
+                    min="1"
+                    max="65535"
+                    class="dumb-control input"
+                    required
+                  />
+                  <small>The dmbdb development server normally listens on port 3005.</small>
+                </label>
+              </div>
+              <p
+                v-if="!dumbTpaRouteCompatible"
+                class="mt-2 text-xs text-rose-300"
+              >
+                The DUMB public hostname must equal or be below the selected TPA root FQDN.
+              </p>
+              <p v-else class="mt-2 text-xs text-[var(--app-text-muted)]">
+                TPA preserves the selected domain's TLS settings and rejects hostname
+                conflicts without modifying the existing service.
+              </p>
+            </fieldset>
+          </ManagedLinkReview>
         </form>
       </details>
       <div
@@ -761,7 +747,7 @@
           </div>
           <button
             class="dumb-button dumb-button--primary w-full justify-self-start sm:w-auto"
-            :disabled="busy || !status?.managed?.configured || !status?.tpa?.enabled || (tpaAdminRouteWillConfigure && !tpaAdminRouteCompatible)"
+            :disabled="busy || linkFlow.needsRefresh || !status?.managed?.configured || !status?.tpa?.enabled || (tpaAdminRouteWillConfigure && !tpaAdminRouteCompatible)"
           >
             Link and restart TPA
           </button>
@@ -781,7 +767,7 @@
             <li>Do not stack it with TPA Service SSO on the same router.</li>
             <li>Creating the middleware does not protect anything until you attach it to a route.</li>
           </ul>
-          <button class="dumb-button dumb-button--primary mt-3 w-full sm:w-auto" :disabled="busy || !status?.managed?.configured" @click="configureForwardAuth">
+          <button class="dumb-button dumb-button--primary mt-3 w-full sm:w-auto" :disabled="busy || linkFlow.needsRefresh || !status?.managed?.configured" @click="configureForwardAuth">
             Create/update middleware
           </button>
         </div>
@@ -801,6 +787,8 @@ import {
   managedAutheliaStatusMode,
 } from '~/services/autheliaIntegration.js'
 import { createUniqueRequestKey } from '~/helper/uniqueRequestKey.js'
+import ManagedLinkReview from '~/components/ManagedLinkReview.vue'
+import { useManagedLink } from '~/composables/useManagedLink.js'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 
 const props = defineProps({
@@ -829,7 +817,6 @@ const tpaDomainsLoading = ref(false)
 const tpaDomainsError = ref('')
 const selectedTpaDomainId = ref('')
 const configureRouteInTpa = ref(true)
-const configureDumbRouteInTpa = ref(true)
 const configureTpaAdminRouteInTpa = ref(true)
 const dumbRouteTargetHost = ref('')
 const dumbRouteTargetPort = ref(3005)
@@ -929,12 +916,6 @@ const publicUrlMatchesSelectedDomain = (publicUrl) => {
     return false
   }
 }
-const dumbTpaRouteWillConfigure = computed(() => Boolean(
-  status.value?.tpa?.enabled
-  && selectedTpaDomain.value
-  && configureDumbRouteInTpa.value
-  && tpaSupportsApplicationRoute('dumb')
-))
 const tpaAdminRouteWillConfigure = computed(() => Boolean(
   status.value?.tpa?.enabled
   && selectedTpaDomain.value
@@ -944,16 +925,6 @@ const tpaAdminRouteWillConfigure = computed(() => Boolean(
 const dumbTpaRouteCompatible = computed(() =>
   publicUrlMatchesSelectedDomain(dumbForm.dumb_public_url)
 )
-const dumbRouteTargetReady = computed(() => {
-  if (status.value?.dumb_frontend?.enabled) return true
-  const port = Number(dumbRouteTargetPort.value)
-  return Boolean(
-    dumbRouteTargetHost.value.trim()
-    && Number.isInteger(port)
-    && port >= 1
-    && port <= 65535
-  )
-})
 const tpaAdminRouteCompatible = computed(() =>
   publicUrlMatchesSelectedDomain(tpaForm.tpa_public_url)
 )
@@ -972,6 +943,8 @@ const clearVerificationCode = () => {
 }
 
 const collapseSetup = () => {
+  if (busy.value || linkFlow.needsRefresh) return
+  linkFlow.cancel()
   clearVerificationCode()
   verificationCodeMessage.value = ''
   setupExpanded.value = false
@@ -1044,6 +1017,27 @@ const applyTpaRouteSuggestion = (force = false) => {
   }
 }
 
+const applyTpaDomains = (result) => {
+  tpaDomains.value = Array.isArray(result?.domains) ? result.domains : []
+  tpaRouteApplications.value = Array.isArray(result?.route_applications)
+    ? result.route_applications
+    : []
+  const currentSelection = tpaDomains.value.find(
+    (domain) => domain.id === selectedTpaDomainId.value
+  )
+  const configuredDomain = tpaDomains.value.find(
+    (domain) => domain.domain === bootstrapForm.cookie_domain
+  )
+  const preferred = currentSelection
+    || configuredDomain
+    || tpaDomains.value.find((domain) => domain.is_default)
+    || tpaDomains.value[0]
+  selectedTpaDomainId.value = preferred?.id || ''
+  applySelectedTpaDomain(false)
+  applyDumbRouteSuggestion(false)
+  applyTpaRouteSuggestion(false)
+}
+
 let loadGeneration = 0
 
 const retryStatus = () => {
@@ -1065,24 +1059,7 @@ const loadTpaDomains = async ({ fresh = false, bypassPending = false, bypassKey 
   try {
     const result = await autheliaIntegrationRepository.getTpaDomains({ fresh, bypassPending, bypassKey })
     if (generation !== loadGeneration) return
-    tpaDomains.value = Array.isArray(result?.domains) ? result.domains : []
-    tpaRouteApplications.value = Array.isArray(result?.route_applications)
-      ? result.route_applications
-      : []
-    const currentSelection = tpaDomains.value.find(
-      (domain) => domain.id === selectedTpaDomainId.value
-    )
-    const configuredDomain = tpaDomains.value.find(
-      (domain) => domain.domain === bootstrapForm.cookie_domain
-    )
-    const preferred = currentSelection
-      || configuredDomain
-      || tpaDomains.value.find((domain) => domain.is_default)
-      || tpaDomains.value[0]
-    selectedTpaDomainId.value = preferred?.id || ''
-    applySelectedTpaDomain(false)
-    applyDumbRouteSuggestion(false)
-    applyTpaRouteSuggestion(false)
+    applyTpaDomains(result)
   } catch (error) {
     if (generation !== loadGeneration) return
     tpaDomains.value = []
@@ -1094,6 +1071,35 @@ const loadTpaDomains = async ({ fresh = false, bypassPending = false, bypassKey 
   }
 }
 
+const applyStatus = (data) => {
+  status.value = data
+  if (!status.value?.managed?.verification_code_helper) {
+    clearVerificationCode()
+  }
+  if (!setupExpansionInitialized) {
+    setupExpanded.value = !status.value?.managed?.configured
+    setupExpansionInitialized = true
+  }
+  if (status.value?.managed?.public_url) {
+    bootstrapForm.public_url = status.value.managed.public_url
+    bootstrapForm.cookie_domain = status.value.managed.cookie_domain
+    bootstrapForm.authorization_policy = status.value.managed.authorization_policy
+  }
+  if (status.value?.dumb_frontend?.enabled) {
+    dumbRouteTargetHost.value = '127.0.0.1'
+    dumbRouteTargetPort.value = Number(status.value.dumb_frontend.port || 3005)
+  } else if (!dumbRouteTargetPort.value) {
+    dumbRouteTargetPort.value = 3005
+  }
+  if (import.meta.client && !dumbForm.dumb_public_url) {
+    const currentUrl = new URL(window.location.origin)
+    const localHosts = new Set(['localhost', '127.0.0.1', '[::1]'])
+    if (currentUrl.protocol === 'https:' && !localHosts.has(currentUrl.hostname)) {
+      dumbForm.dumb_public_url = currentUrl.origin
+    }
+  }
+}
+
 const load = async ({ fresh = false, bypassPending = false, bypassKey = null } = {}) => {
   const generation = ++loadGeneration
   const effectiveBypassKey = bypassKey ?? createUniqueRequestKey('integration')
@@ -1101,32 +1107,7 @@ const load = async ({ fresh = false, bypassPending = false, bypassKey = null } =
   try {
     const loadedStatus = await autheliaIntegrationRepository.getStatus({ fresh, bypassPending, bypassKey: effectiveBypassKey })
     if (generation !== loadGeneration) return
-    status.value = loadedStatus
-    if (!status.value?.managed?.verification_code_helper) {
-      clearVerificationCode()
-    }
-    if (!setupExpansionInitialized) {
-      setupExpanded.value = !status.value?.managed?.configured
-      setupExpansionInitialized = true
-    }
-    if (status.value?.managed?.public_url) {
-      bootstrapForm.public_url = status.value.managed.public_url
-      bootstrapForm.cookie_domain = status.value.managed.cookie_domain
-      bootstrapForm.authorization_policy = status.value.managed.authorization_policy
-    }
-    if (status.value?.dumb_frontend?.enabled) {
-      dumbRouteTargetHost.value = '127.0.0.1'
-      dumbRouteTargetPort.value = Number(status.value.dumb_frontend.port || 3005)
-    } else if (!dumbRouteTargetPort.value) {
-      dumbRouteTargetPort.value = 3005
-    }
-    if (import.meta.client && !dumbForm.dumb_public_url) {
-      const currentUrl = new URL(window.location.origin)
-      const localHosts = new Set(['localhost', '127.0.0.1', '[::1]'])
-      if (currentUrl.protocol === 'https:' && !localHosts.has(currentUrl.hostname)) {
-        dumbForm.dumb_public_url = currentUrl.origin
-      }
-    }
+    applyStatus(loadedStatus)
     await loadTpaDomains({ fresh, bypassPending, bypassKey: effectiveBypassKey, generation })
   } catch (error) {
     if (generation !== loadGeneration) return
@@ -1140,6 +1121,8 @@ const load = async ({ fresh = false, bypassPending = false, bypassKey = null } =
 }
 
 const run = async (action, successMessage) => {
+  if (busy.value || linkFlow.needsRefresh) return
+  linkFlow.cancel()
   busy.value = true
   message.value = ''
   try {
@@ -1205,60 +1188,35 @@ const ensureAutheliaRoute = () => run(
     : 'The Authelia portal route was created in TPA.',
 )
 
-const linkDumb = () => run(
-  async () => {
-    let autheliaRouteResult = null
-    let routeResult = null
-    if (dumbTpaRouteWillConfigure.value) {
-      autheliaRouteResult = (
-        await axios.post('/api/integrations/authelia/tpa-route', {
-          domain_id: selectedTpaDomainId.value,
-          application: 'authelia',
-        })
-      ).data
-      routeResult = (
-        await axios.post('/api/integrations/authelia/tpa-route', {
-          domain_id: selectedTpaDomainId.value,
-          application: 'dumb',
-          public_url: dumbForm.dumb_public_url,
-          target_host: dumbRouteTargetHost.value,
-          target_port: Number(dumbRouteTargetPort.value || 3005),
-        })
-      ).data
+const linkFlow = useManagedLink({
+  busy,
+  input: () => props.oidcSupported ? {
+    wizard: true,
+    selectedDomain: selectedTpaDomain.value
+      ? { id: selectedTpaDomain.value.id, domain: selectedTpaDomain.value.domain }
+      : null,
+    targetHost: dumbRouteTargetHost.value.trim(),
+    targetPort: dumbRouteTargetPort.value,
+    link: {
+      ...dumbForm,
+      issuer_url: status.value?.managed?.public_url,
+      allowed_groups: list(dumbAllowedGroups.value),
+    },
+  } : null,
+  refresh: ({ status: freshStatus, discovery }) => {
+    applyStatus(freshStatus)
+    if (discovery || !freshStatus.tpa.enabled) {
+      applyTpaDomains(discovery)
+      tpaDomainsError.value = ''
     }
-    try {
-      const linkResult = (
-        await axios.post('/api/integrations/authelia/link-dumb', {
-          ...dumbForm,
-          allowed_groups: list(dumbAllowedGroups.value),
-        })
-      ).data
-      return { linkResult, routeResult, autheliaRouteResult }
-    } catch (error) {
-      if (routeResult) {
-        const detail = error.response?.data?.detail || 'DUMB authentication linking failed.'
-        throw new Error(`The DUMB route was configured in TPA, but authentication linking failed: ${detail}`)
-      }
-      throw error
-    }
+    dumbForm.confirm_oidc_only = false
   },
-  (result) => {
-    const autheliaRouteMessage = result?.autheliaRouteResult?.created
-      ? ' The prerequisite Authelia portal route was created in TPA.'
-      : result?.autheliaRouteResult?.reused
-        ? ' The existing Authelia portal route was verified in TPA.'
-        : ''
-    const routeMessage = result?.routeResult?.created
-      ? ' Its public route was created in TPA.'
-      : result?.routeResult?.reused
-        ? ' Its existing compatible TPA route was reused.'
-        : ''
-    const authMessage = props.hybridSupported
-      ? 'DUMB sign-in is linked. Test SSO before switching away from hybrid mode.'
-      : 'DUMB sign-in is linked in SSO-only mode. Test sign-in before ending the current session.'
-    return `${authMessage}${autheliaRouteMessage}${routeMessage}`
-  },
-)
+})
+
+const reviewDumbLink = () => {
+  message.value = ''
+  return linkFlow.review()
+}
 
 const linkTpa = () => run(
   async () => {

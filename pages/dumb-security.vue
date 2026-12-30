@@ -1,20 +1,30 @@
 <script setup>
 import { computed, nextTick, onUnmounted, reactive, ref, watch } from 'vue'
 import SecuritySettings from '~/components/SecuritySettings.vue'
+import SecurityIntegrity from '~/components/SecurityIntegrity.vue'
+import SecurityStorage from '~/components/SecurityStorage.vue'
 import SecurityRecords from '~/components/SecurityRecords.vue'
+import SecurityOverview from '~/components/SecurityOverview.vue'
+import SecurityServices from '~/components/SecurityServices.vue'
 import { useSecurityMonitor } from '~/composables/useSecurityMonitor.js'
 import {
-  formatTime, groupCounts, historyQuery, localTime, matchingRows, pageSize, readable, sections, severities, timeline,
+  formatTime, historyQuery, localTime, matchingRows, pageSize, readable, sections, severities, timeline,
 } from '~/helper/securityMonitoring.js'
 
 const {
   overview, history, scan, error, message, busy, refreshing, reading, lastSync, refresh, loadHistory, submit,
 } = useSecurityMonitor()
 const tabs = ['overview', 'activity', 'network', 'processes', 'accounts', 'integrity', 'posture', 'audit', 'findings', 'settings']
+const icons = {
+  overview: 'space_dashboard', activity: 'timeline', network: 'hub', processes: 'memory',
+  accounts: 'group', integrity: 'verified_user', posture: 'policy', audit: 'history',
+  findings: 'manage_search', settings: 'tune',
+}
 const tab = ref('overview')
 const settings = ref(null)
 const saving = ref(false)
 const panel = ref(null)
+const navigation = ref(null)
 const isHistory = computed(() => ['activity', 'findings', 'audit'].includes(tab.value))
 const freshFilters = () => ({ section: '', q: '', service: '', rule: '', status: '', severity: '', period: '', since: '', until: '' })
 const filters = reactive(freshFilters())
@@ -27,13 +37,19 @@ const livePage = ref(0)
 const inventory = computed(() => overview.value?.inventory || {})
 const onDemand = computed(() => !overview.value?.settings.network_sec && overview.value?.settings.profile !== 'disabled')
 const rows = computed(() => {
-  if (tab.value === 'integrity') return [...(inventory.value.integrity || []), ...(inventory.value.files || [])]
+  if (tab.value === 'integrity') {
+    const targets = overview.value?.settings.integrity_sec === 0 ? [] : inventory.value.integrity || []
+    return [...targets, ...(inventory.value.files || []).map(row => ({ ...row, section: 'files' }))]
+  }
   if (tab.value === 'network' && scan.value) return scan.value.rows
   return inventory.value[tab.value] || []
 })
-const matches = computed(() => matchingRows(rows.value, search[tab.value] || ''))
+const serviceFilter = ref('')
+const matches = computed(() => matchingRows(
+  serviceFilter.value ? rows.value.filter(row => row.service === serviceFilter.value) : rows.value,
+  search[tab.value] || '',
+))
 const currentRows = computed(() => matches.value.slice(livePage.value, livePage.value + pageSize))
-const activeFindings = computed(() => overview.value?.findings || [])
 const coverage = computed(() => overview.value?.coverage || {})
 const active = computed(() => overview.value?.settings.profile !== 'disabled')
 const actions = {
@@ -45,13 +61,14 @@ const request = ref(null)
 const reason = ref('')
 const hours = ref(24)
 
-watch(() => search[tab.value], () => { livePage.value = 0 })
+watch([serviceFilter, () => search[tab.value]], () => { livePage.value = 0 })
 watch(matches, list => { if (livePage.value >= list.length) livePage.value = 0 })
 watch(overview, value => {
   if (!value) {
     dialog.value?.close()
     request.value = priorFilters.value = lastQuery.value = null
     savedFilters.clear()
+    serviceFilter.value = ''
     Object.assign(filters, freshFilters())
     for (const key of Object.keys(search)) delete search[key]
     tab.value = 'overview'
@@ -59,7 +76,10 @@ watch(overview, value => {
 })
 
 function focusPanel() {
-  nextTick(() => panel.value?.focus())
+  nextTick(() => {
+    panel.value?.focus({ preventScroll: true })
+    navigation.value?.scrollIntoView({ block: 'nearest' })
+  })
 }
 async function searchHistory(start = 0, fresh = true) {
   try {
@@ -74,6 +94,7 @@ function selectTab(key, preset = null) {
   message.value = ''
   if (isHistory.value) savedFilters.set(tab.value, { ...filters })
   tab.value = key
+  serviceFilter.value = ''
   livePage.value = 0
   if (isHistory.value) {
     const defaults = key === 'activity' ? {} : { section: key }
@@ -136,12 +157,12 @@ async function save(payload, revision) {
     <header class="dumb-page-head">
       <div class="dumb-page-head__copy">
         <h1 class="dumb-page-title">Security</h1>
-        <p class="dumb-page-description">Inspect this installation's activity, investigate findings and review monitoring coverage.</p>
+        <p class="dumb-page-description">Review findings and activity inside this installation.</p>
       </div>
       <div class="dumb-page-actions">
-        <button type="button" :disabled="refreshing || busy" @click="refresh">
+        <button type="button" :disabled="refreshing || busy" :aria-label="overview ? 'Refresh snapshot' : 'Retry'" @click="refresh">
           <span class="material-symbols-rounded" aria-hidden="true">refresh</span>
-          {{ overview ? 'Refresh snapshot' : 'Retry' }}
+          <span :class="{ 'refresh-caption': overview }">{{ overview ? 'Refresh snapshot' : 'Retry' }}</span>
         </button>
       </div>
     </header>
@@ -150,17 +171,22 @@ async function save(payload, revision) {
     <p v-if="!overview && refreshing" role="status">Checking monitoring access…</p>
     <template v-if="overview">
       <div class="sec-flow status-line">
-        <strong>{{ readable(overview.settings.profile) }}</strong>
-        <span>{{ readable(overview.health.state || 'unknown') }}</span>
+        <strong class="state" :class="{ live: active && !error && overview.health.state === 'monitoring' }">
+          {{ error.startsWith('Live data') ? 'Stale snapshot' : readable(overview.health.state || 'unknown') }}
+        </strong>
+        <span>{{ readable(overview.settings.profile) }} profile</span>
         <span>Last scan: {{ formatTime(overview.health.last_scan) }}</span>
         <span>Snapshot: {{ formatTime(lastSync) }}</span>
         <span v-if="overview.health.dropped || overview.health.skipped || overview.health.errors" class="sec-badge" data-tone="medium">
           Dropped: {{ overview.health.dropped }} · Skipped: {{ overview.health.skipped }} · Errors: {{ overview.health.errors }}
         </span>
       </div>
-      <nav aria-label="Security views" class="sec-flow">
+      <nav ref="navigation" aria-label="Security views" class="sec-flow">
         <button v-for="key in tabs" :key="key" type="button" :aria-current="tab === key ? 'page' : undefined"
-          @click="selectTab(key)">{{ readable(key) }}</button>
+          @click="selectTab(key)">
+          <span class="material-symbols-rounded" aria-hidden="true">{{ icons[key] }}</span>
+          {{ readable(key) }}
+        </button>
       </nav>
       <div ref="panel" tabindex="-1" class="sec-content">
         <section v-if="!active && tab !== 'settings'" class="sec-panel">
@@ -169,46 +195,8 @@ async function save(payload, revision) {
           <button type="button" class="sec-primary" @click="selectTab('settings')">Configure monitoring</button>
         </section>
 
-        <template v-if="tab === 'overview'">
-          <section class="sec-panel">
-            <h2>Unresolved findings</h2>
-            <p>Counts include acknowledged findings, even when no longer observed. Zero findings does not mean every check ran.</p>
-            <div class="severity-grid">
-              <button v-for="level in severities" :key="level" type="button" :data-tone="level"
-                @click="selectTab('findings', { section: 'findings', severity: level })">
-                <span>{{ readable(level) }}</span><strong>{{ overview.counts[level] ?? '—' }}</strong>
-              </button>
-            </div>
-            <SecurityRecords :rows="activeFindings" section="findings" :busy="busy || !active" @related="related" @action="ask" />
-            <button type="button" class="sec-flow" @click="selectTab('findings')">All findings</button>
-          </section>
-          <div v-if="active" class="summaries">
-            <section v-for="[key, field] in [['network', 'scope'], ['processes', 'ownership']]" :key="key" class="sec-panel">
-              <h2>{{ sections[key] }}</h2>
-              <p>{{ coverage[key] || 'Coverage not reported' }}</p>
-              <div v-for="[label, count] in groupCounts(inventory[key] || [], field)" :key="label" class="bar">
-                <span>{{ readable(label) }}</span>
-                <meter min="0" :max="inventory[key].length" :value="count" :aria-label="label"></meter>
-                <strong>{{ count }}</strong>
-              </div>
-              <button type="button" class="sec-flow" @click="selectTab(key)">Inspect {{ key }}</button>
-            </section>
-          </div>
-          <section class="sec-panel">
-            <h2>Monitoring coverage</h2>
-            <p>Short-lived activity can occur between samples. Connection direction may be inferred. Only attributed sockets are shown, not host-wide bandwidth.</p>
-            <dl class="sec-grid">
-              <div v-for="(value, key) in coverage" :key="key">
-                <dt>{{ readable(key) }}</dt><dd>{{ value }}</dd>
-              </div>
-            </dl>
-            <div class="sec-flow">
-              <button type="button" @click="selectTab('activity', { section: 'baseline' })">Review baseline</button>
-              <button type="button" @click="selectTab('activity', { section: 'exceptions' })">Review exceptions</button>
-              <button type="button" @click="selectTab('settings')">Collector health and settings</button>
-            </div>
-          </section>
-        </template>
+        <SecurityOverview v-if="tab === 'overview'" :overview="overview" :busy="busy"
+          @inspect="selectTab" @related="related" @action="ask" />
 
         <section v-else-if="isHistory" class="sec-panel">
           <h2>{{ readable(tab) }} history</h2>
@@ -278,11 +266,16 @@ async function save(payload, revision) {
         <section v-else-if="tab !== 'settings' && active" class="sec-panel">
           <h2>{{ sections[tab] }} snapshot</h2>
           <p>{{ (tab === 'network' && scan?.coverage) || coverage[tab] || 'Coverage not reported' }}</p>
-          <p v-if="tab === 'integrity'">{{ coverage.files }} An open descriptor does not prove a read. A change alone does not identify the writer.</p>
+          <template v-if="tab === 'integrity'">
+            <SecurityIntegrity :overview="overview" />
+            <p>{{ coverage.files }} Watchers can miss events. An open descriptor does not prove a read. A change alone does not identify the writer.</p>
+          </template>
           <p v-if="tab === 'network'">Direction may be inferred. A listener does not prove Internet exposure. Shared network traffic is not included.</p>
           <p v-if="tab === 'network' && onDemand">Connections are on demand. {{ scan ? 'Snapshot taken ' + formatTime(scan.time) : 'No on-demand snapshot yet.' }}</p>
+          <SecurityServices :rows="rows" v-model="serviceFilter" />
           <div class="sec-flow">
             <label>Filter snapshot<input type="search" v-model="search[tab]" placeholder="Search observed details" /></label>
+            <button v-if="serviceFilter || search[tab]" type="button" @click="search[tab] = ''; serviceFilter = ''">Clear snapshot filters</button>
             <button v-if="tab === 'network' && onDemand" type="button" :disabled="busy || scanCooling" @click="scanNetwork">Scan now</button>
             <button type="button" @click="selectTab('activity', { section: tab })">View history</button>
             <span>{{ matches.length }} {{ matches.length === 1 ? 'observation' : 'observations' }}</span>
@@ -295,6 +288,7 @@ async function save(payload, revision) {
         <div v-show="tab === 'settings'">
           <SecuritySettings ref="settings" :overview="overview" :busy="busy || saving" @save="save" @action="ask" />
         </div>
+        <SecurityStorage v-if="tab === 'overview' || tab === 'settings'" :overview="overview" />
       </div>
       <dialog ref="dialog" aria-labelledby="security-confirm" class="sec-panel" @close="request = null">
         <form v-if="request" @submit.prevent="confirmAction">
@@ -343,8 +337,22 @@ async function save(payload, revision) {
 .security .sec-flow {
   display: flex; gap: .65rem; align-items: center; flex-wrap: wrap; margin-top: 1rem;
 }
-.security nav.sec-flow { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: .35rem; }
-.security nav.sec-flow button { padding-inline: .2rem; font-size: .825rem; }
+.security nav.sec-flow {
+  display: flex; gap: .25rem; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin;
+  padding: .32rem; border-radius: .95rem; background: var(--app-bg-soft); border: 1px solid var(--app-border-soft);
+}
+.security nav.sec-flow button {
+  flex: 1 0 auto; min-height: 2.75rem; gap: .35rem; padding: .5rem .65rem; font-size: .825rem;
+  color: var(--app-text-muted); border-color: transparent; background: transparent;
+}
+.security nav.sec-flow button[aria-current] {
+  background: var(--app-surface); color: var(--dumb-signal);
+  border-color: color-mix(in srgb, var(--dumb-signal) 40%, var(--app-border));
+}
+.security nav.sec-flow .material-symbols-rounded { font-size: 1.1rem; }
+.security .status-line .state { display: inline-flex; align-items: center; gap: .4rem; color: var(--app-text); }
+.security .status-line .state::before { content: ''; height: .5rem; width: .5rem; border-radius: 50%; background: var(--app-text-faint); }
+.security .status-line .state.live::before { background: var(--dashboard-ok); }
 .security .status-line { color: var(--app-text-muted); font-size: .8rem; }
 .security h2 { font-size: 1.1rem; font-weight: 650; }
 .security h3 { font-size: 1rem; font-weight: 600; margin: 1.5rem 0 .3rem; }
@@ -372,9 +380,9 @@ async function save(payload, revision) {
 .security .sec-danger { border-color: var(--app-danger); }
 .security .timeline { margin-top: 1rem; }
 .security .timeline summary { cursor: pointer; }
-.security .severity-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: .5rem; }
-.security .severity-grid button { flex-direction: column; align-items: flex-start; display: flex; gap: .15rem; border-top: .23rem solid var(--tone); }
-.security .severity-grid strong { font-size: 1.45rem; font-variant-numeric: tabular-nums; }
+.security .sec-heading { display: flex; gap: .35rem .7rem; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.security button.sec-link { color: var(--dumb-signal); background: transparent; border-color: transparent; padding: .3rem; font-size: .81rem; }
+.security .sec-link .material-symbols-rounded { font-size: 1.05rem; }
 .security [data-tone] { --tone: var(--app-text-faint); }
 .security [data-tone=critical] { --tone: #ef3457; }
 .security [data-tone=high] { --tone: #f97316; }
@@ -386,24 +394,32 @@ async function save(payload, revision) {
   border: 1px solid color-mix(in srgb, var(--tone) 60%, var(--app-surface));
   color: var(--app-text); padding: .15rem .55rem; border-radius: 1rem;
 }
-.security .summaries { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
 .security .bar { display: grid; grid-template-columns: 8rem 1fr 3rem; gap: .6rem; align-items: center; margin-top: .6rem; }
 .security .bar meter { width: 100%; }
 .security .bar strong { text-align: right; }
-@container security (max-width: 925px) {
-  .security nav.sec-flow { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@container security (max-width: 1120px) {
+  .security nav.sec-flow button { flex-direction: column; gap: .15rem; padding: .45rem; font-size: .79rem; }
 }
-@container security (max-width: 460px) {
-  .security nav.sec-flow { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-  .security nav.sec-flow button { grid-column: span 2; }
-  .security nav.sec-flow button:nth-child(n+7) { grid-column: span 3; }
-}
-@container security (max-width: 690px) {
-  .security .summaries { grid-template-columns: 1fr; gap: 0; }
-  .security .severity-grid { gap: .25rem; }
-  .security .severity-grid button { font-size: .72rem; padding: .35rem .1rem; align-items: center; }
+@container security (max-width: 745px) {
+  .security nav.sec-flow { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .security nav.sec-flow button { padding: .4rem .12rem; font-size: .77rem; }
   .security .sec-flow button { min-height: 2.75rem; }
   .security :is(input, select) { font-size: 1rem; }
   .security .bar { grid-template-columns: minmax(4rem, 1fr) 1fr 2rem; }
+}
+@container security (max-width: 630px) {
+  .security .dumb-page-head { flex-direction: row; justify-content: space-between; align-items: center; gap: .65rem; padding-bottom: .65rem; margin-bottom: .75rem; }
+  .security .dumb-page-description { display: none; }
+  .security .status-line { margin: 0; gap: .25rem .75rem; }
+  .security .status-line > span:nth-child(3) { flex-basis: 100%; }
+  .security .dumb-page-actions .refresh-caption { display: none; }
+  .security .dumb-page-actions button { min-height: 2.75rem; min-width: 2.75rem; padding: .4rem; }
+  .security .dumb-page-actions .material-symbols-rounded { font-size: 1.3rem; }
+}
+@container security (max-width: 415px) {
+  .security nav.sec-flow { padding: .2rem; gap: .15rem; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .security nav.sec-flow button { grid-column: span 2; flex-direction: row; font-size: .78rem; }
+  .security nav.sec-flow button:nth-child(n+7) { grid-column: span 3; }
+  .security nav.sec-flow .material-symbols-rounded { display: none; }
 }
 </style>

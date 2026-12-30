@@ -60,11 +60,13 @@ export const authRepository = () => {
   /**
    * Verify if the current access token is valid
    * @param {string} token
+   * @param {{signal?: AbortSignal}} [options]
    * @returns {Promise<{valid: boolean, username?: string}>}
    */
-  const verifyToken = async (token) => {
+  const verifyToken = async (token, { signal } = {}) => {
     const response = await axios.post('/api/auth/verify', null, {
-      params: { token }
+      params: { token },
+      signal,
     })
     return response.data
   }

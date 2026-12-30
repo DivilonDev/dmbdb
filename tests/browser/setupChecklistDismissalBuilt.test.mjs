@@ -98,7 +98,12 @@ const fixture = async ({ supported = true, startupControls = false, serviceCount
       if (path === '/api/config/') return send({ dumb: { onboarding_completed: true, ui: { sidebar: {}, log_timestamp: {} } }, plex: services[0].config })
       if (metadataRead && path === '/api/config/process-config/schema') return send({ type: 'object', properties: {} })
       if (metadataRead && path === '/api/config/service-config') return send({ config: {}, config_format: 'json' })
-      if (path === '/api/process/capabilities') return send(state.supported ? { api_version: '2.25.0', setup_arrangements: true, ...(state.startupControls ? { startup_lifecycle: true, startup_readiness_recheck: true, startup_readiness_recheck_protocol: 1, startup_history_preferences: true, startup_history_preferences_protocol: 1 } : {}) } : { startup_lifecycle: true })
+      if (path === '/api/process/capabilities') {
+        const capabilities = state.supported
+          ? { api_version: '2.25.0', setup_arrangements: true, ...(state.startupControls ? { startup_lifecycle: true, startup_readiness_recheck: true, startup_readiness_recheck_protocol: 1, startup_history_preferences: true, startup_history_preferences_protocol: 1 } : {}) }
+          : { startup_lifecycle: true }
+        return send(externalArrSupported ? { ...capabilities, external_arr_status: true } : capabilities)
+      }
       if (path === '/api/preferences/startup-history') {
         const snapshot = () => ({ schema_version: 1, installation_id: 'fixture_installation', principal_scope: 'account', principal_id: 'fixture_principal', server_time: Math.floor(Date.now() / 1000), revision: state.historyRevision, records: state.historyRecords })
         if (request.method === 'GET') return send(snapshot())
@@ -137,7 +142,13 @@ const fixture = async ({ supported = true, startupControls = false, serviceCount
       }
       if (path === '/api/process/dependency-graph') return send({ edges: [{ source: 'DUMB API', target: 'Plex', classification: 'hard', strength: 'hard_runtime', signals: ['configured'] }] })
       if (path === '/api/process/external-arr-services') return externalArrSupported
-        ? send({ services: [{ id: 'external_arr.movies', label: 'External Radarr', service_key: 'radarr', status: 'connected', freshness: 'fresh' }] })
+        ? send({ services: [{
+            id: 'a'.repeat(32), revision: 'b'.repeat(32), external: true,
+            label: 'External Radarr', service_key: 'radarr', status: 'connected',
+            freshness: 'fresh', checked_at: new Date().toISOString(), version: '5.0.0',
+            health: { status: 'unknown', checked_at: null, counts: null, truncated: false },
+            capabilities: { disconnect: false },
+          }] })
         : send({ detail: 'External Arr inventory unsupported in this fixture.' }, 404)
       if (path === '/api/process/service-status') return send({ process_name: url.searchParams.get('process_name'), status: 'running', healthy: true, health_status: 'healthy' })
       if (path === '/api/process/core-services') return send({ core_services: [] })
@@ -418,13 +429,14 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
       const { page, errors } = opened
       await page.goto(app.origin + '/')
       await page.getByRole('heading', { name: 'Services', exact: true }).waitFor()
-      assert.equal(await page.getByTestId('external-arr-services').count(), 0)
+      const panel = page.getByRole('region', { name: 'External services', exact: true })
+      assert.equal(await panel.count(), 0)
       assert.equal(app.state.calls.filter(call => call.path === '/api/process/external-arr-services').length, 0)
       await toggleMinimalPreference(page)
-      await page.getByTestId('external-arr-service-movies').waitFor()
+      await panel.getByText('External Radarr', { exact: true }).waitFor()
       assert.equal(app.state.calls.filter(call => call.path === '/api/process/external-arr-services').length, 1)
       await toggleMinimalPreference(page)
-      await page.getByTestId('external-arr-services').waitFor({ state: 'detached' })
+      await panel.waitFor({ state: 'detached' })
       assert.equal(app.state.calls.filter(call => call.path === '/api/process/external-arr-services').length, 1)
       assert.deepEqual(errors, [])
       assert.deepEqual(app.state.unexpectedMutations, [])
@@ -1563,7 +1575,35 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
       const opened = await openBrowser(type, app.origin)
       browser = opened.browser
       const { page, errors } = opened
+      const desktop = page.viewportSize()
+      await page.setViewportSize({ width: 390, height: 700 })
       await page.goto(app.origin + '/')
+      // The cards are lazy-loaded. Visit each one rather than relying on the
+      // browser's preload margin or a second copy of the logo in the sidebar.
+      const cardLogos = new Set()
+      for (const service of ['DUMB API', ...brands]) {
+        const selector = `[data-service-name="${service}"] .service-tile__identity img`
+        const image = page.locator(selector)
+        await image.scrollIntoViewIfNeeded()
+        // Firefox can reject decode() before a lazy request has started.
+        await page.waitForFunction(selector => {
+          const img = document.querySelector(selector)
+          return img?.complete && img.naturalWidth > 0
+        }, selector)
+        const src = await image.evaluate(async img => {
+          await img.decode()
+          return img.currentSrc
+        })
+        const logo = new URL(src)
+        assert.equal(logo.origin, app.origin, service)
+        if (service === 'DUMB API') assert.equal(logo.pathname, '/images/dumb-logo.png')
+        else {
+          assert.ok(logo.pathname.startsWith('/images/service-logos/'), service)
+          cardLogos.add(logo.pathname)
+        }
+      }
+      assert.equal(cardLogos.size, brands.length)
+      await page.setViewportSize(desktop)
       await page.waitForFunction(() => {
         const logos = [...document.images].filter(img => img.getAttribute('src')?.startsWith('/images/service-logos/') && img.naturalWidth)
         const apiLogo = document.querySelector('.service-tile__identity img[src="/images/dumb-logo.png"]')
@@ -1583,7 +1623,11 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
       const notices = page.locator('[data-in-app-notices]:visible')
       for (const button of await nav.getByRole('button').all()) {
         await button.click()
-        await page.waitForFunction(() => document.activeElement?.matches('.settings-section-toggle'))
+        await button.and(nav.locator('[aria-current="page"]')).waitFor()
+        await page.waitForFunction(() => {
+          const target = document.getElementById(location.hash.slice(1))
+          return document.activeElement === target?.querySelector('.settings-section-toggle[aria-expanded="true"]')
+        })
         assert.equal(await notices.count(), /Notifications/.test(await button.innerText()) ? 1 : 0)
       }
       await page.getByLabel('Find a setting').fill('icon attribution')

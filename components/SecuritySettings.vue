@@ -4,6 +4,7 @@ import { formatTime, readable } from '~/helper/securityMonitoring.js'
 
 const props = defineProps({ overview: { type: Object, required: true }, busy: Boolean })
 const emit = defineEmits(['save', 'action'])
+const profileIcons = { disabled: 'pause_circle', minimal: 'adjust', standard: 'shield', enhanced: 'radar', custom: 'tune' }
 const profiles = {
   disabled: 'Stop additional monitoring. Existing history remains subject to expiry.',
   minimal: 'Periodic checks and audit events. Network inspection on demand, without connection history.',
@@ -22,6 +23,7 @@ const limits = [
   ['cooldown_min', 'Notification cooldown (minutes)', 1, 1440],
 ]
 const saved = computed(() => props.overview.settings)
+const health = computed(() => Object.entries(props.overview.health).filter(([key]) => key !== 'storage'))
 const draft = ref({})
 const guestAvailable = computed(() => props.overview.lxc_guest_available === true)
 const guestUnavailable = computed(() => !guestAvailable.value && draft.value.lxc_guest === true)
@@ -67,13 +69,15 @@ defineExpose({ revert })
   <form class="sec-panel" @submit.prevent="save">
     <h2>Monitoring profile</h2>
     <p>Monitoring runs locally, even with the dashboard closed. DUMB observes and notifies; it does not block traffic or stop services.</p>
-    <div class="sec-flow profiles">
+    <div class="profiles">
       <button v-for="(description, key) in profiles" :key="key" type="button"
-        :aria-pressed="draft.profile === key" :disabled="busy" @click="choose(key)">
-        {{ readable(key) }}
+        :aria-pressed="draft.profile === key" :aria-label="readable(key)" :disabled="busy" @click="choose(key)">
+        <span class="material-symbols-rounded" aria-hidden="true">{{ profileIcons[key] }}</span>
+        <strong>{{ readable(key) }}</strong>
+        <small>{{ description }}</small>
       </button>
     </div>
-    <p>{{ profiles[draft.profile] }}</p>
+
     <template v-if="draft.profile !== 'disabled'">
       <div v-if="showGuestScope">
         <h3>Monitoring scope</h3>
@@ -144,7 +148,7 @@ defineExpose({ revert })
   <section class="sec-panel">
     <h2>Collector health</h2>
     <dl class="sec-grid">
-      <div v-for="(value, key) in overview.health" :key="key">
+      <div v-for="[key, value] in health" :key="key">
         <dt>{{ readable(key) }}</dt>
         <dd>{{ ['last_scan', 'sensor_last_seen'].includes(key) ? formatTime(value) : value ?? 'Unavailable' }}</dd>
       </div>
@@ -160,7 +164,17 @@ defineExpose({ revert })
 </template>
 
 <style scoped>
-.profiles { margin-bottom: .65rem; }
+.profiles { display: grid; gap: .6rem; grid-template-columns: repeat(5, minmax(0, 1fr)); margin-block: 1rem; }
+.profiles button { flex-direction: column; align-items: flex-start; justify-content: flex-start; text-align: left; padding: 1rem; }
+.profiles button[aria-pressed=true] { border-color: var(--dumb-signal); color: var(--app-text); background: color-mix(in srgb, var(--dumb-signal) 12%, var(--app-surface)); }
+.profiles strong { font-weight: 650; }
+.profiles small { font-size: .79rem; font-weight: 400; color: var(--app-text-muted); }
+.profiles .material-symbols-rounded { color: var(--dumb-signal); font-size: 1.25rem; }
+@container security (max-width: 860px) {
+  .profiles { grid-template-columns: 1fr; }
+  .profiles button { display: grid; grid-template-columns: auto 1fr; gap: .15rem .6rem; align-items: center; padding: .7rem; }
+  .profiles small { grid-column: 2; }
+}
 .check { display: inline-flex; align-items: center; gap: .6rem; }
 .check input { accent-color: var(--app-accent); width: 1rem; height: 1rem; }
 fieldset { min-width: 0; border: none; padding: 0; }
