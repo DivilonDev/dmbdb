@@ -1,13 +1,15 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import SecurityIntegrity from './SecurityIntegrity.vue'
-import SecurityRecords from './SecurityRecords.vue'
+import SecurityFindings from './SecurityFindings.vue'
+import SecurityOperational from './SecurityOperational.vue'
 import { groupCounts, readable } from '~/helper/securityMonitoring.js'
 import { findingPreview, severitySummary, shareOf } from '~/helper/securityPresentation.js'
 
 const props = defineProps({
   overview: { type: Object, required: true },
   busy: Boolean,
+  stale: Boolean,
 })
 const emit = defineEmits(['inspect', 'related', 'action'])
 const active = computed(() => props.overview.settings.profile !== 'disabled')
@@ -16,13 +18,11 @@ const recent = computed(() => props.overview.findings || [])
 const previews = computed(() => findingPreview(recent.value))
 const selected = ref('All')
 const service = ref('')
-const expanded = ref(false)
 const selectedRows = computed(() => previews.value
   .filter(group => selected.value === 'All' || selected.value === group.label)
   .flatMap(group => group.items))
 const visible = computed(() => selectedRows.value.filter(row => !service.value || row.service === service.value))
 const services = computed(() => [...new Set(recent.value.map(r => r.service).filter(Boolean))].sort())
-watch([service, selected], () => { expanded.value = false })
 
 const metrics = computed(() => [
   ['network', 'scope', 'Network', 'hub', 'sockets'],
@@ -91,6 +91,9 @@ const metrics = computed(() => [
       </div>
     </section>
 
+    <SecurityOperational v-if="active && overview.operational" :report="overview.operational" :stale="stale"
+      @inspect="(key, preset) => emit('inspect', key, preset)" />
+
     <section class="sec-panel queue">
       <div class="sec-heading">
         <h2>Recent findings</h2>
@@ -108,16 +111,13 @@ const metrics = computed(() => [
         <button v-for="group in previews" :key="group.label" type="button" :aria-pressed="selected === group.label"
           @click="selected = group.label">{{ group.label }} <b>{{ group.items.length }}</b></button>
       </div>
-      <SecurityRecords v-if="visible.length" :rows="expanded ? visible : visible.slice(0, 5)" section="findings"
+      <SecurityFindings v-if="visible.length" :key="JSON.stringify([selected, service])" :rows="visible" preview
         :busy="busy || !active" @related="emit('related', $event)" @action="(action, row) => emit('action', action, row)" />
       <div v-else class="quiet">
         <span class="material-symbols-rounded" aria-hidden="true">manage_search</span>
         <strong>{{ recent.length ? 'No matches in the preview' : 'No recent findings reported' }}</strong>
         <p>{{ recent.length ? 'Change the filters or open Findings to search all retained records.' : 'Review monitoring coverage to see what was checked.' }}</p>
       </div>
-      <button v-if="visible.length > 5" class="queue-more" type="button" :aria-expanded="expanded" @click="expanded = !expanded">
-        {{ expanded ? 'Show fewer' : 'Show ' + (visible.length - 5) + ' more' }}
-      </button>
     </section>
 
     <section class="sec-panel coverage">
@@ -185,7 +185,6 @@ const metrics = computed(() => [
 .evidence-filters { gap: .35rem; }
 .evidence-filters button { font-size: .8rem; min-height: 2.2rem; padding: .25rem .55rem; gap: .4rem; }
 .evidence-filters b { font-variant-numeric: tabular-nums; font-weight: 650; }
-.queue-more { width: 100%; margin-top: .8rem; }
 .quiet { padding: 1.7rem .5rem; text-align: center; }
 .quiet > span { color: var(--dumb-signal); display: block; margin-bottom: .55rem; font-size: 1.8rem; }
 .coverage-list > div { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; padding: .6rem 0; border-bottom: 1px solid var(--app-border-soft); }

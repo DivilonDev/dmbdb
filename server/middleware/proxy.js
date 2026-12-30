@@ -125,6 +125,7 @@ const DUMB_PROCESS_API_PATHS = new Set([
   '/api/process/start-core-service',
   '/api/process/core-services',
   '/api/process/dependency-graph',
+  '/api/process/dependency-graph/aggregate',
   '/api/process/dependency-graph/all',
   '/api/process/optional-services',
   '/api/process/capabilities',
@@ -2057,8 +2058,8 @@ export default defineEventHandler(async (event) => {
               const isReactSPA = REACT_SPA_SERVICES.has(serviceFromUrl) ||
                 REACT_SPA_SERVICES.has(serviceType) ||
                 (isStaticPathService(serviceFromUrl) && /infinidysk|nzbdav/i.test(serviceFromUrl));
-              // Audiobookshelf's Nuxt router must see its compiled native base,
-              // without the outer dashboard service prefix.
+              // Audiobookshelf 2 (Nuxt) and 3 (Next) both expect /audiobookshelf.
+              // Strip only the dashboard prefix, not the native base or its assets.
               const needsRouterPrefixStrip = isReactSPA || isNextRootPathApp ||
                 serviceFromUrl === 'audiobookshelf' || serviceType === 'audiobookshelf';
               const routerFixScript = needsRouterPrefixStrip ? `<script>

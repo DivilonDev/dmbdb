@@ -73,8 +73,9 @@ function friendlyCopy(field, serviceName) {
     label: 'Add your Usenet provider accounts',
     description: 'Enter your provider server, sign-in details and connection limits. Use accounts you already have; DUMB does not create a provider account for you.',
   }
+  if (family === 'chaptarr') return { label: field.label || 'Book settings', description: field.description || '' }
   if (name === 'arr_instances' || name === 'arrs') return {
-    label: `Which movie, TV or music apps should ${serviceName} connect to?`,
+    label: `Which library apps should ${serviceName} connect to?`,
     description: "Select the exact app instances you want. Use 'Choose no connections' if you want this integration off; an unselected app will not be connected.",
   }
   if (family === 'lidarr' && name === 'root_folder') return {

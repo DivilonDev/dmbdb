@@ -59,9 +59,10 @@ before(async () => {
     state.calls.push({ method: req.method, path: req.url, payload })
     if (path === '/security/status') return send({ version: 1, available: state.available })
     if (state.denied) return send({}, 403)
+    if (path === '/security/overview' && state.failRefresh) return send({})
     if (path === '/security/overview' && state.holdRefresh) await state.holdRefresh
     if (path === '/security/overview') return send({
-      lxc_guest_available: state.lxcAvailable,
+      lxc_guest_available: state.lxcAvailable, operational: state.operational,
       installation_id: state.installation, revision: state.revision, settings: state.settings, presets, health: { state: 'monitoring', last_scan: 1767225600, storage: state.storage },
       coverage: state.coverage || { network: 'Shared namespace' }, counts: state.counts || { high: 1 }, findings: state.findings || [finding],
       inventory: state.inventory || { network: [state.socket || socket], processes: [] },
@@ -69,7 +70,7 @@ before(async () => {
     if (path === '/security/history' && req.method === 'POST') {
       const items = (state.records || [finding]).filter(row =>
         (!payload.section || row.section === payload.section) && (!payload.status || row.status === payload.status))
-      return send({ items, total: items.length })
+      return send({ items: items.slice(payload.offset, payload.offset + payload.limit), total: items.length })
     }
     if (path === '/security/settings' && req.method === 'PUT') {
       if (payload.expected_revision !== state.revision || payload.expected_installation_id !== state.installation) return send({}, 409)
@@ -265,6 +266,7 @@ for (const [name, engine] of [['Chromium', chromium], ['Firefox', firefox]]) {
     assert.equal(await main.locator('summary').count(), 0)
     for (const call of state.calls.filter(call => call.method === 'PUT')) {
       assert.equal('lxc_guest' in call.payload.settings, false)
+      assert.equal('provider_dns' in call.payload.settings, false)
     }
     assert.deepEqual(unexpected, [])
     assert.deepEqual(errors, [])
@@ -353,6 +355,10 @@ for (const [name, engine] of [['Chromium', chromium], ['Firefox', firefox]]) {
       state: 'estimating', private_field: 'not-for-display' }
     const grouped = { ...socket, id: 8, section: 'network', status: 'grouped', occurrences: 5000, count: 25,
       direction: 'outbound', pid: 40, start_ticks: 555, port: 443, first_seen: 1767225600, last_seen: 1767225800 }
+    const pair = { ...grouped, id: 12, protocol: 'TCP', state: 'ESTABLISHED', scope: 'installation',
+      summary: 'Local socket pair', direction: 'unknown', confidence: 'unknown', user: 1000, port: 8096,
+      endpoint: '127.0.0.1', local_address: '127.0.0.1', occurrences: 27, count: 50,
+      local_peer: { service: 'Player', pid: 44, start_ticks: 220, user: 1000 } }
     const resolver = { ...grouped, id: 9, dns_resolver_socket: true, protocol: 'UDP', state: 'PEER', scope: 'host-local',
       summary: 'UDP local resolver', direction: 'unknown', port: 53, occurrences: 64, count: 101 }
     state = {
@@ -362,7 +368,7 @@ for (const [name, engine] of [['Chromium', chromium], ['Firefox', firefox]]) {
         network: [{ ...socket, pid: 40, local_port: 57422, port: 443 }],
         processes: [{ key: 'p', service: 'DUMB health check', summary: 'Controller health probe', pid: 12,
           ownership: 'healthcheck', context: 'Packaged controller probe', arguments: 'not-for-display' }] },
-      records: [grouped, resolver, finding],
+      records: [grouped, resolver, pair, finding],
     }
     const browser = await engine.launch()
     t.after(() => browser.close())
@@ -431,6 +437,10 @@ for (const [name, engine] of [['Chromium', chromium], ['Firefox', firefox]]) {
     await detail('Resolver port', '53')
     await detail('Direction', 'unknown')
     await main.getByText(/Samples count observations, not DNS queries/).waitFor()
+    await summary('27 sockets').click()
+    await detail('Peer service', 'Player')
+    await detail('Peer port', '8096')
+    await main.getByText(/Traffic direction is unknown/).waitFor()
     await fits()
     await click('Network')
     await summary(socket.summary).click()
@@ -576,6 +586,143 @@ for (const [name, engine] of [['Chromium', chromium], ['Firefox', firefox]]) {
     await main.getByText('7 matching records', { exact: true }).waitFor()
     assert.equal(state.calls.filter(call => call.path === '/security/history').at(-1).payload.severity, 'high')
     assert.ok(state.calls.every(call => call.method === 'GET' || call.path === '/security/history'))
+    assert.deepEqual(errors, [])
+    assert.deepEqual(unexpected, [])
+  })
+
+  test(name + ': repeated incidents keep individual controls, pressure evidence and privacy choices', { timeout: 90000 }, async t => {
+    const rows = Array.from({ length: 52 }, (_, index) => ({
+      ...finding, id: index + 1, summary: 'Local listener ' + (index + 1), observation_state: 'historical',
+      infinidysk_native: true, managed_socket: true, direction: 'listener', state: 'LISTEN', protocol: 'TCP',
+      ...(index < 3 ? { ffprobe_match: 'next_sample', ffprobe_at: 1767225601 } : {}),
+    }))
+    state = {
+      supported: true, available: true, calls: [], settings: { ...presets.standard, provider_dns: false },
+      installation: 'fixture-monitor', revision: 'a', findings: rows.slice(0, 8), records: rows,
+      counts: { critical: 0, high: 52, medium: 0, low: 0, info: 0 },
+      storage: { state: 'estimating', used_bytes: 90 * 1024 ** 2, budget_bytes: 100 * 1024 ** 2,
+        history_days: 7, growth_bytes_per_day: 20 * 1024 ** 2, estimated_days: 5, measured_seconds: 7200, seconds_to_budget: 43200,
+        last_pressure: { at: 1767225600, evicted: 88, before_bytes: 101 * 1024 ** 2, after_bytes: 90 * 1024 ** 2 } },
+      operational: { state: 'monitoring', total: 4, items: [
+        { kind: 'connection_churn', count: 57, seconds: 58, service: 'Other', private_field: 'do-not-show' },
+        { kind: 'close_wait', count: 4, seconds: 1800, service: 'Media' },
+      ] },
+      inventory: { network: [socket, { ...socket, service: 'Other', key: 'other' }], processes: [] },
+    }
+    const browser = await engine.launch()
+    t.after(() => browser.close())
+    const page = await browser.newPage({ viewport: { width: 1360, height: 950 } })
+    page.setDefaultTimeout(12000)
+    const errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    await page.route('**/*', route => new URL(route.request().url()).origin === origin
+      ? route.continue() : route.fulfill({ status: 200, json: [] }))
+    await page.addInitScript(() => {
+      localStorage.setItem('dumb_access_token', 'fixture-dashboard')
+      localStorage.setItem('dumb_remember_me', 'true')
+    })
+    await page.goto(origin + '/dumb-security')
+    const main = page.locator('main.security')
+    const click = label => main.getByRole('button', { name: label, exact: true }).click()
+    const visible = label => main.getByText(label, { exact: true }).waitFor()
+    const fits = async () => assert.ok(await main.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+    await main.locator('.gauge').getByText('52', { exact: true }).waitFor()
+    await visible('8 records · 1 group in this preview')
+    await visible('3 of 8 linked to FFprobe')
+    await main.getByRole('heading', { name: 'Operational anomalies' }).waitFor()
+    await visible('Showing 2 of 4 operational signals.')
+    await visible('About 12h 0m')
+    assert.doesNotMatch(await main.innerText(), /Turnover assessment unavailable/)
+    await main.getByText(/88 records removed/).waitFor()
+    assert.match(await main.innerText(), /57 socket replacements in 58 s/)
+    assert.match(await main.innerText(), /4 sockets in CLOSE_WAIT/)
+    assert.doesNotMatch(await main.innerText(), /do-not-show/)
+    await fits()
+    const incident = main.locator('details.incident > summary')
+    await incident.click()
+    await main.locator('.incident .records summary').filter({ hasText: 'Local listener 2' }).click()
+    await main.getByText(/The same listener matched/).filter({ visible: true }).first().waitFor()
+    await page.setViewportSize({ width: 360, height: 760 })
+    await fits()
+    await click('Show individually')
+    await click('Show 3 more')
+    assert.equal(await main.locator('.records summary').count(), 8)
+    await click('Group repeats')
+    const waiting = { kind: 'close_wait', count: 4, seconds: 1800, service: 'Media' }
+    state.operational = { state: 'monitoring', churn_available: false, total: 2, items: [
+      { ...waiting, pid: 12, start_ticks: 150, user: 0 },
+      { ...waiting, pid: 19, start_ticks: 320, user: 1000, guest_process: 'not-for-display' },
+    ] }
+    await click('Refresh snapshot')
+    await main.getByText(/Turnover assessment unavailable/).waitFor()
+    const affected = main.locator('.operational li')
+    assert.equal(await affected.count(), 2)
+    assert.match(await affected.first().innerText(), /PID 12 · Start ticks 150 · UID 0/)
+    assert.match(await affected.last().innerText(), /PID 19 · Start ticks 320 · UID 1000/)
+    assert.match(await affected.last().innerText(), /4 sockets in CLOSE_WAIT/)
+    assert.doesNotMatch(await main.innerText(), /not-for-display|socket replacements/)
+    await fits()
+    await affected.first().getByRole('button', { name: 'View sockets for Media' }).click()
+    await visible('1 observation')
+    assert.equal(await main.getByLabel('Choose a service').inputValue(), 'Media')
+    await click('Findings')
+    await visible('52 matching records')
+    await visible('50 records · 1 group in this page')
+    await click('Next')
+    await visible('2 records · 1 group in this page')
+    await incident.click()
+    await main.locator('.incident .records summary').filter({ hasText: 'Local listener 52' }).click()
+    await click('Acknowledge')
+    await click('Confirm acknowledge')
+    await main.getByRole('dialog').waitFor({ state: 'hidden' })
+    await visible('Review: Acknowledged')
+    assert.deepEqual(state.calls.filter(call => call.path === '/security/action').map(call => call.payload.id), [52])
+    assert.equal(state.calls.filter(call => call.path === '/security/history').at(-1).payload.offset, 50)
+    await click('Previous')
+    await visible('50 records · 1 group in this page')
+    await fits()
+    state.failRefresh = true
+    await click('Refresh snapshot')
+    await visible('Stale snapshot')
+    await Promise.all([
+      page.waitForResponse(response => response.url().endsWith('/api/dumb-security/history')),
+      click('Search history'),
+    ])
+    await visible('50 records · 1 group in this page')
+    await click('Overview')
+    await visible('Stale snapshot')
+    await main.getByText(/current, complete network sample is unavailable/).waitFor()
+    assert.doesNotMatch(await main.innerText(), /socket replacements|CLOSE_WAIT|About 12h 0m/)
+    state.failRefresh = false
+    state.operational = { ...state.operational, churn_available: true }
+    await click('Refresh snapshot')
+    await visible('PID 12 · Start ticks 150 · UID 0')
+    assert.doesNotMatch(await main.innerText(), /Turnover assessment unavailable/)
+    await click('Settings')
+    const option = main.getByRole('checkbox', { name: 'Match provider hostnames with DNS' })
+    const save = async () => {
+      await click('Save settings')
+      await main.getByText('Unsaved changes').waitFor({ state: 'hidden' })
+      return state.calls.filter(call => call.method === 'PUT').at(-1).payload.settings
+    }
+    assert.equal(await option.isChecked(), false)
+    await option.check()
+    assert.deepEqual(await save(), { profile: 'standard', provider_dns: true })
+    await main.getByLabel('Network (0 or').fill('0')
+    await option.waitFor({ state: 'hidden' })
+    assert.equal((await save()).provider_dns, false)
+    await click('Standard')
+    assert.equal(await option.isChecked(), false)
+    await option.check()
+    await click('Minimal')
+    await option.waitFor({ state: 'hidden' })
+    assert.deepEqual(await save(), { profile: 'minimal', provider_dns: false })
+    state.operational = { state: 'warming_up', items: [] }
+    await click('Refresh snapshot')
+    await click('Overview')
+    await main.getByText(/Collecting consecutive network samples/).waitFor()
+    assert.doesNotMatch(await main.innerText(), /socket replacements|CLOSE_WAIT/)
+    await fits()
     assert.deepEqual(errors, [])
     assert.deepEqual(unexpected, [])
   })

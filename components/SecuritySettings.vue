@@ -25,6 +25,13 @@ const limits = [
 const saved = computed(() => props.overview.settings)
 const health = computed(() => Object.entries(props.overview.health).filter(([key]) => key !== 'storage'))
 const draft = ref({})
+const supportsProviderDns = computed(() => typeof saved.value.provider_dns === 'boolean')
+const canResolve = computed(() => supportsProviderDns.value
+  && ['standard', 'enhanced', 'custom'].includes(draft.value.profile)
+  && draft.value.network_sec > 0)
+watch(canResolve, enabled => {
+  if (!enabled && supportsProviderDns.value) draft.value.provider_dns = false
+})
 const guestAvailable = computed(() => props.overview.lxc_guest_available === true)
 const guestUnavailable = computed(() => !guestAvailable.value && draft.value.lxc_guest === true)
 const showGuestScope = computed(() => guestAvailable.value || saved.value.lxc_guest === true || guestUnavailable.value)
@@ -46,6 +53,12 @@ function choose(key) {
   const next = { ...(preset || draft.value), profile: key }
   // Scope is an independent consent, never inherited from preset defaults.
   if (showGuestScope.value) next.lxc_guest = key !== 'disabled' && draft.value.lxc_guest === true
+  if (supportsProviderDns.value) {
+    next.provider_dns = ['standard', 'enhanced', 'custom'].includes(key)
+      && next.network_sec > 0 && draft.value.provider_dns === true
+  } else {
+    delete next.provider_dns
+  }
   draft.value = next
 }
 const missingProcessScope = computed(() => draft.value.sensors && !draft.value.processes_sec)
@@ -60,6 +73,8 @@ function save() {
   } else {
     delete payload.lxc_guest
   }
+  if (supportsProviderDns.value) payload.provider_dns = canResolve.value && draft.value.provider_dns === true
+  else delete payload.provider_dns
   emit('save', payload, revision.value)
 }
 defineExpose({ revert })
@@ -89,6 +104,13 @@ defineExpose({ revert })
         <p id="lxc-scope">Enable only for a guest dedicated to DUMB. Active collectors can inspect all guest processes, their network sockets and Linux accounts, including unrelated services. This does not monitor the Proxmox host.</p>
         <p v-if="guestUnavailable" role="alert">Guest-wide monitoring is unavailable. DUMB has fallen back to installation-only monitoring. Clear this option before saving changes.</p>
         <p>With this off, native monitoring covers only the DUMB controller and its descendants. Existing records remain subject to retention.</p>
+      </div>
+      <div v-if="canResolve" class="dns-consent">
+        <label class="check">
+          <input type="checkbox" v-model="draft.provider_dns" :disabled="busy" aria-describedby="provider-dns" />
+          Match provider hostnames with DNS
+        </label>
+        <p id="provider-dns">When a scheduled check detects a connection burst, the controller can send configured provider hostnames to the system resolver. This does not contact the destination, verify TLS or clear a finding on its own.</p>
       </div>
       <h3>Collection intervals</h3>
       <p>Seconds between scans. Set an interval to 0 to turn off that collector. Editing a value selects Custom.</p>
@@ -175,6 +197,8 @@ defineExpose({ revert })
   .profiles button { display: grid; grid-template-columns: auto 1fr; gap: .15rem .6rem; align-items: center; padding: .7rem; }
   .profiles small { grid-column: 2; }
 }
+.dns-consent { margin-top: 1rem; background: var(--app-bg-soft); border-radius: .75rem; padding: .85rem 1rem; }
+.dns-consent p { font-size: .83rem; margin-bottom: 0; }
 .check { display: inline-flex; align-items: center; gap: .6rem; }
 .check input { accent-color: var(--app-accent); width: 1rem; height: 1rem; }
 fieldset { min-width: 0; border: none; padding: 0; }

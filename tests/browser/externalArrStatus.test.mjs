@@ -329,7 +329,14 @@ test('registry-only dashboards read one legacy snapshot and prefer the current p
   for (const capability of [null, true]) {
     const { page, state } = await dashboard(t, chromium, { capability, registry: true })
     const panel = statusPanel(page)
-    await panel.getByText(capability ? /Remote access denied/ : /^Music$/).waitFor()
+    if (capability) {
+      await panel.getByText('Last known: Remote access denied', { exact: true }).waitFor()
+      assert.equal(await panel.getByRole('listitem').count(), 3)
+    } else {
+      const heading = panel.getByRole('heading', { name: 'Music', level: 3, exact: true })
+      await heading.waitFor()
+      assert.equal(await panel.getByRole('listitem').count(), 1)
+    }
     assert.equal(await panel.getByRole('button').count(), 1)
     assert.equal(await panel.getByRole('link').count(), 0)
     if (!capability) {

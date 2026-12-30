@@ -6,6 +6,7 @@ import useService from '~/services/useService.js'
 import { useProcessesStore } from '~/stores/processes.js'
 import DescriptionText from '~/components/DescriptionText.vue'
 import { descriptionPlainText } from '~/helper/descriptionText.js'
+import { isBookOption } from '~/helper/chaptarrSetup.js'
 import { sourceOptionUpdates } from '~/helper/sourceSelection.js'
 import {
   validateAioStreamsAdminCredentials,
@@ -132,6 +133,7 @@ function onFieldChangeFor(instName, key, raw) {
 // ------------------------------------
 const descriptions = computed(() => store.currentServiceOptions.descriptions || {})
 function shouldRenderField(key) {
+  if (serviceKey.value === 'chaptarr' && (store.chaptarrSetup.existing || isBookOption(key))) return false
   if (['infinidysk', 'nzbdav'].includes(serviceKey.value)
     && ['runtime_generation', 'mount_backend', 'mount_path', 'v2_runtime_dir', 'v2_data_dir', 'v2_release_version'].includes(key)) return false
   if (['infinidysk', 'nzbdav'].includes(serviceKey.value) && store.coreUsesNativeRuntime(serviceKey.value) && isSetupInfiniDyskLegacyOption(key)) return false
@@ -300,7 +302,7 @@ const displayInstanceName = computed(() => {
 const hasAnyOptions = computed(() => {
   if (hasMultiInstances.value) return Object.keys(sharedDefaults.value || {}).length > 0
   const baseKeys = keys.value || []
-  return baseKeys.length > 0 || isZurg.value || isPlex.value || isCliDebrid.value || isRivenFrontend.value || isAioStreams.value || (isDecypharr.value && ('use_embedded_rclone' in metadata.value || 'mount_type' in metadata.value))
+  return baseKeys.length > 0 || (serviceKey.value === 'chaptarr' && store.chaptarrSetup.choices.length > 0) || isZurg.value || isPlex.value || isCliDebrid.value || isRivenFrontend.value || isAioStreams.value || (isDecypharr.value && ('use_embedded_rclone' in metadata.value || 'mount_type' in metadata.value))
 })
 
 // auto-skip handled by servicesMetaWithOptions in onboarding store
@@ -474,9 +476,66 @@ const mountTypeOptions = [
           </em>
         </h2>
 
-        <div v-if="guidedApplied" class="dumb-panel dumb-panel--quiet mb-4 rounded-md border border-[var(--app-accent)] bg-[var(--app-bg-soft)] p-3 text-sm text-[var(--app-accent)]">
+        <div v-if="guidedApplied && serviceKey !== 'chaptarr'" class="dumb-panel dumb-panel--quiet mb-4 rounded-md border border-[var(--app-accent)] bg-[var(--app-bg-soft)] p-3 text-sm text-[var(--app-accent)]">
           Guided setup applied recommended defaults. Review these settings and adjust anything that doesn't match your workflow.
         </div>
+
+        <fieldset v-if="serviceKey === 'chaptarr' && store.chaptarrSetup.choices.length"
+          class="dumb-panel dumb-panel--quiet space-y-3 rounded-lg border border-[var(--app-border)] p-4">
+          <legend class="px-1 font-semibold">Book downloads</legend>
+          <p v-if="store.chaptarrSetup.existing" class="text-sm text-[var(--app-text-muted)]">
+            Current setup: {{ store.chaptarrSetup.savedLabel }}.
+            Choose a core to review its book connections, or select manual mode to stop managed setup without deleting native connections.
+            To make no changes, go back and uncheck Review Chaptarr connections.
+          </p>
+          <label class="block space-y-1">
+            <span>Chaptarr core service</span>
+            <select :value="store.chaptarrSetup.needsChoice ? 'choose' : store.chaptarrSetup.options.core_service"
+              @change="store.setUserServiceOptions('chaptarr', { core_service: $event.target.value })"
+              class="dumb-control w-full rounded border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-2">
+              <option v-if="store.chaptarrSetup.needsChoice" value="choose" disabled>Choose a setup mode</option>
+              <option value="">Manual configuration</option>
+              <option v-for="choice in store.chaptarrSetup.choices" :key="choice.value" :value="choice.value" :disabled="!choice.available">
+                {{ choice.label }}{{ choice.available ? '' : ' (not selected or enabled)' }}
+              </option>
+            </select>
+          </label>
+          <p v-if="!store.chaptarrSetup.selected" class="text-sm text-[var(--app-text-muted)]">
+            DUMB leaves your download clients, indexers and book libraries alone. To set up connections here,
+            choose one core service you already run or add it in Choose services.
+          </p>
+          <template v-else>
+            <p class="text-sm text-[var(--app-text-muted)]">
+              Use separate download categories for audiobooks and ebooks. Leave both roots blank to let DUMB
+              create one mixed book library in the core service’s symlink folder. Enter one path to set up only
+              that format, the same path twice for a custom mixed library, or two paths for separate libraries.
+              Use existing folders inside DUMB, not symlinks or nested roots.
+            </p>
+            <div class="grid gap-4 md:grid-cols-2">
+              <label v-for="field in store.chaptarrSetup.fields" :key="field.key" :class="field.toggle ? 'flex items-center gap-2' : 'min-w-0 space-y-1'">
+                <input v-if="field.toggle" type="checkbox" class="h-5 w-5 accent-[var(--app-accent)]"
+                  :checked="store.chaptarrSetup.options[field.key]"
+                  @change="store.setUserServiceOptions('chaptarr', { [field.key]: $event.target.checked })" />
+                <span>{{ field.label }}</span>
+                <input v-if="!field.toggle" type="text" :value="store.chaptarrSetup.options[field.key]"
+                  @input="store.setUserServiceOptions('chaptarr', { [field.key]: $event.target.value })"
+                  class="dumb-control w-full rounded border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-2" />
+              </label>
+            </div>
+            <p v-if="store.chaptarrSetup.error" role="alert" class="text-sm text-[var(--app-danger)]">{{ store.chaptarrSetup.error }}</p>
+            <p v-if="store.chaptarrSetup.options.use_prowlarr" class="text-sm">
+              Choose Chaptarr in the intended Prowlarr instance’s connection list. This option alone does not select an instance or sync indexers.
+            </p>
+            <p v-if="store.chaptarrSetup.options.use_audiobookshelf" class="text-sm">
+              Match the book folders in Audiobookshelf. Chaptarr saves an administrator-linked API key for import notifications.
+              DUMB reuses the Audiobookshelf setup key unless you provide a dedicated key.
+            </p>
+            <p class="text-sm text-[var(--app-text-muted)]">
+              Review profiles and connection details in the setup checklist. Some choices depend on the installed apps.
+              Switching core services clears the book connection choices above.
+            </p>
+          </template>
+        </fieldset>
 
         <div v-if="supportsCombinedCoreService" class="dumb-panel dumb-panel--quiet mb-4 rounded-md border border-[var(--app-accent)] bg-[var(--app-bg-soft)] p-3 text-sm text-[var(--app-accent)]">
           <strong>Core service routing:</strong> choose Decypharr, InfiniDysk, AltMount, or a combined route. Combined selection routes

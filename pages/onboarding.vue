@@ -24,6 +24,13 @@ const setup = useSetupArrangementsStore()
 const { step, coreServices, submitting } = storeToRefs(store)
 // current service key for conditional disabling
 const currentServiceKey = computed(() => store.currentServiceKey)
+// Removing a downloader or losing backend support revokes its book setup
+// draft. Adding that downloader back later does not renew the old consent.
+watch(() => store.chaptarrSetup.selected?.value, (value, previous) => {
+  if (previous && !value && store._userServiceOptions.chaptarr?.core_service) {
+    store.setUserServiceOptions('chaptarr', { core_service: undefined })
+  }
+}, { flush: 'sync' })
 const supportsOptionalOnly = computed(() => store._capabilities?.optional_only_onboarding === true)
 const skipError = ref('')
 const skipping = ref(false)
@@ -103,6 +110,11 @@ const stepIssue = computed(() => {
   if (component === 'companions' && !coreServices.value.length && !store.optionalServices.length) return 'Select a companion service or go back to choose a core service.'
   if (component === 'arrangement' && !store.arrangementGuideReady) return setup.error ? 'Refresh the installation choices to continue.' : 'Preparing installation choices…'
   if (component === 'serviceUi' && store.serviceUiLoading) return 'Waiting for the embedded access setting…'
+  if (currentServiceKey.value === 'chaptarr' && store.chaptarrDecisionRequired) {
+    return store.chaptarrSetup.needsChoice
+      ? 'Choose whether to keep Chaptarr manual or connect a core service.'
+      : 'Check the highlighted Chaptarr options before continuing.'
+  }
   const options = currentMergedOptions.value
   if (currentServiceKey.value === 'riven_frontend' && !options.origin) return 'Enter the address for the Riven frontend.'
   if (currentServiceKey.value === 'cloudflared' && !String(options.tunnel_token || options.TUNNEL_TOKEN || '').trim()) return 'Enter the Cloudflare Tunnel token.'
@@ -142,9 +154,9 @@ async function findInstanceName() {
   field.focus()
 }
 
-const startBlocked = computed(() => submitting.value || store.kometaError || store.targetError
+const startBlocked = computed(() => submitting.value || store.chaptarrDecisionRequired || store.kometaError || store.targetError
   || store.preflightRunning || store.preflightHasBlockingIssues
-  || (!coreServices.value.length && !store.optionalServices.length)
+  || (!coreServices.value.length && !store.reviewPayload.optional_services.length)
   || (!supportsOptionalOnly.value && !coreServices.value.length)
   || (store._capabilities?.setup_arrangements === true && (
     setup.loading || !setup.plan || setup.planSignature !== JSON.stringify(store.setupPayload)

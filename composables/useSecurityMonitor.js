@@ -5,6 +5,7 @@ import { securitySupported } from '~/helper/securityMonitoring.js'
 
 const endpoint = '/api/dumb-security/'
 const timeout = 15000
+const staleMessage = 'Live data is stale. Retrying automatically.'
 
 // Page-owned, in-memory only. A hidden tab doesn't poll or start collectors;
 // coming back requests a fresh snapshot, never a replay of queued responses.
@@ -19,6 +20,8 @@ export function useSecurityMonitor() {
   const refreshing = ref(false)
   const reading = ref(false)
   const lastSync = ref(0)
+  // History and action messages can replace an error without refreshing live data.
+  const stale = ref(false)
   let timer, snapshotRequest, historyRequest, mutation, disposed = false
 
   function forget() {
@@ -28,6 +31,7 @@ export function useSecurityMonitor() {
     historyRequest?.abort()
     overview.value = history.value = scan.value = null
     lastSync.value = 0
+    stale.value = false
     message.value = ''
   }
 
@@ -80,11 +84,13 @@ export function useSecurityMonitor() {
         return
       }
       overview.value = data
+      stale.value = false
       lastSync.value = Date.now() / 1000
       if (data.settings.profile === 'disabled' || data.settings.network_sec) scan.value = null
-      if (firstLoad || error.value.startsWith('Live data')) error.value = ''
+      if (firstLoad || error.value === staleMessage) error.value = ''
     } catch (exception) {
-      report(exception, overview.value ? 'Live data is stale. Retrying automatically.' : 'Could not load Security. Retry when the backend is available.')
+      if (!options.signal.aborted && overview.value) stale.value = true
+      report(exception, overview.value ? staleMessage : 'Could not load Security. Retry when the backend is available.')
     } finally {
       refreshing.value = false
       if (overview.value && !disposed && !document.hidden) timer = setTimeout(refresh, 8000)
@@ -184,5 +190,5 @@ export function useSecurityMonitor() {
     window.removeEventListener('pagehide', forget)
     window.removeEventListener('pageshow', visibility)
   })
-  return { overview, history, scan, error, message, busy, refreshing, reading, lastSync, refresh, loadHistory, submit }
+  return { overview, history, scan, stale, error, message, busy, refreshing, reading, lastSync, refresh, loadHistory, submit }
 }
