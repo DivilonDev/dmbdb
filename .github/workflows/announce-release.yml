@@ -25,18 +25,15 @@ jobs:
       - name: Checkout code
         if: steps.webhook.outputs.available == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        
-      - name: Extract Release Version
-        id: get_version
-        if: steps.webhook.outputs.available == 'true'
-        run: echo "version=${GITHUB_REF#refs/tags/v}" >> $GITHUB_ENV
+        with:
+          persist-credentials: false
 
       - name: Post announcement to Discord
         if: steps.webhook.outputs.available == 'true'
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-          VERSION: ${{ env.version }}
         run: |
+          VERSION=${GITHUB_REF_NAME#v}
           RELEASE_NOTES=$(awk '/^## \[[0-9]+\.[0-9]+\.[0-9]+\]/{if (seen) exit; seen=1} seen' CHANGELOG.md)
           ANNOUNCEMENT_BODY="🚀 **New Release: Version [${VERSION}]**${RELEASE_NOTES}"
           ESCAPED_BODY=$(echo "$ANNOUNCEMENT_BODY" | jq -Rsa .)

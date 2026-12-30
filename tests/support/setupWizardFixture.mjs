@@ -41,8 +41,8 @@ export default () => ({
       return plan
     },
     async startSetupRun(payload) { record('start', payload); return run() },
-    async getSetupRun(id) { record('get', id); if (input.setupReadDelay) await new Promise(resolve => setTimeout(resolve, input.setupReadDelay)); return run() },
-    async getLatestSetupRun() { record('latest'); if (input.setupReadDelay) await new Promise(resolve => setTimeout(resolve, input.setupReadDelay)); return run() },
+    async getSetupRun(id) { record('get', id); if (input.setupReadGate) await input.setupReadGate(); return run() },
+    async getLatestSetupRun() { record('latest'); if (input.setupReadGate) await input.setupReadGate(); return run() },
     async applySetupAction(id, action, values) {
       record('action', { id, action, values })
       if (input.actionDelay) await new Promise(resolve => setTimeout(resolve, input.actionDelay))
@@ -89,6 +89,7 @@ const entry = `
 import { createApp, h, watch, computed, ref } from 'vue'
 import { createPinia } from 'pinia'
 import { useOnboardingStore } from './stores/onboarding.js'
+import { authRepository } from './services/auth.js'
 import { useSetupArrangementsStore } from './stores/setupArrangements.js'
 import Wizard from './pages/onboarding.vue'
 import StatusPanel from './components/SetupStatusPanel.vue'
@@ -125,6 +126,7 @@ app.component('NuxtLink', { props: ['to'], setup: (props, { attrs, slots }) => (
 app.mount('#app')
 const snapshotStorage = () => { try { return { ...localStorage } } catch { return {} } }
 globalThis.setupWizard = {
+  refreshSession: () => authRepository().refreshToken(),
   snapshot: () => ({
     step: store.currentWizardStep, reviewStep: store.reviewStep, logsStep: store.logsStep,
     payload: store.reviewPayload, run: setup.run,

@@ -61,7 +61,7 @@ export const processRepository = () => ({
   },
   async fetchExternalArrServices() {
     const { data } = await axios.get('/api/process/external-arr-services', {
-      headers: { 'Cache-Control': 'no-store' },
+      headers: { 'Cache-Control': 'no-store', Accept: 'application/vnd.dumb.setup-arr+json' },
       timeout: 10000,
     })
     return data

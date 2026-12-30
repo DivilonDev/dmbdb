@@ -79,15 +79,30 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
       await page.locator('[data-setup-dismiss]').click()
       await page.locator('[data-setup-status]').waitFor({ state: 'hidden' })
       await page.evaluate(() => {
-        window.__setupWizardInput.setupReadDelay = 150
+        // Hold the actual read until the test has observed the loading state.
+        const pendingRead = new Promise(resolve => { window.__releaseSetupRead = resolve })
+        window.__setupWizardInput.setupReadGate = () => {
+          window.__setupReadStarted = true
+          return pendingRead
+        }
         window.__checklistFlashed = false
         window.__checklistObserver = new MutationObserver(() => { if (document.querySelector('[data-setup-status]')) window.__checklistFlashed = true })
         window.__checklistObserver.observe(document.body, { childList: true, subtree: true })
       })
       const ordinaryRefresh = page.evaluate(() => setupWizard.refreshSetup())
-      await page.waitForFunction(() => setupWizard.snapshot().loading)
-      assert.equal(await page.locator('[data-setup-status]').count(), 0, 'Ordinary polling must not reveal a dismissed checklist while loading')
-      await ordinaryRefresh
+      try {
+        await page.waitForFunction(() => window.__setupReadStarted && setupWizard.snapshot().loading)
+        assert.equal(await page.locator('[data-setup-status]').count(), 0, 'Ordinary polling must not reveal a dismissed checklist while loading')
+      } finally {
+        await page.evaluate(() => {
+          delete window.__setupWizardInput.setupReadGate
+          window.__releaseSetupRead?.()
+          delete window.__releaseSetupRead
+          delete window.__setupReadStarted
+        })
+        await ordinaryRefresh
+      }
+      assert.equal(await page.evaluate(() => setupWizard.snapshot().loading), false)
       assert.equal(await page.evaluate(() => { window.__checklistObserver.disconnect(); return window.__checklistFlashed }), false)
       assert.equal(await page.locator('[data-setup-status]').count(), 0)
       await page.evaluate(async () => { window.__setupWizardInput.run.status = 'running'; await setupWizard.refreshSetup() })

@@ -1,5 +1,5 @@
 const packageVersionPattern = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
-const acceptedFrontendRepositories = new Set(['DivilonDev/dmbdb', 'divicioso/dmbdb'])
+const acceptedFrontendRepositories = new Set(['DivilonDev/dmbdb', 'divicioso/dmbdb', 'I-am-PUID-0/dmbdb', 'nicocapalbo/dmbdb'])
 
 // installed_source is supplied only after DUMB validates the current runtime.
 // Saved branch/release selectors describe future installs, not the served build.
