@@ -276,9 +276,11 @@ const edgeKindLabel = edge => edge?.strength === 'soft_linkage' ? 'Optional or d
 const safeGraphNode = (node) => {
   const id = String(node?.process_name || node?.id || '').trim()
   if (!id) return null
+  const label = String(node?.label || id).trim().slice(0, 160)
   return {
     id,
     process_name: id,
+    label,
     key: String(node?.key || '').trim(),
     state: String(node?.state || '').trim(),
   }
@@ -288,11 +290,15 @@ const safeGraphEdge = (edge) => {
   const target = String(edge?.target || '').trim()
   if (!source || !target || source === target) return null
   const allowedStrengths = new Set(['soft_linkage', 'hard_configured', 'hard_runtime'])
+  if (!allowedStrengths.has(edge?.strength)) return null
+  const classification = ['linkage', 'hard'].includes(edge?.classification)
+    ? edge.classification
+    : edge.strength === 'soft_linkage' ? 'linkage' : 'hard'
   return {
     source,
     target,
-    strength: allowedStrengths.has(edge?.strength) ? edge.strength : 'hard_runtime',
-    classification: edge?.classification === 'linkage' ? 'linkage' : 'hard',
+    strength: edge.strength,
+    classification,
     signals: (Array.isArray(edge?.signals) ? edge.signals : [])
       .filter(signal => Object.prototype.hasOwnProperty.call(signalLabels, signal)),
   }

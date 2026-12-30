@@ -360,8 +360,14 @@ test('uses one aggregate dependency request when the advertised DUMB capability 
     aggregateSupported: true,
     services,
     aggregateGraph: {
-      nodes: services.map(service => ({ id: service.process_name })),
-      edges: [{ source: 'Seerr Main', target: 'Plex Media Server', strength: 'soft_linkage', signals: ['documented_integration', 'secret_should_not_render'] }],
+      nodes: [
+        ...services.map(service => ({ id: service.process_name })),
+        { id: 'Unlisted Provider', label: 'Friendly provider label', key: 'provider', state: 'running' },
+      ],
+      edges: [
+        { source: 'Seerr Main', target: 'Plex Media Server', strength: 'soft_linkage', classification: 'linkage', signals: ['documented_integration', 'secret_should_not_render'] },
+        { source: 'Plex Media Server', target: 'Unlisted Provider', strength: 'future_strength', classification: 'future_kind', signals: ['documented_integration'] },
+      ],
       results: services.map(service => ({ process_name: service.process_name, status: 'ok' })),
       updated_at: '2026-12-29T20:00:00Z',
     },
@@ -377,6 +383,7 @@ test('uses one aggregate dependency request when the advertised DUMB capability 
   assert.match(diagnostics, /43\/43 services checked/)
   assert.match(diagnostics, /2 map API calls/)
   assert.equal(await page.locator('.dependency-edge').count(), 1)
+  assert.ok((await page.locator('.service-node-label').allTextContents()).some(label => label.includes('Friendly provider label')))
   assert.doesNotMatch(await page.locator('.dependency-edge title').textContent(), /secret_should_not_render/)
 })
 
