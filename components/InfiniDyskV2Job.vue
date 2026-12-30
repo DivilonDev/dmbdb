@@ -12,8 +12,8 @@ import { infinidyskV2ActivationExposed, infinidyskV2ConsumerRecovery, infinidysk
 import { infinidyskV2Repository } from '~/services/infinidyskV2.js'
 import { infinidyskV2JobLabel, infinidyskV2JobPresentation } from '~/helper/infinidyskV2Presentation.js'
 import { infinidyskV2PostgresProgress } from '~/helper/infinidyskV2PostgresProgress.js'
-const props = defineProps({ job: { type: Object, default: null }, kind: { type: String, default: 'migration' }, runtimeGeneration: { type: String, default: null }, currentMode: { type: String, default: null }, observedAt: { type: Number, default: null }, confirmed: { type: Boolean, default: false }, cutoverReady: { type: Boolean, default: false }, now: { type: Number, default: () => Date.now() } })
-const presentation = computed(() => infinidyskV2JobPresentation(props.job, { kind: props.kind, runtimeGeneration: props.runtimeGeneration, currentMode: props.currentMode, cutoverReady: props.confirmed && props.cutoverReady }))
+const props = defineProps({ job: { type: Object, default: null }, kind: { type: String, default: 'migration' }, runtimeGeneration: { type: String, default: null }, currentMode: { type: String, default: null }, observedAt: { type: Number, default: null }, confirmed: { type: Boolean, default: false }, cutoverReady: { type: Boolean, default: false }, databaseProvider: { type: String, default: null }, now: { type: Number, default: () => Date.now() } })
+const presentation = computed(() => infinidyskV2JobPresentation(props.job, { kind: props.kind, runtimeGeneration: props.runtimeGeneration, currentMode: props.currentMode, cutoverReady: props.confirmed && props.cutoverReady, databaseProvider: props.confirmed ? props.databaseProvider : null }))
 const workActive = computed(() => presentation.value?.active === true && presentation.value?.paused !== true)
 const borderTone = computed(() => ({ info: 'border-blue-400', warning: 'border-amber-500', success: 'border-emerald-500', neutral: 'border-slate-500' })[presentation.value?.tone] || 'border-slate-500')
 const percent = computed(() => infinidyskV2JobPercent(props.job))
@@ -48,7 +48,7 @@ const elapsed = computed(() => {
 })
 const events = computed(() => Array.isArray(props.job?.events) ? props.job.events.slice(-5) : [])
 const report = computed(() => infinidyskV2ImportReport(props.job?.import_report))
-const explanation = computed(() => infinidyskV2JobExplanation(props.job))
+const explanation = computed(() => props.kind === 'database' && presentation.value?.state === 'recovery' ? '' : infinidyskV2JobExplanation(props.job))
 const consumerRecovery = computed(() => infinidyskV2ConsumerRecovery(props.job))
 const importProgress = computed(() => infinidyskV2ImportProgress(props.job?.import_progress))
 const providers = computed(() => infinidyskV2ProviderDiagnostics(props.job?.provider_diagnostics))
@@ -197,7 +197,7 @@ const downloadReport = () => {
     <p v-else-if="presentation.active && presentation.state !== 'prepared'" class="text-xs text-slate-400">Closing this panel does not stop the current operation.</p>
     <p v-if="presentation.showProgress && hasProgress && !postgresProgress" class="text-xs text-slate-300">Current phase: {{ percent }}%. The operation finishes only after its final checks.</p>
     <progress v-if="presentation.showProgress && !postgresProgress" class="w-full" :value="hasProgress ? percent : undefined" max="100" :aria-label="hasProgress ? `Current phase progress ${percent}%` : 'Current phase in progress'" />
-    <p v-if="presentation.state === 'recovery' && job.recovery_required && !infinidyskV2ActivationExposed(job)" class="text-amber-200">Recovery is required. Keep the original data and backups; review the available backend recovery action.</p>
+    <p v-if="kind === 'migration' && presentation.state === 'recovery' && job.recovery_required && !infinidyskV2ActivationExposed(job)" class="text-amber-200">Recovery is required. Keep the original data and backups; review the available backend recovery action.</p>
     <section v-if="(presentation.active || presentation.state === 'recovery') && (!infinidyskV2ActivationExposed(job) || rollbackActive) && job.source_storage?.mode === 'archive_recovery' && job.source_storage.rollback_requires_archive === true" class="space-y-2 rounded border border-slate-600 p-3 text-sm" data-testid="v2-archive-recovery-state">
       <p>{{ presentation.state === 'recovery' ? 'Recovery requires the selected archive mount to remain available while DUMB restores v1. Allow additional downtime; later v2 changes are discarded.' : 'Keep the selected migration backup location connected until this operation finishes. DUMB needs its verified archive if v1 has to be restored.' }}</p>
       <p v-if="presentation.state === 'recovery' && job.source_storage.offload_legacy_blobs === true" data-testid="v2-external-input-recovery">This operation uses external storage for the v1 import files. Keep the same migration backup location connected. If its mount or temporary input is unavailable, reconnect it and refresh status. Do not delete or re-register it. DUMB must use the verified recovery archive to restore v1 if the staged input is missing.</p>

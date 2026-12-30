@@ -76,7 +76,7 @@ export const infinidyskV2JobLabel = (value, mode) => {
 }
 
 const runningJobStatuses = new Set(['queued', 'running', 'quiescing', 'snapshotting', 'rehearsing', 'importing', 'validating', 'cutover', 'starting', 'copying', 'syncing', 'rolling_back', 'cancelling'])
-export const infinidyskV2JobPresentation = (job, { kind = 'migration', runtimeGeneration = null, currentMode = null, cutoverReady = false } = {}) => {
+export const infinidyskV2JobPresentation = (job, { kind = 'migration', runtimeGeneration = null, currentMode = null, cutoverReady = false, databaseProvider = null } = {}) => {
   if (!job) return null
   const migration = kind !== 'database'
   const test = migration && job.mode === 'rehearsal'
@@ -105,8 +105,14 @@ export const infinidyskV2JobPresentation = (job, { kind = 'migration', runtimeGe
     'Resolve the reported problem, then retry the paused step or restore ' + restoreTarget + '. Keep DUMB and migration storage online. Affected apps remain stopped while you decide.', true), paused: true, showProgress: false }
   if (consumerRecovery || (job.recovery_required === true && job.status !== 'rolling_back') || ['recovery_required', 'interrupted'].includes(job.status)
     || (exposed && !['completed', 'rolled_back', 'failed_rolled_back', 'cancelled'].includes(job.status))) {
+    if (!migration && databaseProvider === 'postgres') return describe('recovery', 'warning', 'PostgreSQL needs verification',
+      'InfiniDysk reports PostgreSQL, but DUMB has not verified this switch. The last recorded stage is not live transfer progress.',
+      'Keep DUMB running. Preserve PostgreSQL, the SQLite copy, backups and the job record. Refresh status. If this persists, contact support before restarting or changing either database.')
+    if (!migration) return describe('recovery', 'warning', 'Database recovery needs review',
+      'Keep both databases, backups and the job record. No retry starts automatically.',
+      'Refresh status. If no recovery action is available, contact support before restarting or changing either database.')
     if (consumerRecovery && job.status === 'completed') return describe('completed', 'success', 'InfiniDysk 2 is selected', 'The upgrade finished. Review the retained service results below.', consumerRecovery.pending.length ? 'The recovery history lists earlier pending services. Check their current connections before resuming their work.' : 'Verify playback and imports before retiring v1.')
-    return describe('recovery', 'warning', exposed ? 'InfiniDysk 2 service recovery needs review' : migration ? 'Migration recovery needs review' : 'Database recovery needs review',
+    return describe('recovery', 'warning', exposed ? 'InfiniDysk 2 service recovery needs review' : 'Migration recovery needs review',
       sourceRestored ? 'DUMB restored the original source, but the backend still requires recovery review.' : 'This operation is waiting for an explicit recovery action.',
       'Use only the recovery controls currently offered below. No recovery or retry starts automatically.')
   }
@@ -130,6 +136,9 @@ export const infinidyskV2JobPresentation = (job, { kind = 'migration', runtimeGe
   if (job.status === 'rehearsed' && test && job.result?.validated === true) return describe('test_passed', 'success', 'Test migration passed',
     runtimeGeneration === '1' ? 'InfiniDysk 1 remains selected. The upgrade has not started.' : 'The reviewed test passed. Starting the upgrade remains a separate action.',
     'Review the test report, then choose Start migration when ready. Changing your choices requires another review and test.')
+  if (!migration && job.status === 'completed' && job.external_cutover === true) return describe('completed', 'success', 'PostgreSQL switch verified',
+    'DUMB verified a switch made outside this panel. DUMB rollback is not available for this switch.',
+    'Keep the SQLite copy and independent backups. Check application health, playback and imports.')
   if (job.status === 'completed') return describe('completed', 'success', migration ? 'Migration completed' : 'Database operation completed',
     migration && (runtimeGeneration === '2' || job.result?.generation_2_started === true) ? 'InfiniDysk 2 is selected.' : 'Review the retained result and current service state.',
     migration ? 'Verify playback and imports before retiring v1.' : 'Confirm the selected database provider and application health.')
@@ -143,7 +152,7 @@ export const infinidyskV2JobPresentation = (job, { kind = 'migration', runtimeGe
     'The operation ended. Refresh status to confirm the selected source and services.', 'No retry starts automatically.')
   if (!migration && job.status === 'syncing' && cutoverReady === true) return { ...describe('awaiting_approval', 'warning', 'Ready to switch — awaiting your approval',
     'The initial copy is complete. SQLite is still serving your library while PostgreSQL receives new changes. You can leave it in this state until you are ready.',
-    'Review the two acknowledgements below, type SWITCH TO POSTGRESQL, then select Switch to PostgreSQL. The switch does not start automatically.', true), waitingForApproval: true, showProgress: false }
+    'Review the two acknowledgements below, type SWITCH TO POSTGRESQL, then select Switch to PostgreSQL. Switch here in DUMB, not in the InfiniDysk app. The switch does not start automatically.', true), waitingForApproval: true, showProgress: false }
   if (runningJobStatuses.has(job.status)) return describe('running', 'info',
     test ? 'Test migration is running' : migration && job.mode === 'prepare' ? (job.stage === 'activating' ? 'Activating prepared InfiniDysk 2' : 'Preparing InfiniDysk 2') : migration ? 'Migration is running' : 'Database operation is running',
     test ? 'DUMB is testing the migration and will restore v1 before this test finishes.' : migration && job.mode === 'prepare' ? (job.stage === 'activating' ? 'DUMB is activating the retained candidate and checking the runtime and mount before resuming affected apps.' : 'DUMB will convert and validate once, then keep v1 and affected apps stopped while you review the prepared candidate.') : 'DUMB is processing the current operation.',
