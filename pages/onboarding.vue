@@ -24,6 +24,13 @@ const setup = useSetupArrangementsStore()
 const { step, coreServices, submitting } = storeToRefs(store)
 // current service key for conditional disabling
 const currentServiceKey = computed(() => store.currentServiceKey)
+// Removing a downloader or losing backend support revokes its book setup
+// draft. Adding that downloader back later does not renew the old consent.
+watch(() => store.chaptarrSetup.selected?.value, (value, previous) => {
+  if (previous && !value && store._userServiceOptions.chaptarr?.core_service) {
+    store.setUserServiceOptions('chaptarr', { core_service: undefined })
+  }
+}, { flush: 'sync' })
 const supportsOptionalOnly = computed(() => store._capabilities?.optional_only_onboarding === true)
 const skipError = ref('')
 const skipping = ref(false)
@@ -93,6 +100,9 @@ const stepIssue = computed(() => {
   if (store.instanceTarget && store.targetError) return store.targetError
   if (component === 'services' && !supportsOptionalOnly.value && !coreServices.value.length) return 'Choose at least one core service to continue.'
   if (store._instanceNameBlocked) return 'Give each instance a unique name.'
+  if (currentServiceKey.value === 'chaptarr' && store.chaptarrDecisionRequired) {
+    return store.chaptarrSetup.error || 'Choose a download service or keep Chaptarr in manual mode.'
+  }
   if (component === 'preflight') {
     if (store.preflightRunning) return 'Waiting for readiness checks…'
     if (!store.preflightChecks.length) return 'Run the readiness checks to continue.'
@@ -142,9 +152,9 @@ async function findInstanceName() {
   field.focus()
 }
 
-const startBlocked = computed(() => submitting.value || store.kometaError || store.targetError
+const startBlocked = computed(() => submitting.value || store.chaptarrDecisionRequired || store.kometaError || store.targetError
   || store.preflightRunning || store.preflightHasBlockingIssues
-  || (!coreServices.value.length && !store.optionalServices.length)
+  || (!coreServices.value.length && !store.reviewPayload.optional_services.length)
   || (!supportsOptionalOnly.value && !coreServices.value.length)
   || (store._capabilities?.setup_arrangements === true && (
     setup.loading || !setup.plan || setup.planSignature !== JSON.stringify(store.setupPayload)

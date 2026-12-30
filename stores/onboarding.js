@@ -1,3 +1,4 @@
+import { bookSetup, isBookOption, bookArrangementValues, existingBookTarget } from '~/helper/chaptarrSetup.js'
 import { instanceError, canAddInstance } from '~/helper/instanceSetup.js'
 import { defineStore } from 'pinia'
 import useService from '~/services/useService.js'
@@ -106,7 +107,19 @@ export const useOnboardingStore = defineStore('onboarding', {
     },
     currentWizardStep() { return this.wizardSteps[this.step - 1] || this.wizardSteps[0] },
     optionsStart() { return this.wizardSteps.findIndex(entry => entry.component === 'options') + 1 },
-    setupPayload() { return { ...this.reviewPayload, arrangement: { values: setupRuntimeValues(this.arrangementValues, this._capabilities), intent: this.guidedWorkflowIntent || {} } } },
+    chaptarrSetup: state => bookSetup(state),
+    chaptarrDecisionRequired() {
+      return this.optionalServices.some(item => (item?.key || item) === 'chaptarr')
+        && (this.chaptarrSetup.needsChoice || !!this.chaptarrSetup.error)
+    },
+    setupPayload() {
+      const draft = setupRuntimeValues(this.arrangementValues, this._capabilities)
+      const books = this.reviewPayload.optional_service_options.chaptarr
+      // Prowlarr can be set up separately against a previously opted-in Chaptarr.
+      const existingTarget = !this.reviewPayload.optional_services.includes('chaptarr') && existingBookTarget(this._Config?.chaptarr)
+      const values = bookArrangementValues(draft, books ? this.chaptarrSetup.options : { use_prowlarr: existingTarget })
+      return { ...this.reviewPayload, arrangement: { values, intent: this.guidedWorkflowIntent || {} } }
+    },
 
     debridCoreServices() {
       const withProviders = new Set(
@@ -203,7 +216,7 @@ export const useOnboardingStore = defineStore('onboarding', {
       for (const o of state.optionalServices) {
         const key = typeof o === 'string' ? o : o.key
         const opt = optMeta.find(m => m.key === key)
-        if (!opt) continue
+        if (!opt || (key === 'chaptarr' && this.chaptarrSetup.reviewUnavailable)) continue
         const optOpts = opt.service_options || {}
         if (Object.keys(optOpts).length > 0) {
           list.push(key)
@@ -246,13 +259,17 @@ export const useOnboardingStore = defineStore('onboarding', {
 
     reviewPayload(state) {
       const optionalKeys = state.optionalServices.map(o => typeof o === 'string' ? o : o.key)
+        .filter(key => key !== 'chaptarr' || (!this.chaptarrSetup.reviewUnavailable && !this.chaptarrSetup.needsChoice))
       const optionalServiceOptions = {}
       for (const [fullKey, opts] of Object.entries(state._userServiceOptions)) {
         if (!opts || Object.keys(opts).length === 0) continue
         const { baseKey } = splitInstanceSuffix(fullKey)
         const [parent] = baseKey.split('.', 2)
-        if (!optionalKeys.includes(parent)) continue
+        if (!optionalKeys.includes(parent) || parent === 'chaptarr') continue
         optionalServiceOptions[parent] = opts
+      }
+      if (optionalKeys.includes('chaptarr') && Object.keys(this.chaptarrSetup.submission).length) {
+        optionalServiceOptions.chaptarr = this.chaptarrSetup.submission
       }
       if (optionalKeys.includes('kometa') && state._capabilities?.kometa_onboarding_instances) {
         optionalServiceOptions.kometa = {
@@ -280,7 +297,8 @@ export const useOnboardingStore = defineStore('onboarding', {
 
           // optional service (not instance-scoped for now) — allow both suffixed/unsuffixed, but suffix ignored
           if (optionalKeys.includes(parent)) {
-            svcOpts[parent] = opts
+            // Book connections belong only to the reviewed singleton, never to every core.
+            if (parent !== 'chaptarr') svcOpts[parent] = opts
             continue
           }
 
@@ -399,6 +417,17 @@ export const useOnboardingStore = defineStore('onboarding', {
       this.failedStepId = ''
       try {
         if (this.currentWizardStep?.id === 'companions' || (this.instanceTarget && this.step === 1)) await this.loadMetadata()
+        if (this.currentWizardStep?.id === 'companions' && this.chaptarrSetup.choices.length) {
+          // The earlier inventory probes are advisory. Never infer a new book
+          // install from a failed read and silently replace a saved route.
+          const config = await useService().configService.getConfig().catch(() => null)
+          if (!config || typeof config !== 'object' || Array.isArray(config)
+            || ('chaptarr' in config && typeof config.chaptarr?.enabled !== 'boolean')) {
+            this.navigationError = 'DUMB could not confirm the current Chaptarr configuration. Retry Next or deselect Chaptarr.'
+            return
+          }
+          this._Config = config
+        }
         if (this.step < this.wizardSteps.length) this.step++
       } catch (error) {
         this.failedStepId = this.currentWizardStep?.id || ''
@@ -678,19 +707,26 @@ export const useOnboardingStore = defineStore('onboarding', {
       const validKeys = Object.keys(defaults).filter(k => serviceKey !== 'whisparr' || k !== 'whisparr_profiles')
 
       // Existing state — IMPORTANT: store under the *full* key, including instance suffix if present
+      const previousBookOptions = key === 'chaptarr' ? this.chaptarrSetup.options : null
       const prev = this._userServiceOptions[key] || {}
 
       // Start with a clone of previous values
       const next = { ...prev }
       // Saved libraries are managed by the backend, not onboarding edits.
       if (serviceKey === 'whisparr') delete next.whisparr_profiles
+      if (key === 'chaptarr' && 'core_service' in opts && opts.core_service !== prev.core_service) {
+        // Changing downloaders invalidates the previous connection choices and proofs.
+        for (const field of Object.keys(next)) if (isBookOption(field)) delete next[field]
+      }
 
       for (const [k, v] of Object.entries(opts)) {
         if (!validKeys.includes(k)) continue
 
         const defaultVal = defaults[k]
 
-        if (v === defaultVal) {
+        if (key === 'chaptarr' && isBookOption(k)) {
+          next[k] = v
+        } else if (v === defaultVal) {
           delete next[k]  // remove if it matches default
         } else {
           next[k] = v     // store if it differs
@@ -698,10 +734,13 @@ export const useOnboardingStore = defineStore('onboarding', {
       }
 
       this._userServiceOptions[key] = next
+      if (key === 'chaptarr') {
+        this.arrangementValues = bookArrangementValues(this.arrangementValues, this.chaptarrSetup.options, previousBookOptions)
+      }
     },
 
     async submit() {
-      if (this.kometaError || this.targetError || this.submitting || (!this.coreServices.length && !this.optionalServices.length)) return
+      if (this.chaptarrDecisionRequired || this.kometaError || this.targetError || this.submitting || (!this.coreServices.length && !this.reviewPayload.optional_services.length)) return
       this.failedStepId = ''
       this.submitting = true
       try {

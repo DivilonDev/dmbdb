@@ -1,4 +1,5 @@
 <script setup>
+import { bookCoreChoices } from '~/helper/chaptarrSetup.js'
 import KometaSelection from './KometaSelection.vue'
 import { ref, onMounted, watch, computed, reactive } from 'vue'
 import useService from '~/services/useService.js'
@@ -76,7 +77,9 @@ onMounted(async () => {
     optionalOptions.value = finalOptionals.filter(opt => !enabled(opt))
 
     // Sanitize preselected optionals to those that are actually available
-    const availableKeys = new Set(finalOptionals.map(opt => opt.key))
+    const availableKeys = new Set(finalOptionals.filter(opt =>
+      opt.key !== 'chaptarr' || !enabled(opt) || bookCoreChoices(opt, store._capabilities).length
+    ).map(opt => opt.key))
     const normalized = store.optionalServices
       .map(opt => (typeof opt === 'string' ? opt : opt.key))
       .filter(key => availableKeys.has(key))
@@ -94,7 +97,8 @@ onMounted(async () => {
 
 
 // sync selection with store
-watch(selectedKeys, (keys) => {
+watch(selectedKeys, (keys, previous) => {
+    if (previous.includes('chaptarr') && !keys.includes('chaptarr')) store.setUserServiceOptions('chaptarr', { core_service: undefined })
     store.optionalServices = [...keys]
     if (keys.includes('kometa') && store._capabilities?.kometa_onboarding_instances && store._Config?.kometa?.instances?.Default?.enabled) {
       store.includeKometaDefault = false
@@ -124,7 +128,7 @@ watch(serviceCategories, (categories) => {
     }
 }, { immediate: true })
 function selectedCountFor(category) {
-    return category.services.filter(opt => !opt.alreadyEnabled && selectedKeys.value.includes(opt.key)).length
+    return category.services.filter(opt => (!opt.alreadyEnabled || opt.key === 'chaptarr') && selectedKeys.value.includes(opt.key)).length
 }
 function enabledCountFor(category) {
     return category.services.filter(opt => opt.alreadyEnabled).length
@@ -136,6 +140,7 @@ const mediaStormSelected = computed(() => selectedKeys.value.includes('mediastor
 const aioStreamsSelected = computed(() => selectedKeys.value.includes('aiostreams'))
 const audiobookshelfSelected = computed(() => selectedKeys.value.includes('audiobookshelf'))
 const chaptarrSelected = computed(() => selectedKeys.value.includes('chaptarr'))
+const bookSetupAvailable = computed(() => bookCoreChoices([...optionalOptions.value, ...enabledOptionals.value].find(opt => opt.key === 'chaptarr'), store._capabilities).length > 0)
 const sabnzbdSelected = computed(() => selectedKeys.value.includes('sabnzbd'))
 const autheliaSelected = computed(() => selectedKeys.value.includes('authelia'))
 
@@ -227,6 +232,10 @@ const autheliaSelected = computed(() => selectedKeys.value.includes('authelia'))
                 <div class="mt-3 text-[var(--app-text-faint)] prose prose-sm">
                 <ServiceDescription :text="opt.description" />
                 </div>
+                <label v-if="opt.key === 'chaptarr' && opt.alreadyEnabled && bookSetupAvailable" class="mt-3 flex items-center gap-2">
+                    <input type="checkbox" value="chaptarr" v-model="selectedKeys" class="h-5 w-5 accent-[var(--app-accent)]" />
+                    Review Chaptarr connections
+                </label>
                 <KometaSelection v-if="opt.key === 'kometa' && selectedKeys.includes(opt.key) && store._capabilities?.kometa_onboarding_instances" />
             </details>
             </ServiceCategory>
@@ -276,13 +285,22 @@ const autheliaSelected = computed(() => selectedKeys.value.includes('authelia'))
                 v-if="chaptarrSelected"
                 class="dumb-panel dumb-panel--quiet rounded-md border border-[var(--app-accent)] bg-[var(--app-bg-soft)] p-4 text-sm text-[var(--app-accent)]"
             >
-                <p class="font-semibold text-[var(--app-text)]">Chaptarr needs manual connections</p>
-                <p class="mt-1">
-                    Chaptarr finds and organizes audiobook and ebook files; Audiobookshelf serves them.
-                    Configure Chaptarr's own account, indexers, download client, profiles, and persistent
-                    library folders in its web UI. Connect Audiobookshelf only if you want that integration.
-                    Enabling this optional service does not change existing streaming connections or libraries.
-                </p>
+                <template v-if="bookSetupAvailable">
+                    <p class="font-semibold text-[var(--app-text)]">{{ store._Config?.chaptarr?.enabled ? 'Review Chaptarr connections' : 'Chaptarr starts in manual mode' }}</p>
+                    <p class="mt-1">
+                        Keep your existing book setup, or choose a core service in Chaptarr options to set up downloads.
+                        Prowlarr and Audiobookshelf are separate choices. Set up Chaptarr’s own sign-in in its web UI.
+                    </p>
+                </template>
+                <template v-else>
+                    <p class="font-semibold text-[var(--app-text)]">Chaptarr needs manual connections</p>
+                    <p class="mt-1">
+                        Chaptarr finds and organizes audiobook and ebook files; Audiobookshelf serves them.
+                        Configure Chaptarr's own account, indexers, download client, profiles, and persistent
+                        library folders in its web UI. Connect Audiobookshelf only if you want that integration.
+                        Enabling this optional service does not change existing streaming connections or libraries.
+                    </p>
+                </template>
             </div>
 
             <div
