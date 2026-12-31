@@ -8,6 +8,7 @@ const props = defineProps({
   rows: { type: Array, required: true },
   busy: Boolean,
   preview: Boolean,
+  stale: Boolean,
 })
 const emit = defineEmits(['action', 'related'])
 const grouped = ref(true)
@@ -38,7 +39,7 @@ const visible = computed(() => props.preview && !expanded.value ? cards.value.sl
               <span class="subject">
                 <strong>{{ group.service }}</strong>
                 <span class="sec-badge">{{ readable(group.severity) }}</span>
-                <span class="evidence">Evidence: {{ group.label }}</span>
+                <span class="evidence">{{ stale ? 'Last snapshot' : 'Evidence' }}: {{ group.label }}</span>
               </span>
               <span>{{ readable(group.rule.replaceAll('-', ' ')) }}</span>
               <span v-if="group.matched" class="probe">{{ group.matched }} of {{ group.items.length }} linked to FFprobe</span>
@@ -49,11 +50,11 @@ const visible = computed(() => props.preview && !expanded.value ? cards.value.sl
           </summary>
           <div class="members">
             <p>Grouped in this view only. Review each finding separately.</p>
-            <SecurityRecords :rows="group.items" section="findings" :busy="busy"
+            <SecurityRecords :rows="group.items" section="findings" :stale="stale" :busy="busy"
               @related="emit('related', $event)" @action="(action, row) => emit('action', action, row)" />
           </div>
         </details>
-        <SecurityRecords v-else :rows="group.items" section="findings" :busy="busy"
+        <SecurityRecords v-else :rows="group.items" section="findings" :stale="stale" :busy="busy"
           @related="emit('related', $event)" @action="(action, row) => emit('action', action, row)" />
       </template>
     </div>

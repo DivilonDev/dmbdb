@@ -14,6 +14,7 @@ const snapshot = computed(() => operationalSnapshot(props.report, props.stale))
       <h2 id="operational-heading"><span class="material-symbols-rounded" aria-hidden="true">monitor_heart</span> Operational anomalies</h2>
       <span class="caption">Socket health · Not security findings</span>
     </div>
+    <p v-if="snapshot.partial" class="partial">Partial network coverage. Only individually verified waits are shown; other sockets could not be assessed.</p>
     <p v-if="snapshot.state === 'unavailable'">A current, complete network sample is unavailable.</p>
     <p v-else-if="snapshot.state === 'warming_up'">Collecting consecutive network samples to check socket health.</p>
     <p v-else-if="!snapshot.items.length && snapshot.churn_available !== false">No socket anomalies reported in this sample.</p>
@@ -26,7 +27,7 @@ const snapshot = computed(() => operationalSnapshot(props.report, props.stale))
         </div>
         <div v-if="item.kind === 'close_wait'">
           <span class="count">{{ item.count }}</span> {{ item.count === 1 ? 'socket' : 'sockets' }} in CLOSE_WAIT
-          <p>Oldest: {{ formatUptime(item.seconds) }}. The peer closed its side, but the application has not released the socket.</p>
+          <p>Longest observed wait: {{ formatUptime(item.seconds) }}. Samples show the application still held the socket after its peer closed. They do not prove uninterrupted activity.</p>
         </div>
         <div v-else>
           <span class="count">{{ item.count }}</span> socket replacements in {{ item.seconds }} s
@@ -50,6 +51,7 @@ const snapshot = computed(() => operationalSnapshot(props.report, props.stale))
 .identity { display: block; color: var(--app-text-muted); font-size: .77rem; font-variant-numeric: tabular-nums; }
 .caption, .operational p { color: var(--app-text-muted); font-size: .82rem; }
 .operational p { margin-bottom: 0; }
+.operational .partial { border-left: .2rem solid var(--dashboard-warm); padding-left: .65rem; color: var(--app-text); }
 .operational ul { display: grid; gap: .7rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); margin-top: .8rem; }
 .operational li { display: grid; grid-template-rows: auto 1fr auto; gap: .25rem; padding: .9rem 1rem .65rem; border-radius: .9rem;
   background: color-mix(in srgb, var(--dumb-signal) 6%, var(--app-bg)); border: 1px solid var(--app-border-soft); font-size: .86rem; }
