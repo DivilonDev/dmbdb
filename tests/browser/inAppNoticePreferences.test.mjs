@@ -51,6 +51,18 @@ const capture = async (page, name, scene, locator) => {
 }
 
 for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
+  test(name + ': unverified major project notices request a recheck without guessing the offered version', async t => {
+    const fixture = await createSetupNoticePreferencesFixture()
+    t.after(() => fixture.close())
+    fixture.state.notices.available = [{ ...updateNotice, major_update_available: true, major_update_version: 'bad-tag' }]
+    const { browser, page } = await open(type, fixture)
+    t.after(() => browser.close())
+    await page.getByText(/DUMB API: major version unverified/).waitFor()
+    await page.getByRole('button', { name: 'Review', exact: true }).click()
+    await page.getByText('Major version unverified. Check for updates again before installing.', { exact: true }).waitFor()
+    assert.doesNotMatch(await page.locator('body').innerText(), /bad-tag|2\.26\.0/)
+  })
+
   test(name + ': update dismissal follows the account into fresh storage and another browser can restore it without clearing walkthrough position', { timeout: 45000 }, async () => {
     const fixture = await createSetupNoticePreferencesFixture()
     fixture.state.notices.available = [updateNotice]

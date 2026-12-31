@@ -24,6 +24,8 @@ import MediaProtectionPanel from '~/components/MediaProtectionPanel.vue'
 import { settingsUtilityHref } from '~/helper/settingsUtilities.js'
 import {
   aboutUpdateLabel,
+  majorUpdateNeedsCheck,
+  majorUpdateVersion,
   projectNoticeForService,
 } from '~/helper/updateNotices.js'
 import { storeToRefs } from 'pinia'
@@ -115,7 +117,8 @@ const projectUpdateTitle = (service) => {
   const notice = projectUpdateNotice(service)
   if (!notice) return ''
   const current = service?.version || notice.current_version || 'unknown'
-  const available = notice.available_version || 'unknown'
+  if (majorUpdateNeedsCheck(notice)) return 'Major version unverified. Check for updates again before installing.'
+  const available = majorUpdateVersion(notice) || notice.available_version || 'unknown'
   return `Current ${current}; available ${available}. Open DUMB Updates for details.`
 }
 const openProjectUpdates = () => projectUpdateNoticesStore.openDetails()
