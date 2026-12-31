@@ -5,7 +5,7 @@ import { useUiStore } from '~/stores/ui.js'
 import { orderServicesByPreference } from '~/helper/serviceOrder.js'
 import { serviceBrandUrl, serviceSymbol, serviceSymbolColor } from '~/helper/serviceBrands.js'
 import { serviceDisplayName } from '~/helper/cliDebridIdentity.js'
-import { dashboardInstallableNames } from '~/helper/dashboardUpdates.js'
+import { dashboardAvailableUpdateCount } from '~/helper/dashboardUpdates.js'
 import { useDashboardPreferences } from '~/composables/useDashboardPreferences.js'
 import { securitySupported } from '~/helper/securityMonitoring.js'
 import useService from '~/services/useService.js'
@@ -106,7 +106,7 @@ const scheduleSidebarPreferencesSave = () => {
 }
 
 const allServices = computed(() => processesStore.getProcessesList || [])
-const availableUpdateCount = computed(() => dashboardInstallableNames(dashboardUpdateRows.value).length)
+const availableUpdateCount = computed(() => dashboardAvailableUpdateCount(dashboardUpdateRows.value))
 
 const openUpdatesFromSidebar = async () => {
   if (router.currentRoute.value.name !== 'index') await router.push({ name: 'index' })
