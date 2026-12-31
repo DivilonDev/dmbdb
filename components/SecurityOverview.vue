@@ -1,10 +1,11 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import SecurityEvidence from './SecurityEvidence.vue'
 import SecurityIntegrity from './SecurityIntegrity.vue'
 import SecurityFindings from './SecurityFindings.vue'
 import SecurityOperational from './SecurityOperational.vue'
 import { groupCounts, readable } from '~/helper/securityMonitoring.js'
-import { findingPreview, severitySummary, shareOf } from '~/helper/securityPresentation.js'
+import { assessment, findingPreview, severitySummary, shareOf } from '~/helper/securityPresentation.js'
 
 const props = defineProps({
   overview: { type: Object, required: true },
@@ -18,11 +19,29 @@ const recent = computed(() => props.overview.findings || [])
 const previews = computed(() => findingPreview(recent.value))
 const selected = ref('All')
 const service = ref('')
-const selectedRows = computed(() => previews.value
+const queue = ref(null)
+const current = ref(false)
+const evidence = computed(() => active.value ? assessment(props.overview, props.stale) : null)
+function focusFindings(showCurrent) {
+  current.value = showCurrent
+  selected.value = 'All'
+  service.value = ''
+  nextTick(() => {
+    queue.value?.focus({ preventScroll: true })
+    queue.value?.scrollIntoView({ block: 'start' })
+  })
+}
+watch(evidence, report => {
+  if (current.value && !report) {
+    current.value = false
+    service.value = ''
+  }
+})
+const selectedRows = computed(() => current.value ? evidence.value?.rows || [] : previews.value
   .filter(group => selected.value === 'All' || selected.value === group.label)
   .flatMap(group => group.items))
 const visible = computed(() => selectedRows.value.filter(row => !service.value || row.service === service.value))
-const services = computed(() => [...new Set(recent.value.map(r => r.service).filter(Boolean))].sort())
+const services = computed(() => [...new Set((current.value ? selectedRows.value : recent.value).map(r => r.service).filter(Boolean))].sort())
 
 const metrics = computed(() => [
   ['network', 'scope', 'Network', 'hub', 'sockets'],
@@ -35,6 +54,7 @@ const metrics = computed(() => [
 
 <template>
   <div :class="['overview-grid', { 'no-live': !active }]">
+    <SecurityEvidence v-if="evidence" :evidence="evidence" @review="focusFindings(true)" />
     <section class="sec-panel findings-summary">
       <div class="sec-heading">
         <h2>Unresolved findings</h2>
@@ -94,28 +114,33 @@ const metrics = computed(() => [
     <SecurityOperational v-if="active && overview.operational" :report="overview.operational" :stale="stale"
       @inspect="(key, preset) => emit('inspect', key, preset)" />
 
-    <section class="sec-panel queue">
+    <section ref="queue" tabindex="-1" class="sec-panel queue">
       <div class="sec-heading">
-        <h2>Recent findings</h2>
+        <h2>{{ current ? 'Current findings' : 'Recent findings' }}</h2>
+        <button v-if="current" type="button" class="sec-link" @click="focusFindings(false)">Back to recent findings</button>
         <label v-if="services.length > 1 || service">
-          <select v-model="service" aria-label="Filter recent findings by service">
+          <select v-model="service" :aria-label="current ? 'Filter current findings by service' : 'Filter recent findings by service'">
             <option value="">All services</option>
             <option v-if="service && !services.includes(service)">{{ service }}</option>
             <option v-for="name in services" :key="name">{{ name }}</option>
           </select>
         </label>
       </div>
-      <p><template v-if="recent.length">Latest {{ recent.length }} unresolved {{ recent.length === 1 ? 'record' : 'records' }}, current first. Counts are before service filters.</template><template v-else>The preview covers recent unresolved records only.</template></p>
-      <div class="sec-flow evidence-filters" role="group" aria-label="Filter recent findings by evidence">
+      <p v-if="current && evidence">Showing {{ evidence.rows.length }} of {{ evidence.current }} current findings in the assessed set, before service filters. Review each record separately.</p>
+      <p v-else-if="stale">Evidence labels reflect the last snapshot, not current conditions. Refresh to reassess.</p>
+      <p v-else><template v-if="recent.length">Latest {{ recent.length }} unresolved {{ recent.length === 1 ? 'record' : 'records' }}, current first. Counts are before service filters.</template><template v-else>The preview covers recent unresolved records only.</template></p>
+      <p v-if="!evidence && !stale && active">Evidence totals unavailable. These filters cover only the recent preview.</p>
+      <div v-if="!current" class="sec-flow evidence-filters" role="group" aria-label="Filter recent findings by evidence">
         <button type="button" :aria-pressed="selected === 'All'" @click="selected = 'All'">All <b>{{ recent.length }}</b></button>
         <button v-for="group in previews" :key="group.label" type="button" :aria-pressed="selected === group.label"
           @click="selected = group.label">{{ group.label }} <b>{{ group.items.length }}</b></button>
       </div>
-      <SecurityFindings v-if="visible.length" :key="JSON.stringify([selected, service])" :rows="visible" preview
+      <SecurityFindings v-if="visible.length" :stale="stale" :key="JSON.stringify([current, selected, service])" :rows="visible" preview
         :busy="busy || !active" @related="emit('related', $event)" @action="(action, row) => emit('action', action, row)" />
       <div v-else class="quiet">
         <span class="material-symbols-rounded" aria-hidden="true">manage_search</span>
-        <strong>{{ recent.length ? 'No matches in the preview' : 'No recent findings reported' }}</strong>
+        <strong v-if="current">No matches in the current selection</strong>
+        <strong v-else>{{ recent.length ? 'No matches in the preview' : 'No recent findings reported' }}</strong>
         <p>{{ recent.length ? 'Change the filters or open Findings to search all retained records.' : 'Review monitoring coverage to see what was checked.' }}</p>
       </div>
     </section>
@@ -195,6 +220,7 @@ const metrics = computed(() => [
 @container security (max-width: 920px) {
   .overview-grid { grid-template-columns: minmax(0, 1fr); }
   .queue { grid-row: 2; }
+  .assessment ~ .queue { grid-row: 3; }
 }
 @container security (max-width: 510px) {
   .summary-body { gap: .65rem; }

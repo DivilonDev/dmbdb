@@ -17,7 +17,8 @@ const disabled = {
 }
 const presets = {
   disabled, standard: { ...disabled, profile: 'standard', network_sec: 10, processes_sec: 5, history_days: 7 },
-  minimal: { ...disabled, profile: 'minimal', processes_sec: 30 },
+  minimal: { ...disabled, profile: 'minimal', processes_sec: 30, max_mb: 25 },
+  enhanced: { ...disabled, profile: 'enhanced', processes_sec: 2, network_sec: 2, history_days: 30, max_mb: 500 },
 }
 const finding = {
   id: 7, section: 'findings', severity: 'high', service: 'Media', rule: 'unexpected-listener',
@@ -62,8 +63,9 @@ before(async () => {
     if (path === '/security/overview' && state.failRefresh) return send({})
     if (path === '/security/overview' && state.holdRefresh) await state.holdRefresh
     if (path === '/security/overview') return send({
+      evidence_counts: state.evidenceCounts, current_findings: state.currentFindings,
       lxc_guest_available: state.lxcAvailable, operational: state.operational,
-      installation_id: state.installation, revision: state.revision, settings: state.settings, presets, health: { state: 'monitoring', last_scan: 1767225600, storage: state.storage },
+      installation_id: state.installation, revision: state.revision, settings: state.settings, presets, health: { state: 'monitoring', last_scan: 1767225600, storage: state.storage, ...state.health },
       coverage: state.coverage || { network: 'Shared namespace' }, counts: state.counts || { high: 1 }, findings: state.findings || [finding],
       inventory: state.inventory || { network: [state.socket || socket], processes: [] },
     })
@@ -74,9 +76,12 @@ before(async () => {
     }
     if (path === '/security/settings' && req.method === 'PUT') {
       if (payload.expected_revision !== state.revision || payload.expected_installation_id !== state.installation) return send({}, 409)
+      if (state.legacyBudget && 'max_mb' in payload.settings
+        && (payload.settings.profile !== 'custom' || payload.settings.max_mb < 10 || payload.settings.max_mb > 1024)) return send({}, 422)
       if (state.lxcAvailable === undefined && 'lxc_guest' in payload.settings) return send({}, 422)
       if (!state.lxcAvailable && payload.settings.lxc_guest) return send({}, 422)
-      state.settings = { ...presets[payload.settings.profile], ...payload.settings }
+      state.settings = { ...presets[payload.settings.profile], ...payload.settings,
+        ...(payload.settings.profile === 'disabled' ? { max_mb: state.settings.max_mb } : {}) }
       state.revision += 'x'
       return send(state.settings)
     }
@@ -393,12 +398,12 @@ for (const [name, engine] of [['Chromium', chromium], ['Firefox', firefox]]) {
     await detail('Monitored', '2')
     await detail('Absent', '1')
     await detail('Unavailable', '1')
-    await detail('Security storage used', '12 MB')
-    await detail('Storage budget', '150 MB')
+    await detail('Security storage used', '12 MiB')
+    await detail('Storage budget', '150 MiB')
     await detail('Requested activity history', '7 days')
     await detail('Estimated activity history', 'About 4.5 days')
     await detail('Oldest activity (last seen)', await page.evaluate(time => new Date(time * 1000).toLocaleString(), storage.oldest_activity))
-    await detail('Measured growth', '32 MB/day')
+    await detail('Measured growth', '32 MiB/day')
     await detail('Measurement period', '2h 0m')
     await fits()
     await click('Inspect targets')
@@ -598,7 +603,7 @@ for (const [name, engine] of [['Chromium', chromium], ['Firefox', firefox]]) {
     }))
     state = {
       supported: true, available: true, calls: [], settings: { ...presets.standard, provider_dns: false },
-      installation: 'fixture-monitor', revision: 'a', findings: rows.slice(0, 8), records: rows,
+      installation: 'fixture-monitor', revision: 'a', findings: rows.slice(0, 8), records: rows, legacyBudget: true,
       counts: { critical: 0, high: 52, medium: 0, low: 0, info: 0 },
       storage: { state: 'estimating', used_bytes: 90 * 1024 ** 2, budget_bytes: 100 * 1024 ** 2,
         history_days: 7, growth_bytes_per_day: 20 * 1024 ** 2, estimated_days: 5, measured_seconds: 7200, seconds_to_budget: 43200,
@@ -727,10 +732,317 @@ for (const [name, engine] of [['Chromium', chromium], ['Firefox', firefox]]) {
     assert.deepEqual(unexpected, [])
   })
 
+  test(name + ': bounded current evidence, pressure and whole MiB choices retain their own scope', { timeout: 90000 }, async t => {
+    const current = {
+      ...finding, id: 31, service: 'Media', observation_state: 'current', summary: 'Only in the current set',
+      status: 'open', listener_context: 'probe_active', protocol: 'TCP', direction: 'listener', state: 'LISTEN',
+      managed_socket: true, infinidysk_native: true,
+    }
+    const recent = {
+      ...finding, observation_state: 'historical', summary: 'In the recent preview',
+      registration_service: 'Media', registration_at: 1767225600, registration_ownership: 'managed',
+      registration_evidence: 'same_socket', evidence_section: 'network',
+    }
+    state = {
+      supported: true, available: true, calls: [], settings: { ...presets.standard },
+      installation: 'fixture-monitor', revision: 'a', records: [current, recent],
+      findings: [recent, { ...finding, id: 33, service: 'Indexer', observation_state: 'event' }],
+      counts: { critical: 0, high: 21, medium: 1129, low: 50, info: 0 },
+      evidenceCounts: { current: 2, historical: 879, event: 19, unknown: 100, assessed: 1000, total: 1200, truncated: true },
+      currentFindings: [current, { ...finding, id: 32, service: 'Library', observation_state: 'current', summary: 'Other current warning' }],
+      health: { state: 'backoff', interval_multiplier: 2, network_gap_seconds: 8.25, storage_ms: 4.5, collection_ms: 0,
+        private_data: 'unexpected-private-value' },
+      storage: { used_bytes: 165 * 1024 ** 2, budget_bytes: 150 * 1024 ** 2, history_days: 7, state: 'limited',
+        compaction_lag_seconds: 720, minimum_budget_mb: 1 },
+      operational: { state: 'monitoring', partial: true, items: [
+        { service: 'Media', kind: 'close_wait', pid: 12, start_ticks: 150, count: 7, seconds: 720 },
+      ] },
+    }
+    const browser = await engine.launch()
+    t.after(() => browser.close())
+    const page = await browser.newPage({ viewport: { width: 1360, height: 970 } })
+    page.setDefaultTimeout(12000)
+    const errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    await page.route('**/*', route => new URL(route.request().url()).origin === origin
+      ? route.continue() : route.fulfill({ status: 200, json: [] }))
+    await page.addInitScript(() => {
+      localStorage.setItem('dumb_access_token', 'fixture-dashboard')
+      localStorage.setItem('dumb_remember_me', 'true')
+    })
+    await page.goto(origin + '/dumb-security')
+    const main = page.locator('main.security')
+    const button = label => main.getByRole('button', { name: label, exact: true })
+    const click = label => button(label).click()
+    const visible = label => main.getByText(label, { exact: true }).waitFor()
+    const fits = async () => assert.ok(await main.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+    const saves = () => state.calls.filter(call => call.method === 'PUT')
+    await visible('Evidence now')
+    await main.getByText(/Assessed the latest 1000 of 1200/).waitFor()
+    for (const key of ['current', 'historical', 'event', 'unknown']) {
+      const count = main.locator(`.assessment .${key} dd strong`)
+      assert.equal(await count.innerText(), String(state.evidenceCounts[key]), key)
+    }
+    await main.locator('.gauge').getByText('1200', { exact: true }).waitFor()
+    await visible('In the recent preview')
+    const recentFilter = main.getByRole('combobox', { name: 'Filter recent findings by service' })
+    const currentFilter = main.getByRole('combobox', { name: 'Filter current findings by service' })
+    await recentFilter.selectOption('Media')
+    await main.locator('.records summary').first().click()
+    await main.getByText(/same socket was observed/).waitFor()
+    await visible('Sampling slowed · 2× interval')
+    await visible('8.25 s')
+    await visible('4.5 ms')
+    await visible('0 ms')
+    await visible('12m')
+    await main.getByText(/Usage exceeds the cleanup target/).waitFor()
+    await main.getByText(/Partial network coverage/).waitFor()
+    await main.getByText(/Longest observed wait/).waitFor()
+    assert.doesNotMatch(await main.innerText(), /No socket anomalies reported|Only in the current set/)
+    await fits()
+    await click('Review current findings')
+    await visible('Only in the current set')
+    await visible('Probe activity nearby')
+    assert.equal(await recentFilter.count(), 0)
+    await visible('Other current warning')
+    await currentFilter.selectOption('Media')
+    await main.getByText('Other current warning').waitFor({ state: 'hidden' })
+    assert.doesNotMatch(await main.innerText(), /In the recent preview|linked to FFprobe/)
+    await main.locator('.records summary').first().click()
+    await click('Acknowledge')
+    await click('Confirm acknowledge')
+    await main.getByRole('dialog').waitFor({ state: 'hidden' })
+    assert.deepEqual(state.calls.filter(call => call.path === '/security/action').map(call => call.payload.id), [31])
+    await page.setViewportSize({ width: 360, height: 780 })
+    await visible('Review: Acknowledged')
+    await fits()
+    await click('Back to recent findings')
+    await visible('In the recent preview')
+    assert.equal(await currentFilter.count(), 0)
+    assert.equal(await recentFilter.inputValue(), '')
+    // Losing freshness while reviewing a filtered current queue must return
+    // to the unfiltered preview, not present a stale condition as current.
+    await click('Review current findings')
+    await currentFilter.selectOption('Media')
+    await visible('Only in the current set')
+    state.failRefresh = true
+    await click('Refresh snapshot')
+    await visible('Stale snapshot')
+    await main.getByRole('heading', { name: 'Recent findings', exact: true }).waitFor()
+    assert.equal(await recentFilter.inputValue(), '')
+    assert.equal(await currentFilter.count(), 0)
+    assert.equal(await main.getByText('Only in the current set', { exact: true }).count(), 0)
+    await visible('Last snapshot: Historical')
+    assert.doesNotMatch(await main.innerText(), /Evidence now|Sampling slowed|Partial network coverage/)
+    state.failRefresh = false
+    state.evidenceCounts = state.currentFindings = state.health = state.storage = state.operational = undefined
+    await click('Refresh snapshot')
+    await main.getByText(/Evidence totals unavailable/).waitFor()
+    assert.equal(await button('Review current findings').count(), 0)
+    await click('Settings')
+    const budget = main.getByLabel('Storage budget (MiB)', { exact: true })
+    await main.getByText(/Older controllers may require Custom/).waitFor()
+    assert.equal(await budget.getAttribute('max'), null)
+    // An older controller rejects extra keys on unmodified presets.
+    await click('Minimal')
+    assert.equal(await budget.inputValue(), '25')
+    await main.getByText(/Reducing the saved budget from 150 MiB/).waitFor()
+    await click('Enhanced')
+    assert.equal(await budget.inputValue(), '500')
+    await click('Standard')
+    assert.equal(await budget.inputValue(), '150')
+    for (const invalid of ['', '0', '-1', '1.9', '1e3', '9007199254740993']) {
+      await budget.fill(invalid)
+      assert.ok(await button('Save settings').isDisabled())
+    }
+    assert.equal(saves().length, 0)
+    await budget.fill('8192')
+    await click('Custom')
+    await click('Standard')
+    assert.equal(await budget.inputValue(), '8192')
+    await click('Use profile default (150 MiB)')
+    assert.equal(await budget.inputValue(), '150')
+    await budget.fill('8192')
+    state.legacyBudget = true
+    await click('Save settings')
+    await main.getByText(/controller rejected these settings/).waitFor()
+    assert.equal(await budget.inputValue(), '8192')
+    assert.deepEqual(saves().map(call => call.payload.settings), [{ profile: 'standard', max_mb: 8192 }])
+    await click('Custom')
+    await budget.fill('768')
+    await click('Save settings')
+    await main.getByText('Unsaved changes').waitFor({ state: 'hidden' })
+    assert.equal(state.settings.max_mb, 768)
+    state.legacyBudget = false
+    state.storage = { minimum_budget_mb: 1 }
+    await click('Refresh snapshot')
+    await main.getByText(/Older controllers may require Custom/).waitFor({ state: 'hidden' })
+    await click('Standard')
+    assert.equal(await budget.inputValue(), '768')
+    await budget.fill('8192')
+    await click('Save settings')
+    await main.getByText('Unsaved changes').waitFor({ state: 'hidden' })
+    assert.deepEqual(saves().at(-1).payload.settings, { profile: 'standard', max_mb: 8192 })
+    await budget.fill('1')
+    await main.getByText(/Reducing the saved budget from 8192 MiB/).waitFor()
+    await click('Save settings')
+    await main.getByText('Unsaved changes').waitFor({ state: 'hidden' })
+    assert.deepEqual(saves().at(-1).payload.settings, { profile: 'standard', max_mb: 1 })
+    await click('Enhanced')
+    assert.equal(await budget.inputValue(), '1')
+    await budget.fill('65536')
+    await click('Save settings')
+    await main.getByText('Unsaved changes').waitFor({ state: 'hidden' })
+    assert.deepEqual(saves().at(-1).payload.settings, { profile: 'enhanced', max_mb: 65536 })
+    const save = async () => {
+      await click('Save settings')
+      await main.getByText('Unsaved changes').waitFor({ state: 'hidden' })
+      return saves().at(-1).payload.settings
+    }
+    // Saved and drafted overrides survive Disabled without a budget write.
+    await click('Disabled')
+    assert.deepEqual(await save(), { profile: 'disabled' })
+    await click('Minimal')
+    assert.equal(await budget.inputValue(), '65536')
+    await budget.fill('4096')
+    await click('Disabled')
+    await click('Minimal')
+    assert.equal(await budget.inputValue(), '4096')
+    await click('Use profile default (25 MiB)')
+    await click('Enhanced')
+    assert.equal(await budget.inputValue(), '500')
+    await click('Minimal')
+    assert.deepEqual(await save(), { profile: 'minimal' })
+    await click('Enhanced')
+    assert.equal(await budget.inputValue(), '500')
+    assert.deepEqual(await save(), { profile: 'enhanced' })
+    await click('Standard')
+    assert.equal(await budget.inputValue(), '150')
+    await main.getByText(/Reducing the saved budget from 500 MiB/).waitFor()
+    await click('Discard changes')
+    await budget.fill('1')
+    await main.getByText(/fall back to 10 MiB/).waitFor()
+    await budget.fill('2048')
+    await main.getByText(/fall back to 1024 MiB/).waitFor()
+    await click('Discard changes')
+
+    // A budget from another client can exceed the browser's exact integer
+    // range. Never present a rounded value as safe to resubmit.
+    state.settings = { ...presets.enhanced, max_mb: 2 ** 54 }
+    state.revision += 'x'
+    await click('Refresh snapshot')
+    await main.getByText(/saved budget exceeds/).waitFor()
+    const count = saves().length
+    for (const profile of ['Minimal', 'Custom', 'Disabled', 'Standard']) {
+      await click(profile)
+      if (profile !== 'Disabled') {
+        assert.equal(await budget.inputValue(), '')
+        assert.ok(await button('Save settings').isDisabled())
+      }
+    }
+    assert.equal(saves().length, count)
+    assert.doesNotMatch(await main.innerText(), /unexpected-private-value/)
+    await fits()
+    assert.deepEqual(errors, [])
+    assert.deepEqual(unexpected, [])
+  })
+
+  test(name + ': legacy preset saves omit inherited budgets from Custom and Disabled', { timeout: 90000 }, async t => {
+    state = {
+      supported: true, available: true, calls: [], installation: 'fixture-monitor', revision: 'a',
+      settings: { ...presets.standard }, legacyBudget: true,
+    }
+    const browser = await engine.launch()
+    t.after(() => browser.close())
+    const page = await browser.newPage({ viewport: { width: 360, height: 780 } })
+    page.setDefaultTimeout(12000)
+    await page.route('**/*', route => new URL(route.request().url()).origin === origin
+      ? route.continue() : route.fulfill({ status: 200, json: [] }))
+    await page.addInitScript(() => {
+      localStorage.setItem('dumb_access_token', 'fixture-dashboard')
+      localStorage.setItem('dumb_remember_me', 'true')
+    })
+    await page.goto(origin + '/dumb-security')
+    const main = page.locator('main.security')
+    const click = label => main.getByRole('button', { name: label, exact: true }).click()
+    const budget = main.getByLabel('Storage budget (MiB)', { exact: true })
+    const save = async () => {
+      const before = state.revision
+      const [response] = await Promise.all([
+        page.waitForResponse(r => r.url().endsWith('/api/dumb-security/settings') && r.request().method() === 'PUT'),
+        click('Save settings'),
+      ])
+      assert.equal(response.status(), 200)
+      await main.getByText('Unsaved changes').waitFor({ state: 'hidden' })
+      const { payload } = state.calls.filter(c => c.method === 'PUT').at(-1)
+      assert.equal(payload.expected_revision, before)
+      return payload.settings
+    }
+    await click('Settings')
+    await click('Minimal')
+    assert.deepEqual(await save(), { profile: 'minimal' })
+    assert.equal(state.settings.max_mb, 25)
+    await click('Disabled')
+    assert.deepEqual(await save(), { profile: 'disabled' })
+    assert.equal(state.settings.max_mb, 25)
+    await click('Enhanced')
+    assert.deepEqual(await save(), { profile: 'enhanced' })
+    assert.equal(state.settings.max_mb, 500)
+    await click('Disabled')
+    assert.deepEqual(await save(), { profile: 'disabled' })
+    await click('Minimal')
+    assert.equal(await budget.inputValue(), '25')
+    await main.getByText(/Reducing the saved budget from 500 MiB/).waitFor()
+    await budget.fill('768')
+    await click('Standard')
+    assert.equal(await budget.inputValue(), '768')
+    await click('Custom')
+    assert.equal((await save()).max_mb, 768)
+    // An older controller accepts that amount only on Custom. Switching
+    // presets must preview the real reduction before a profile-only PUT.
+    await click('Standard')
+    assert.deepEqual(await save(), { profile: 'standard' })
+    assert.equal(state.settings.max_mb, 150)
+    await click('Custom')
+    await budget.fill('768')
+    assert.equal((await save()).max_mb, 768)
+    await click('Standard')
+    assert.equal(await budget.inputValue(), '150')
+    await main.getByText(/Reducing the saved budget from 768 MiB/).waitFor()
+    await click('Custom')
+    assert.equal(await budget.inputValue(), '768')
+    await click('Disabled')
+    assert.deepEqual(await save(), { profile: 'disabled' })
+    assert.equal(state.settings.max_mb, 768)
+    await click('Enhanced')
+    assert.equal(await budget.inputValue(), '500')
+    await main.getByText(/Reducing the saved budget from 768 MiB/).waitFor()
+    await click('Custom')
+    assert.equal(await budget.inputValue(), '768')
+    await click('Enhanced')
+    assert.deepEqual(await save(), { profile: 'enhanced' })
+    assert.equal(state.settings.max_mb, 500)
+
+    // The same numeric budget can be an intentional override on a modern
+    // controller. Do not infer a legacy preset from it when support is known.
+    state.legacyBudget = false
+    state.storage = { minimum_budget_mb: 1 }
+    await click('Refresh snapshot')
+    await click('Standard')
+    await budget.fill('25')
+    assert.deepEqual(await save(), { profile: 'standard', max_mb: 25 })
+    await click('Disabled')
+    assert.deepEqual(await save(), { profile: 'disabled' })
+    await click('Enhanced')
+    assert.equal(await budget.inputValue(), '25')
+    assert.deepEqual(await save(), { profile: 'enhanced', max_mb: 25 })
+    assert.deepEqual(unexpected, [])
+  })
+
   test(name + ': LXC monitoring needs consent, preserves it across active profiles and permits fallback opt-out', { timeout: 90000 }, async t => {
     state = {
       supported: true, available: true, calls: [], installation: 'fixture-monitor', revision: 'a',
-      lxcAvailable: true, settings: { ...disabled, lxc_guest: false },
+      lxcAvailable: true, settings: { ...disabled, lxc_guest: false }, legacyBudget: true,
     }
     const browser = await engine.launch()
     t.after(() => browser.close())

@@ -1,4 +1,4 @@
-import { formatBytes, formatUptime } from './formatMetrics.js'
+import { formatUptime } from './formatMetrics.js'
 
 export const securitySupported = caps => caps?.security_monitoring === true
   && caps?.security_monitoring_protocol === 1
@@ -134,10 +134,44 @@ export function groupedLocalPeer(row, section) {
 }
 
 const nonnegative = value => Number.isSafeInteger(value) && value >= 0
+// The wire value is a JSON integer in MiB. Never let browser number input
+// rounding turn a fractional or out-of-precision edit into a different budget.
+export function budgetMiB(value) {
+  if (typeof value === 'string' && /^[0-9]+$/.test(value)) value = Number(value)
+  return Number.isSafeInteger(value) && value > 0 ? value : null
+}
+
+const MiB = 1024 ** 2
+function formatBytes(bytes) {
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB']
+  let index = 0
+  while (bytes >= 1024 && index < units.length - 1) {
+    bytes /= 1024
+    index++
+  }
+  return Number(bytes.toFixed(bytes < 10 ? 2 : 1)) + ' ' + units[index]
+}
+
 const daysLabel = days => days + (days === 1 ? ' day' : ' days')
 
-// Estimates belong to the controller. In particular, never compare a saved
-// sample to the browser clock or project a window from the configured limit.
+export function collectorPace(health, stale) {
+  if (stale || !health || health.state === 'disabled') return null
+  const reported = ['collection_ms', 'storage_ms', 'network_gap_seconds'].some(key => Object.hasOwn(health, key))
+    || Object.hasOwn(health.storage ?? {}, 'compaction_lag_seconds')
+  const factor = Number.isSafeInteger(health.interval_multiplier) && health.interval_multiplier > 0
+    ? health.interval_multiplier : null
+  const slower = health.state === 'backoff' || factor > 1
+  if (!reported && !slower) return null
+  const label = (x, unit) => Number.isFinite(x) && x >= 0 && x <= Number.MAX_SAFE_INTEGER
+    ? (unit === 's' && x >= 60 ? formatUptime(x) : Number(x.toFixed(2)) + ' ' + unit)
+    : 'Not reported'
+  return {
+    factor, slower, reported,
+    collection: label(health.collection_ms, 'ms'), storage: label(health.storage_ms, 'ms'),
+    gap: label(health.network_gap_seconds, 's'), lag: label(health.storage?.compaction_lag_seconds, 's'),
+  }
+}
+
 function pressureEvent(event) {
   if (!event || !nonnegative(event.at) || !event.at
     || !Number.isFinite(new Date(event.at * 1000).valueOf())
@@ -149,14 +183,19 @@ function pressureEvent(event) {
   }
 }
 
-export function historyStorage(storage, enabled, stale = false) {
+// Never use a browser clock or storage limit to invent an estimate.
+export function historyStorage(storage, enabled, stale = false, maxMiB = null) {
   if (!storage || typeof storage !== 'object' || Array.isArray(storage)) return null
-  const { used_bytes: used, budget_bytes: budget, history_days: days, oldest_activity: oldest,
+  const { used_bytes: used, budget_bytes: reported, history_days: days, oldest_activity: oldest,
     growth_bytes_per_day: growth, estimated_days: estimate, measured_seconds: seconds } = storage
+  // Above the exact JSON byte range, keep the original whole MiB value.
+  const large = budgetMiB(maxMiB) && maxMiB > Number.MAX_SAFE_INTEGER / MiB
+  const budget = nonnegative(reported) && reported > 0 ? reported : large ? maxMiB * MiB : null
+  const usage = budget && nonnegative(used) ? used * 100 / budget : null
   const state = !enabled || days === 0 ? 'off' : stale ? 'stale' : storage.state
   const measured = nonnegative(seconds) && seconds > 0
   const hasRate = state === 'estimating' && measured && nonnegative(growth) && growth > 0
-  const estimating = hasRate && nonnegative(used) && nonnegative(budget) && budget > 0
+  const estimating = hasRate && usage !== null
     && nonnegative(days) && Number.isFinite(estimate) && estimate >= 0 && estimate <= days
   let explanation = 'A retention estimate is not available.'
   if (state === 'off') explanation = 'Activity recording is off. Previously saved records may still be retained.'
@@ -167,7 +206,8 @@ export function historyStorage(storage, enabled, stale = false) {
   if (estimating) explanation = 'Based on recent growth. Activity and other security records share the budget, so retention can change.'
   return {
     used: nonnegative(used) ? formatBytes(used) : 'Unavailable',
-    budget: nonnegative(budget) && budget > 0 ? formatBytes(budget) : 'Unavailable',
+    usage,
+    budget: !budget ? 'Unavailable' : large && budget === maxMiB * MiB ? maxMiB + ' MiB' : formatBytes(budget),
     requested: nonnegative(days) ? daysLabel(days) : 'Unavailable',
     oldest: nonnegative(oldest) && oldest > 0 && Number.isFinite(new Date(oldest * 1000).valueOf()) ? formatTime(oldest) : 'Unavailable',
     growth: hasRate ? formatBytes(growth) + '/day' : 'Unavailable',

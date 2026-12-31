@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { findingPreview, incidentGroups, operationalSnapshot, recordNotes, severitySummary, shareOf } from '../helper/securityPresentation.js'
-import { evidence, findingObservation, formatTime, groupCounts, groupedNetwork, groupedLocalPeer, groupedResolver, historyQuery, historyStorage, integrityCheck, integrityCounts, localTime, matchingRows, securitySupported } from '../helper/securityMonitoring.js'
+import { assessment, findingPreview, incidentGroups, operationalSnapshot, recordNotes, severitySummary, shareOf } from '../helper/securityPresentation.js'
+import { budgetMiB, collectorPace, evidence, findingObservation, formatTime, groupCounts, groupedNetwork, groupedLocalPeer, groupedResolver, historyQuery, historyStorage, integrityCheck, integrityCounts, localTime, matchingRows, securitySupported } from '../helper/securityMonitoring.js'
 
 test('requires an explicit v1 feature, not a version guess or truthy flag', () => {
   for (const input of [null, {}, { security_monitoring: true }, { security_monitoring: 1, security_monitoring_protocol: 1 }, { security_monitoring: true, security_monitoring_protocol: '1' }]) {
@@ -92,11 +92,11 @@ test('storage reports observed bytes and oldest last-seen time separately from r
   const storage = { state: 'estimating', used_bytes: 12 * 1024 ** 2, budget_bytes: 100 * 1024 ** 2,
     history_days: 7, oldest_activity: 1767225600, growth_bytes_per_day: 16384, estimated_days: 2.5, measured_seconds: 3600 }
   const summary = historyStorage(storage, true)
-  assert.equal(summary.used, '12 MB')
-  assert.equal(summary.budget, '100 MB')
+  assert.equal(summary.used, '12 MiB')
+  assert.equal(summary.budget, '100 MiB')
   assert.equal(summary.requested, '7 days')
   assert.equal(summary.oldest, formatTime(storage.oldest_activity))
-  assert.equal(summary.growth, '16 KB/day')
+  assert.equal(summary.growth, '16 KiB/day')
   assert.equal(summary.measured, '1h 0m')
   assert.equal(summary.estimate, 'About 2.5 days')
   assert.equal(historyStorage({ ...storage, estimated_days: 0.25 }, true).estimate, 'Less than 1 day')
@@ -115,6 +115,66 @@ test('storage reports observed bytes and oldest last-seen time separately from r
   const missing = historyStorage({ used_bytes: 0, budget_bytes: null, oldest_activity: null, state: 'measuring' }, true)
   assert.equal(missing.used, '0 B')
   for (const key of ['budget', 'oldest', 'growth', 'measured', 'requested']) assert.equal(missing[key], 'Unavailable')
+})
+
+test('whole MiB budgets are independent of product defaults and representable without silent rounding', () => {
+  for (const value of [1, '1', '2048', 65536, Number.MAX_SAFE_INTEGER]) assert.equal(budgetMiB(value), Number(value))
+  for (const value of ['', '0', 0, -3, 1.5, '1.0', '1.00000000000000001', '1e3', true, null, '9007199254740993']) {
+    assert.equal(budgetMiB(value), null)
+  }
+  const max = Number.MAX_SAFE_INTEGER
+  const report = { used_bytes: 1024, budget_bytes: max * 1024 ** 2, state: 'estimating', measured_seconds: 7200,
+    history_days: 7, estimated_days: 7, seconds_to_budget: null, growth_bytes_per_day: 100 }
+  const storage = historyStorage(report, true, false, max)
+  assert.equal(storage.budget, max + ' MiB')
+  assert.equal(storage.untilBudget, null)
+  assert.equal(storage.estimate, 'About 7 days')
+  assert.equal(historyStorage(report, true).budget, 'Unavailable')
+  assert.equal(historyStorage({ ...report, budget_bytes: 4096 * 1024 ** 2 }, true).budget, '4 GiB')
+  assert.equal(historyStorage({ used_bytes: 2, budget_bytes: 1 }, true).usage, 200)
+})
+
+test('collection pace distinguishes null, zero, stale and slowed checks without inventing missing evidence', () => {
+  const health = { state: 'backoff', collection_ms: 4.75, storage_ms: 0, network_gap_seconds: 3.15, interval_multiplier: 4,
+    storage: { compaction_lag_seconds: 150 } }
+  assert.deepEqual(collectorPace(health), {
+    collection: '4.75 ms', storage: '0 ms', gap: '3.15 s', lag: '2m', reported: true, factor: 4, slower: true,
+  })
+  assert.equal(collectorPace(health, true), null)
+  assert.equal(collectorPace({ state: 'disabled', interval_multiplier: 2 }), null)
+  assert.equal(collectorPace({ interval_multiplier: 1 }), null)
+  assert.equal(collectorPace({ interval_multiplier: 2 }).slower, true)
+  assert.equal(collectorPace({ state: 'backoff' }).reported, false)
+  const missing = collectorPace({ collection_ms: null, storage_ms: -2, network_gap_seconds: '2', storage: { compaction_lag_seconds: NaN } })
+  for (const key of ['collection', 'storage', 'gap', 'lag']) assert.equal(missing[key], 'Not reported')
+})
+
+test('bounded evidence is not the recent preview or a substitute for total unresolved counts', () => {
+  const counts = { current: 4, historical: 900, event: 60, unknown: 36, assessed: 1000, total: 1200, truncated: true }
+  const row = { id: 2, section: 'findings', status: 'acknowledged', observation_state: 'current' }
+  const report = { evidence_counts: counts, current_findings: [row], findings: [] }
+  assert.deepEqual(assessment(report), { ...counts, rows: [row] })
+  assert.equal(assessment(report, true), null)
+  assert.equal(assessment({ findings: [row] }), null)
+  for (const patch of [{ total: 77 }, { current: '4' }, { current: -4 }, { unknown: null },
+    { assessed: 999 }, { event: 1 }, { truncated: false }, { total: Number.MAX_VALUE }]) {
+    assert.equal(assessment({ ...report, evidence_counts: { ...counts, ...patch } }), null)
+  }
+  assert.equal(assessment({ ...report, counts: { critical: 0, high: 4, medium: 0, low: 0, info: 0 } }), null)
+  for (const rows of [undefined, [row, row], [{ ...row, section: 'audit' }], [{ ...row, status: 'resolved' }],
+    [{ ...row, observation_state: 'unknown' }], [{ ...row, id: 0 }]]) {
+    assert.deepEqual(assessment({ ...report, current_findings: rows }).rows, [])
+  }
+})
+
+test('partial socket coverage can explain a wait but never a complete negative or a turnover estimate', () => {
+  const waiting = { service: 'Media', kind: 'close_wait', count: 3, seconds: 720 }
+  const partial = { state: 'monitoring', partial: true, items: [waiting] }
+  assert.equal(operationalSnapshot(partial).churn_available, false)
+  assert.equal(operationalSnapshot(partial).partial, true)
+  assert.deepEqual(operationalSnapshot(partial).items, [waiting])
+  assert.equal(operationalSnapshot({ ...partial, items: [] }).state, 'unavailable')
+  assert.equal(operationalSnapshot({ ...partial, items: [{ ...waiting, kind: 'connection_churn' }] }).state, 'unavailable')
 })
 
 test('only grouped network records label sample counts and retain the fixed service port and owner', () => {
@@ -192,6 +252,21 @@ test('FFprobe and launch evidence explain observations without guessing or renam
   assert.deepEqual(recordNotes({ launch_origin: 'unknown', ffprobe_match: 'same_sample' }, 'audit'), [])
 })
 
+test('listener hints are not probe matches and exact startup corroboration needs a verified registration', () => {
+  for (const listener_context of ['probe_active', 'unpaired', 'partial']) {
+    const row = { ...listener, service: 'Media', rule: 'unexpected-listener', listener_context, status: 'open', severity: 'medium', id: 1 }
+    assert.ok(recordNotes(row, 'findings')[0].detail)
+    assert.equal(incidentGroups([row])[0].matched, 0)
+    assert.deepEqual(recordNotes({ ...row, infinidysk_native: false }, 'network'), [])
+    assert.deepEqual(recordNotes({ ...row, rule: 'other' }, 'findings'), [])
+  }
+  const link = { registration_evidence: 'same_socket', evidence_section: 'network', registration_ownership: 'managed',
+    registration_at: 1767225600, registration_service: 'Media' }
+  assert.match(recordNotes(link, 'findings')[0].detail, /same socket/)
+  assert.doesNotMatch(recordNotes({ ...link, evidence_section: 'processes' }, 'findings')[0].detail, /same socket/)
+  assert.deepEqual(recordNotes({ ...link, registration_at: null }, 'findings'), [])
+})
+
 test('operational anomalies require current typed evidence; missing data cannot imply a clear sample', () => {
   const signal = { service: 'Media', kind: 'close_wait', count: 4, seconds: 900 }
   const report = { state: 'monitoring', items: [{ ...signal, private_payload: 7 }], total: 4 }
@@ -232,7 +307,7 @@ test('time to budget and prior pressure are separate controller measurements', (
   const summary = historyStorage(storage, true)
   assert.equal(summary.untilBudget, 'About 12h 0m')
   assert.equal(summary.estimate, 'About 5 days')
-  assert.deepEqual(summary.pressure, { at: formatTime(last_pressure.at), before: '105 MB', after: '90 MB', evicted: 125 })
+  assert.deepEqual(summary.pressure, { at: formatTime(last_pressure.at), before: '105 MiB', after: '90 MiB', evicted: 125 })
   for (const patch of [{ seconds_to_budget: null }, { seconds_to_budget: '43200' }, { seconds_to_budget: -1 }, { seconds_to_budget: 0 },
     { state: 'limited' }, { state: 'stable' }, { measured_seconds: 0 }, { used_bytes: storage.budget_bytes }]) {
     assert.equal(historyStorage({ ...storage, ...patch }, true).untilBudget, null)
