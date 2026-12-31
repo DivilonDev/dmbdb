@@ -17,6 +17,7 @@ for (const [name, browserType] of [['chromium', chromium], ['firefox', firefox]]
       await page.evaluate(() => localStorage.setItem('dumb_access_token', 'guide-dashboard-marker'))
       await page.setContent('<iframe src="/ui/silo" referrerpolicy="same-origin"></iframe>')
       const frame = page.frames().find(frame => frame !== page.mainFrame())
+      await frame.waitForFunction(() => window.initialRouterPath === '/' && location.pathname === '/login' && new URL(location.href).searchParams.get('__dumb_ui') === 'silo')
       await frame.getByRole('heading', { name: 'Sign in', exact: true }).waitFor()
       assert.equal(await frame.evaluate(() => window.initialRouterPath), '/')
       assert.equal(new URL(frame.url()).pathname, '/login')

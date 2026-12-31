@@ -24,6 +24,8 @@ import MediaProtectionPanel from '~/components/MediaProtectionPanel.vue'
 import { settingsUtilityHref } from '~/helper/settingsUtilities.js'
 import {
   aboutUpdateLabel,
+  majorUpdateNeedsCheck,
+  majorUpdateVersion,
   projectNoticeForService,
 } from '~/helper/updateNotices.js'
 import { storeToRefs } from 'pinia'
@@ -115,7 +117,8 @@ const projectUpdateTitle = (service) => {
   const notice = projectUpdateNotice(service)
   if (!notice) return ''
   const current = service?.version || notice.current_version || 'unknown'
-  const available = notice.available_version || 'unknown'
+  if (majorUpdateNeedsCheck(notice)) return 'Major version unverified. Check for updates again before installing.'
+  const available = majorUpdateVersion(notice) || notice.available_version || 'unknown'
   return `Current ${current}; available ${available}. Open DUMB Updates for details.`
 }
 const openProjectUpdates = () => projectUpdateNoticesStore.openDetails()
@@ -295,7 +298,7 @@ const getContributors = async () => {
     const repoUrl = githubRepo.value.replace('https://github.com/', '')
     const [repo1, repo2] = await Promise.all([
       axios.get(`https://api.github.com/repos/${repoUrl}/contributors`),
-      axios.get('https://api.github.com/repos/divicioso/dmbdb/contributors'),
+      axios.get('https://api.github.com/repos/DivilonDev/dmbdb/contributors'),
     ])
     const merged = [...repo1.data, ...repo2.data]
     contributorsList.value = Array.from(

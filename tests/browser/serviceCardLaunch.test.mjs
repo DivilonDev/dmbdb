@@ -22,13 +22,13 @@ Object.assign(globalThis, { ref, computed, onMounted, onUnmounted, watch, useRou
 const process = { process_name: 'Sonarr Series', config_key: 'sonarr', instance_name: 'Series', config: { enabled: true, port: 9898 } }
 const app = createApp({ setup: () => () => h('main', { style: 'padding: 12px' }, [
   h('div', { draggable: true, 'data-testid': 'draggable-tile', onDragstart: () => { state.drags++ }, onTouchstart: () => { state.touches++ } }, [
-    h(Card, { process, uiLaunchUrl: state.uiLaunchUrl, showDragHandle: true, updateStatus: { status: 'update_available', available_version: 'fixture' }, 'onInstall-update': () => state.updates.push(process.process_name), 'data-testid': 'launch-card' }),
+    h(Card, { process, uiLaunchUrl: state.uiLaunchUrl, showDragHandle: true, updateStatus: state.offer || { status: 'update_available', available_version: 'fixture' }, 'onInstall-update': () => state.updates.push(process.process_name), 'data-testid': 'launch-card' }),
   ]),
   h(Card, { process: { process_name: 'No UI service', config_key: 'postgres', config: { enabled: true } }, 'data-testid': 'no-ui-card' }),
 ]) })
 app.component('VTooltip', { setup: (_, { slots }) => () => h('span', { style: 'display: contents' }, slots.default?.()) })
 app.mount('#app')
-window.cardLaunchFixture = { snapshot() { return JSON.parse(JSON.stringify(state)) }, async setUrl(url) { state.uiLaunchUrl = url; await nextTick() } }
+window.cardLaunchFixture = { setOffer(offer) { state.offer = offer }, snapshot() { return JSON.parse(JSON.stringify(state)) }, async setUrl(url) { state.uiLaunchUrl = url; await nextTick() } }
 addEventListener('pagehide', () => app.unmount(), { once: true })
 `
 let fixture
@@ -100,6 +100,26 @@ const popupFrom = async (page, activate) => {
 }
 
 for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
+  test(name + ': a held major opens the review panel instead of quick install', { timeout: 30000 }, async () => {
+    const { browser, page, errors } = await open(type)
+    try {
+      await page.evaluate(() => cardLaunchFixture.setOffer({
+        status: 'no_update', current_version: '1.2.0', available_version: '1.2.0',
+        major_update_available: true, major_update_version: 'v2.0.0',
+      }))
+      await page.getByRole('button', { name: 'Review major update v2.0.0 for Sonarr Series' }).click()
+      await page.evaluate(() => cardLaunchFixture.setOffer({
+        status: 'update_available', current_version: '1.2.0', available_version: 'v2.0.0', major_update_available: true,
+      }))
+      await page.getByRole('button', { name: 'Recheck major update for Sonarr Series' }).click()
+      const state = await snapshot(page)
+      assert.deepEqual(state.updates, [])
+      const review = { name: 'services-serviceId', params: { serviceId: 'Sonarr Series' }, query: { utility: 'updates' } }
+      assert.deepEqual(state.routes, [review, review])
+      assert.deepEqual(errors, [])
+    } finally { await browser.close() }
+  })
+
   test(name + ': connected status with no service entry loads that service once', { timeout: 30000 }, async () => {
     const { browser, page, errors } = await open(type, { search: '?missing-status=1', waitForStatus: false })
     try {

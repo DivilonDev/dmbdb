@@ -6,7 +6,7 @@ import { isCliDebridIdentity } from './cliDebridIdentity.js'
 export const SETTINGS_UTILITY_IDS = Object.freeze([
   'library-protection', 'symlinks', 'database-health', 'database-migration',
   'infinidysk-v2-migration', 'infinidysk-v2-postgres', 'cleanuparr-migration', 'rclone-optimizer',
-  'seerr-sync', 'plex-status',
+  'seerr-sync', 'plex-status', 'updates',
 ])
 const utilityIds = new Set(SETTINGS_UTILITY_IDS)
 const symlinkKeys = new Set(['decypharr', 'infinidysk', 'nzbdav', 'clidebrid', 'rivenbackend'])

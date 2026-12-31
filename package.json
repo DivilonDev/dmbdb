@@ -6,10 +6,10 @@
   "license": "GPL-3.0-only",
   "repository": {
     "type": "git",
-    "url": "https://github.com/divicioso/dmbdb.git"
+    "url": "https://github.com/DivilonDev/dmbdb.git"
   },
   "bugs": {
-    "url": "https://github.com/divicioso/dmbdb/issues"
+    "url": "https://github.com/DivilonDev/dmbdb/issues"
   },
   "keywords": [
     "dumb",
@@ -30,8 +30,8 @@
     "generate-prod": "node scripts/check-node.cjs && nuxt generate --dotenv .env.prod",
     "preview": "nuxt preview",
     "test:log-parsers": "node --test tests/*.test.mjs",
-    "test:embedded-browser": "node --test tests/browser/*.test.mjs",
-    "test:embedded-built": "DUMB_TEST_BUILT=1 node --test tests/browser/*.test.mjs",
+    "test:embedded-browser": "node scripts/run-browser-tests.mjs",
+    "test:embedded-built": "node scripts/run-browser-tests.mjs --built",
     "postinstall": "node scripts/check-node.cjs && nuxt prepare",
     "check:node": "node scripts/check-node.cjs",
     "preinstall": "node scripts/check-node.cjs"
@@ -87,12 +87,15 @@
       "svgo@>=4.0.1 <5": "^4.1.0",
       "source-map-js@>=1.2.1 <2": "^1.2.2",
       "brace-expansion@<1.1.22": "1.1.22",
-      "postcss-selector-parser@<6.1.5": "6.1.5",
+      "postcss-selector-parser@<6.1.6": "6.1.6",
       "postcss-selector-parser@7.1.5": "7.2.1",
+      "es-toolkit@<1.53.1": "1.53.1",
       "minimatch@>=7.0.0 <11.0.8": "11.0.10",
       "tar@<8.0.2": "8.0.2",
       "glob@<=14.0.5": "14.0.6",
       "css-what@<8.1.0": "8.1.0",
+      "css-select@<7.0.0": "7.0.0",
+      "domutils@<4.1.0": "4.1.0",
       "semver@>=7.0.0 <7.8.6": "7.8.6"
     }
   },

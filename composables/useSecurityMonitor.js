@@ -136,6 +136,10 @@ export function useSecurityMonitor() {
       if (!save && !data?.ok) throw new Error('Action not confirmed')
       if (save) {
         if (data?.profile !== payload.profile) throw new Error('Policy not confirmed')
+        if ('max_mb' in payload && data.max_mb !== payload.max_mb) {
+          error.value = 'The controller did not confirm this storage budget. Review the saved settings before retrying.'
+          return false
+        }
         initialized = installation === ''
       }
       if (payload.action === 'scan_network') {
@@ -154,7 +158,9 @@ export function useSecurityMonitor() {
       }
       report(exception, ({
         404: 'That record is no longer available. Refresh before retrying.',
-        422: 'Check the selected values and limits before retrying.',
+        422: save && 'max_mb' in payload
+          ? 'The controller rejected these settings. Older versions may require Custom or a different storage budget. Check the values before retrying.'
+          : 'Check the selected values and limits before retrying.',
         429: 'Monitoring is busy or paused. Try again shortly.',
       })[exception.response?.status] || 'The change could not be confirmed. Check the current state before retrying.')
       return false

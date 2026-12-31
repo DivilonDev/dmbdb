@@ -3,8 +3,25 @@ import { once } from 'node:events'
 import { spawn } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { buildVueComponentHarness } from './vueComponentHarness.mjs'
+// Keep the app's real exclusiveAction callback and repository. Pause the
+// browser immediately after granting its next service lock.
+export const holdNextServiceLock = page => page.evaluate(() => {
+  const locks = navigator.locks
+  const request = locks.request.bind(locks)
+  delete window.releaseServiceLock
+  locks.request = (key, options, callback) => {
+    if (!key.startsWith('dumb-service:')) return request(key, options, callback)
+    delete locks.request
+    return request(key, options, async lock => {
+      await new Promise(resolve => { window.releaseServiceLock = resolve })
+      return callback(lock)
+    })
+  }
+})
+
 const entry = `
 import * as Vue from 'vue'
+import { createPinia } from 'pinia'
 import Dashboard from '~/pages/index.vue'
 import { processRepository } from '~/services/process.js'
 const rows = () => ['Provider A','Provider B'].map((name,index) => ({
@@ -32,11 +49,15 @@ const service = {
  async getCapabilities(){return {dashboard_bulk_updates:true,media_library_protection:true,...globalThis.dashboardCapabilities}},
  async getMediaProtectionPreflight(name,action){
   state.calls.push({kind:'preflight',name,action})
+  if(state.nextLiveOffer){
+    state.processes.find(row=>row.process_name===name).update_status=state.nextLiveOffer
+    state.nextLiveOffer=null
+  }
   if(state.mode==='preflight-error')throw new Error('fixture preflight unavailable')
   return preflight(name)
  },
  async getMediaProtectionStatus(name){state.calls.push({kind:'status',name});return {active:[]}},
- async runUpdateCheck(name){state.calls.push({kind:'check',name});return {status:'update_available',current_version:'1.0',available_version:'2.0'}},
+ async runUpdateCheck(name){state.calls.push({kind:'check',name});return state.offers?.[name] || {status:'update_available',current_version:'1.0',available_version:'2.0'}},
  async runUpdateInstall(name,allow,target,protectionOverride){
   state.calls.push({kind:'install',name,allow,target,protectionOverride})
   if(state.late==='blocked'){state.late=false;const result={status:'blocked',message:'Source selection requires review'};state.processes.find(row=>row.process_name===name).update_status=result;return result}
@@ -64,12 +85,16 @@ Object.assign(globalThis,{
  useToast:()=>Object.fromEntries(['success','error','warning'].map(kind=>[kind,value=>state.toasts.push({kind,...value})])),
 })
 const app=Vue.createApp(Dashboard)
+app.use(createPinia())
 app.component('InfoBar',{render:()=>null})
 app.component('NuxtLink',{setup:(_,ctx)=>()=>Vue.h('span',ctx.slots.default?.())})
 app.component('ServiceCard',{props:['process'],emits:['install-update'],setup:(props,{emit})=>()=>Vue.h('button',{'data-card-update':props.process.process_name,onClick:()=>emit('install-update',props.process)},'Card update '+props.process.process_name)})
 app.mount('#app')
 window.dashboardProtectionFixture={
  ready:true,snapshot:()=>JSON.parse(JSON.stringify({calls:state.calls,toasts:state.toasts,rows:states.get('dashboardUpdateRows')?.value,progress:states.get('dashboardUpdateProgress')?.value})),
+ setOffers:offers=>{state.offers=offers},
+ setLiveOffer:(name,offer)=>{state.processes.find(row=>row.process_name===name).update_status=offer},
+ changeOnPreflight:offer=>{state.nextLiveOffer=offer},
  setMode:mode=>{state.mode=mode},setLate:(kind=true)=>{state.late=kind},
  setStatus:(result,held=false)=>{state.statusResult=result;state.statusHeld=held},
  releaseStatus:()=>{state.statusHeld=false;releaseStatus?.(state.statusResult);releaseStatus=null},
@@ -86,7 +111,13 @@ addEventListener('pagehide',()=>app.unmount(),{once:true})
 `
 
 const modules = {
- 'axios':'export default{post:(url,payload)=>globalThis.dashboardProtectionHttpPost(url,payload)}',
+ 'axios':`export default{
+    get: async (url,options) => {
+      const response=await fetch(url,{headers:{...options.headers,Authorization:'Bearer '+globalThis.dashboardProtectionAuthService.getAccessToken()}})
+      if(!response.ok) throw {response:{status:response.status}}
+      return {data:await response.json()}
+    },
+    post:(url,payload)=>globalThis.dashboardProtectionHttpPost(url,payload)}`,
  '~/services/useService.js':'export default()=>globalThis.dashboardProtectionBackend',
  '~/services/auth.js':'export const authRepository=()=>globalThis.dashboardProtectionAuthService',
  '~/stores/auth.js':'export const useAuthStore=()=>globalThis.dashboardProtectionAuth',
@@ -97,7 +128,7 @@ const modules = {
  '~/components/SetupStatusPanel.vue':"export default{render:()=>null}",
 }
 export const createDashboardUpdatesFixture = async ({ css = '', assets = {} } = {}) => {
- const bundle=await buildVueComponentHarness(entry,{modules,defines:{'import.meta.client':'true'},eagerComponents:['MediaProtectionDecisionModal','ExternalArrStatus']})
+ const bundle=await buildVueComponentHarness(entry,{modules,defines:{'import.meta.client':'true'},eagerComponents:['MediaProtectionDecisionModal','ExternalArrStatus','ExternalArrServicesPanel']})
  const server=http.createServer((request,response)=>{
   if(Object.hasOwn(assets,request.url)){response.setHeader('content-type','font/woff2');response.end(assets[request.url]);return}
   if(request.url==='/fixture.js'){response.setHeader('content-type','text/javascript');response.end(bundle);return}

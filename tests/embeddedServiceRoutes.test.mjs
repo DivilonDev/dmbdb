@@ -6,6 +6,7 @@ import {
   MEDIASTORM_SERVICES,
   NZBDAV_SERVICES,
   isDumbWebSocketPath,
+  isDumbProcessApiPath,
   isAioStreamsApiPath,
   isAioStreamsNavigationPath,
   isMediaStormNavigationPath,
@@ -194,6 +195,40 @@ test('known DUMB APIs win over stale embedded-service cookie context', () => {
     hasExplicitEmbeddedContext: false,
     isTpaCookieApi: true,
   }), false)
+})
+
+test('routes the aggregate process dependency graph API to DUMB', () => {
+  const pathname = '/api/process/dependency-graph/all'
+  assert.equal(isDumbProcessApiPath(pathname), true)
+  assert.equal(shouldPreferDumbApiRoute({
+    isKnownDumbApiPath: isDumbProcessApiPath(pathname),
+    hasExplicitEmbeddedContext: false,
+    isTpaCookieApi: false,
+  }), true)
+
+  assert.equal(isDumbProcessApiPath('/api/process/dependency-graph/unknown'), false)
+})
+
+test('routes external Arr inventory and disconnect APIs to DUMB', () => {
+  for (const pathname of [
+    '/api/process/external-arr-services',
+    '/api/process/external-arr-services/movies',
+    '/api/process/external-arr-services/series_2',
+  ]) {
+    assert.equal(isDumbProcessApiPath(pathname), true, pathname)
+    assert.equal(shouldPreferDumbApiRoute({
+      isKnownDumbApiPath: isDumbProcessApiPath(pathname),
+      hasExplicitEmbeddedContext: false,
+      isTpaCookieApi: false,
+    }), true, pathname)
+  }
+
+  for (const pathname of [
+    '/api/process/external-arr-services/',
+    '/api/process/external-arr-services/movies/status',
+    '/api/process/external-arr-services/../processes',
+    '/api/process/external-arr-services/movies%2Fother',
+  ]) assert.equal(isDumbProcessApiPath(pathname), false, pathname)
 })
 
 test('routes TPA SSO document navigations through the embedded service proxy', () => {

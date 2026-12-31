@@ -5,7 +5,7 @@ import { evidence, findingObservation, formatTime, groupedNetwork, groupedLocalP
 import { recordNotes } from '~/helper/securityPresentation.js'
 import { serviceBrandUrl, serviceSymbol } from '~/helper/serviceBrands.js'
 
-const props = defineProps({ rows: { type: Array, required: true }, section: String, busy: Boolean, processes: Array })
+const props = defineProps({ rows: { type: Array, required: true }, section: String, busy: Boolean, stale: Boolean, processes: Array })
 const emit = defineEmits(['related', 'action'])
 const records = computed(() => props.rows.map(row => ({
   row, observation: findingObservation(row, props.section),
@@ -29,7 +29,7 @@ const records = computed(() => props.rows.map(row => ({
           <span class="subject">
             <strong>{{ row.service || 'Installation' }}</strong>
             <span v-if="row.severity && row.severity !== 'info'" class="sec-badge" :data-tone="row.severity">{{ readable(row.severity) }}</span>
-            <span v-if="observation" class="evidence" :data-state="observation.label">Evidence: {{ observation.label }}</span>
+            <span v-if="observation" class="evidence" :data-state="observation.label">{{ stale ? 'Last snapshot' : 'Evidence' }}: {{ observation.label }}</span>
             <small v-else>{{ sections[row.section || section] }}<template v-if="row.pid"> · PID {{ row.pid }}</template></small>
           </span>
           <span class="summary-text">{{ row.summary }}</span>
@@ -54,7 +54,7 @@ const records = computed(() => props.rows.map(row => ({
       </summary>
       <div class="details">
         <p v-for="note in notes" :key="note.label">{{ note.detail }}</p>
-        <p v-if="observation">{{ observation.detail }}</p>
+        <p v-if="observation">{{ stale ? 'Evidence is from the last snapshot. Refresh to reassess this condition.' : observation.detail }}</p>
         <p v-if="resolver">These UDP sockets share a process and a local resolver endpoint. Samples count observations, not DNS queries.</p>
         <p v-else-if="localPeer">These sockets share a local process pair and peer port. Samples count observations, not connections. Traffic direction is unknown.</p>
         <p v-else-if="grouped">These sessions share a process and endpoint. Samples count observations, not individual connections.</p>

@@ -85,6 +85,10 @@ export const useExternalArrServicesStore = defineStore('externalArrServices', {
   }),
 
   actions: {
+    clearSession() {
+      this.clearSnapshot()
+    },
+
     clearSnapshot() {
       const requestId = this.requestId + 1
       this.$reset()

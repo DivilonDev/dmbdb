@@ -27,6 +27,40 @@ function healthSummary(health) {
   return { status, checked_at, truncated, counts: { errors, warnings, notices, other } }
 }
 
+// The fork's setup registry uses stable IDs and flat health counts. These
+// records must never be treated as revisioned connections or vice versa.
+export function setupArrSnapshot(data) {
+  if (!Array.isArray(data?.services) || data.services.length > 32) invalid()
+  const seen = new Set()
+  const services = data.services.map(row => {
+    if (row?.external !== true || 'revision' in row || 'capabilities' in row ||
+        !['radarr', 'sonarr', 'lidarr', 'whisparr'].includes(row.service_key) ||
+        !opaque(row.id) || !/^external_arr\.[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(row.id) || seen.has(row.id) ||
+        typeof row.label !== 'string' || !row.label.trim() || Array.from(row.label).length > 120 ||
+        /:\/\/|[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(row.label) ||
+        !['unknown', 'connected', 'unauthorized', 'unreachable', 'identity_mismatch'].includes(row.status) ||
+        !['fresh', 'stale', 'unknown'].includes(row.freshness) || !timestamp(row.checked_at) ||
+        (row.freshness === 'fresh' && !row.checked_at) ||
+        !(row.version === null || typeof row.version === 'string' && row.version.length <= 64 &&
+          /^\d+(?:\.\d+)*(?:[-+][A-Za-z0-9.-]+)?$/.test(row.version))) invalid()
+    const { id, service_key, label, status, version, checked_at, freshness, health } = row
+    if (status !== 'connected' && (health?.status !== 'unknown' || version !== null)) invalid()
+    const { total, errors, warnings, notices, other } = health ?? {}
+    if (![total, errors, warnings, notices, other].every(validCount) ||
+        total !== errors + warnings + notices + other ||
+        (health.status === 'unknown' && total !== 0)) invalid()
+    const counts = health.status === 'unknown' ? null : { errors, warnings, notices, other }
+    const summary = healthSummary({ ...health, counts })
+    seen.add(id)
+    return {
+      id, service_key, label, external: true, status, version, checked_at, freshness,
+      health: { status: summary.status, checked_at: summary.checked_at, truncated: summary.truncated,
+        total, errors, warnings, notices, other },
+    }
+  })
+  return { services }
+}
+
 export function externalArrSnapshot(data) {
   if (!Array.isArray(data?.services) || data.services.length > 32) invalid()
   const seen = new Set()

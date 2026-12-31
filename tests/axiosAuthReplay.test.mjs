@@ -89,3 +89,50 @@ test('ordinary unflagged posts keep the existing refresh behavior', async () => 
   assert.equal(refreshes(), 1)
   assert.deepEqual(calls, [[url, 'Bearer before'], [url, 'Bearer after']])
 })
+
+const processSource = readFileSync(new URL('../services/process.js', import.meta.url), 'utf8')
+  .replace(/^import .*$/gm, '')
+  .replace('export const processRepository', 'const processRepository')
+
+function updateService(client) {
+  return vm.runInNewContext(processSource + '\nprocessRepository()', {
+    axios: client,
+    exclusiveAction: (_name, run) => run(),
+    capabilitiesRepository: { getCapabilities: async () => ({}) },
+  }, { filename: 'services/process.js' })
+}
+
+test('a reviewed install cannot start an auth refresh and replay consent', async () => {
+  const { client, calls, refreshes } = fixture()
+  const service = updateService(client)
+  await assert.rejects(
+    service.runUpdateInstall('Example', true, 'latest', 'stop_now', 'v2.0.0'),
+    error => error.response?.status === 401,
+  )
+  assert.equal(refreshes(), 0)
+  assert.deepEqual(calls, [['/api/process/update-install', 'Bearer before']])
+})
+
+test('an install never joins a pending refresh started by an ordinary check', async () => {
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const { client, calls, refreshes } = fixture(() => {
+    started.resolve()
+    return release.promise
+  })
+  const service = updateService(client)
+  const check = service.runUpdateCheck('Example', true)
+  await started.promise
+  const result = Promise.allSettled([service.runUpdateInstall('Example')])
+  const beforeRelease = await Promise.race([result, setImmediate()])
+  release.resolve()
+  await check
+  await result
+  assert.equal(beforeRelease?.[0]?.reason?.response?.status, 401)
+  assert.equal(refreshes(), 1)
+  assert.deepEqual(calls, [
+    ['/api/process/update-check', 'Bearer before'],
+    ['/api/process/update-install', 'Bearer before'],
+    ['/api/process/update-check', 'Bearer after'],
+  ])
+})

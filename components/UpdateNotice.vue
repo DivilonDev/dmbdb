@@ -1,7 +1,7 @@
 <script setup>
 import { useAuthStore } from "~/stores/auth.js";
 import { useProjectUpdateNoticesStore } from "~/stores/projectUpdateNotices.js";
-import { releaseDistanceLabel } from "~/helper/updateNotices.js";
+import { hasMajorUpdate, majorUpdateNeedsCheck, majorUpdateVersion, releaseDistanceLabel } from "~/helper/updateNotices.js";
 import { storeToRefs } from 'pinia'
 import { useNoticePreferencesStore } from '~/stores/noticePreferences.js'
 
@@ -43,6 +43,9 @@ const bannerMessage = computed(() => {
   if (!notice) return ''
   const name = notice.display_name || notice.process_name || 'DUMB'
   if (notice.type === 'available') {
+    if (majorUpdateNeedsCheck(notice)) return `${name}: major version unverified. Check for updates again before installing.`
+    const major = majorUpdateVersion(notice)
+    if (major) return `${name} ${major} is a major update. Review breaking changes and back up before installing.`
     const version = notice.available_version ? ` ${notice.available_version}` : ''
     const distance = releaseDistanceLabel(notice)
     return `${name}${version} is ready to review${distance ? ` — ${distance}` : ''}.`
@@ -257,6 +260,9 @@ watch(() => preferences.contextVersion, () => {
                     </span>
                     <span v-if="notice.status === 'blocked'" class="dumb-badge notice-badge--warning">Blocked</span>
                     <span v-if="isDismissed(notice)" class="dumb-badge update-notice-muted-badge">Hidden for {{ scopeLabel }}</span>
+                    <span v-if="notice.type === 'available' && hasMajorUpdate(notice)" class="dumb-badge notice-badge--warning">
+                      Major update available
+                    </span>
                     <span v-if="releaseDistanceLabel(notice)" class="dumb-badge notice-badge--warning">
                       {{ releaseDistanceLabel(notice) }}
                     </span>
@@ -264,7 +270,8 @@ watch(() => preferences.contextVersion, () => {
                   <div v-if="notice.type === 'available'" class="update-notice-copy">
                     Current <span class="font-medium">{{ notice.current_version || 'unknown' }}</span>
                     <span class="px-1 update-notice-muted">-></span>
-                    Available <span class="font-medium">{{ notice.available_version || 'unknown' }}</span>
+                    <span v-if="majorUpdateNeedsCheck(notice)">Major version unverified. Check for updates again before installing.</span>
+                    <span v-else>Available <span class="font-medium">{{ majorUpdateVersion(notice) || notice.available_version || 'unknown' }}</span></span>
                   </div>
                   <div v-else-if="notice.type === 'info'" class="update-notice-copy">
                     Included in <span class="font-medium">{{ notice.current_version || 'this release' }}</span>

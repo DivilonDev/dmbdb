@@ -9,6 +9,7 @@ import { extractRestartInfo, restartRecovery } from "~/helper/restartInfo.js";
 import { useConfigStore } from "~/stores/config.js";
 import { serviceBrandUrl, serviceSymbol, serviceSymbolColor } from '~/helper/serviceBrands.js'
 import { serviceDisplayName } from '~/helper/cliDebridIdentity.js'
+import { hasMajorUpdate, majorUpdateVersion } from '~/helper/updateNotices.js'
 import { cardUpdate } from '~/helper/cardPolicies.js'
 import { formatBytes, resourceColorClass } from "~/helper/formatMetrics.js";
 import {
@@ -145,12 +146,18 @@ const statusTitle = computed(() => {
   }
   return `Status: ${displayStatus.value}`
 })
-const showUpdateAction = computed(() => props.updateStatus?.status === 'update_available')
+const majorVersion = computed(() => majorUpdateVersion(props.updateStatus))
+const majorFlag = computed(() => hasMajorUpdate(props.updateStatus))
+const showUpdateAction = computed(() => majorFlag.value || props.updateStatus?.status === 'update_available')
 const updateActionTitle = computed(() => {
+  if (majorVersion.value) return `Review major update ${majorVersion.value} for ${serviceName.value}`
+  if (majorFlag.value) return `Recheck major update for ${serviceName.value}`
   const version = String(props.updateStatus?.available_version || '').trim()
   return version ? `Install update ${version}` : 'Install available update'
 })
 const updateAvailableLabel = computed(() => {
+  if (majorVersion.value) return `Major update available: ${majorVersion.value}`
+  if (majorFlag.value) return 'Major version unverified. Check for updates again.'
   const version = String(props.updateStatus?.available_version || '').trim()
   return version ? `Update available: ${version}` : 'Update available'
 })
@@ -342,6 +349,11 @@ const executeAction = async (selectedAction) => {
   }
 }
 
+const handleUpdate = () => {
+  if (!majorFlag.value) return emit('install-update')
+  router.push({ name: 'services-serviceId', params: { serviceId: props.process.process_name }, query: { utility: 'updates' } })
+}
+
 const goToService = () => {
   router.push({name: 'services-serviceId', params: { serviceId: props.process.process_name}})
 }
@@ -388,10 +400,11 @@ watch(() => props.process?.process_name, () => {
         <span
           v-if="showUpdateAction"
           class="service-tile__update-indicator"
+          :class="{ 'service-tile__update-indicator--major': majorFlag }"
           :title="updateAvailableLabel"
           :aria-label="updateAvailableLabel"
         >
-          <span class="material-symbols-rounded" aria-hidden="true">north</span>
+          <span class="material-symbols-rounded" aria-hidden="true">{{ majorFlag ? 'warning' : 'north' }}</span>
         </span>
         <span v-if="loading" class="material-symbols-rounded service-tile__loading animate-spin" aria-label="Refreshing status">cached</span>
       </span>
@@ -565,13 +578,13 @@ watch(() => props.process?.process_name, () => {
           class="service-tile__action service-tile__action--update"
           :aria-label="updateActionTitle"
           :disabled="loading || updateLoading"
-          @click="emit('install-update')"
+          @click="handleUpdate"
         >
           <span
             class="material-symbols-rounded !text-[20px]"
             :class="updateLoading ? 'animate-spin' : 'font-fill'"
             aria-hidden="true"
-          >{{ updateLoading ? 'sync' : 'download' }}</span>
+          >{{ updateLoading ? 'sync' : majorFlag ? 'rate_review' : 'download' }}</span>
         </button>
         <template #popper>{{ updateActionTitle }}</template>
       </VTooltip>

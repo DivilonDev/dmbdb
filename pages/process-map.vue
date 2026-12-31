@@ -337,7 +337,7 @@ const previewDetails = computed(() => {
     return {
       accent: `edge-${edge.strength}`,
       kind: edgeKindLabel(edge),
-      title: `${nodesByName.value.get(edge.source)?.label || serviceDisplayName(edge.source)} → ${nodesByName.value.get(edge.target)?.label || serviceDisplayName(edge.target)}`,
+      title: `${serviceDisplayName(edge.source)} → ${serviceDisplayName(edge.target)}`,
       detail: signals.length ? `DUMB signals · ${signals.join(' · ')}` : 'DUMB-reported relationship',
       status: `Endpoint states · ${endpointStates(edge)}`,
       snapshot: graphCheckedAt.value ? `Snapshot · ${graphCheckedAt.value}` : 'Snapshot time unavailable',
@@ -353,7 +353,7 @@ const previewDetails = computed(() => {
     return {
       accent: `family-${family.id}`,
       kind: family.label,
-      title: node.label || serviceDisplayName(node.id),
+      title: serviceDisplayName(node.id),
       detail: [stateLabel(node.state), graph.value ? `${incoming} incoming / ${outgoing} outgoing links`
         : graphLoading.value ? graphLoadingMessage.value : 'Relationships not loaded', startup?.reason].filter(Boolean).join(' · '),
       status: node.healthReason || node.healthStatus ? `Health · ${node.healthReason || node.healthStatus}` : 'Health detail unavailable',

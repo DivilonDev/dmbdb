@@ -1855,6 +1855,11 @@ html, body { min-height: 100%; width: 100%; }
     background: color-mix(in srgb, var(--dashboard-ok) 12%, var(--app-panel-deep));
     color: var(--dashboard-ok);
 }
+.service-tile__update-indicator--major {
+    color: var(--app-text);
+    border-color: var(--app-warning);
+    background: color-mix(in srgb, var(--app-warning) 18%, var(--app-panel-deep));
+}
 .service-tile__update-indicator .material-symbols-rounded { font-size: .95rem; animation: service-update-arrow 1.2s ease-in-out 2; }
 @keyframes service-update-arrow { 0%, 100% { transform: translateY(2px); opacity: .7; } 50% { transform: translateY(-2px); opacity: 1; } }
 .service-tile__loading {

@@ -100,6 +100,11 @@ const stepIssue = computed(() => {
   if (store.instanceTarget && store.targetError) return store.targetError
   if (component === 'services' && !supportsOptionalOnly.value && !coreServices.value.length) return 'Choose at least one core service to continue.'
   if (store._instanceNameBlocked) return 'Give each instance a unique name.'
+  if (currentServiceKey.value === 'chaptarr' && store.chaptarrDecisionRequired) {
+    return store.chaptarrSetup.error
+      ? 'Review the highlighted Chaptarr connection settings to continue.'
+      : 'Choose a download service or keep Chaptarr in manual mode.'
+  }
   if (component === 'preflight') {
     if (store.preflightRunning) return 'Waiting for readiness checks…'
     if (!store.preflightChecks.length) return 'Run the readiness checks to continue.'
@@ -110,11 +115,6 @@ const stepIssue = computed(() => {
   if (component === 'companions' && !coreServices.value.length && !store.optionalServices.length) return 'Select a companion service or go back to choose a core service.'
   if (component === 'arrangement' && !store.arrangementGuideReady) return setup.error ? 'Refresh the installation choices to continue.' : 'Preparing installation choices…'
   if (component === 'serviceUi' && store.serviceUiLoading) return 'Waiting for the embedded access setting…'
-  if (currentServiceKey.value === 'chaptarr' && store.chaptarrDecisionRequired) {
-    return store.chaptarrSetup.needsChoice
-      ? 'Choose whether to keep Chaptarr manual or connect a core service.'
-      : 'Check the highlighted Chaptarr options before continuing.'
-  }
   const options = currentMergedOptions.value
   if (currentServiceKey.value === 'riven_frontend' && !options.origin) return 'Enter the address for the Riven frontend.'
   if (currentServiceKey.value === 'cloudflared' && !String(options.tunnel_token || options.TUNNEL_TOKEN || '').trim()) return 'Enter the Cloudflare Tunnel token.'

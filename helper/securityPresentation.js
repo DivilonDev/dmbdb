@@ -16,6 +16,26 @@ export function severitySummary(counts) {
 }
 
 const evidenceOrder = ['Current', 'Unknown', 'Event', 'Historical']
+// The current queue is independent of the recent preview. Never infer a
+// live assessment from the unresolved total, review state, or a partial page.
+export function assessment({ evidence_counts: counts, current_findings: rows, counts: severity }, stale) {
+  if (stale || !counts) return null
+  const { current, historical, event, unknown, assessed, total, truncated } = counts
+  if (![current, historical, event, unknown, assessed, total].every(n => Number.isSafeInteger(n) && n >= 0)
+    || current + historical + event + unknown !== assessed || assessed > 1000 || assessed > total
+    || truncated !== (assessed < total)) return null
+  const unresolved = severitySummary(severity).total
+  if (unresolved !== null && unresolved !== total) return null
+  const valid = Array.isArray(rows) && rows.length <= Math.min(50, current)
+    && rows.every(row => row?.observation_state === 'current' && ['open', 'acknowledged'].includes(row.status)
+      && (row.section ?? 'findings') === 'findings' && Number.isSafeInteger(row.id) && row.id > 0)
+    && new Set(rows.map(row => row.id)).size === rows.length
+  return {
+    current, historical, event, unknown, assessed, total, truncated,
+    rows: valid ? rows : [],
+  }
+}
+
 export function findingPreview(rows) {
   const buckets = new Map(evidenceOrder.map(label => [label, []]))
   for (const row of rows) {
@@ -36,9 +56,13 @@ export function findingPreview(rows) {
 const validTime = value => Number.isSafeInteger(value) && value > 0
   && Number.isFinite(new Date(value * 1000).valueOf())
 
+function nativeListener(row) {
+  return row.infinidysk_native === true && row.managed_socket === true
+    && row.direction === 'listener' && row.state === 'LISTEN' && ['TCP', 'TCP6'].includes(row.protocol)
+}
+
 function probeNote(row) {
-  if (row.infinidysk_native !== true || row.managed_socket !== true
-    || row.direction !== 'listener' || row.state !== 'LISTEN' || !['TCP', 'TCP6'].includes(row.protocol)) return null
+  if (!nativeListener(row)) return null
   if (row.ffprobe_match === 'same_sample') {
     return { label: 'FFprobe · same sample', detail: 'The controller matched a direct FFprobe child to this listener in the same sample.' }
   }
@@ -84,7 +108,9 @@ export function incidentGroups(rows) {
 export function operationalSnapshot(report, stale) {
   const unavailable = { state: 'unavailable', items: [] }
   if (stale) return unavailable
-  const coverage = typeof report?.churn_available === 'boolean' ? { churn_available: report.churn_available } : {}
+  const partial = report?.partial === true
+  const coverage = partial ? { partial: true, churn_available: false }
+    : typeof report?.churn_available === 'boolean' ? { churn_available: report.churn_available } : {}
   if (report?.state === 'warming_up') return { state: 'warming_up', items: [], ...coverage }
   if (report?.state !== 'monitoring' || !Array.isArray(report.items)) return unavailable
   const items = []
@@ -104,6 +130,7 @@ export function operationalSnapshot(report, stale) {
   }
   const total = report.total ?? items.length
   if (!Number.isSafeInteger(total) || total < items.length || (total > 0 && !items.length)) return unavailable
+  if (partial && (!items.length || items.some(item => item.kind !== 'close_wait'))) return unavailable
   return { state: 'monitoring', items, total, ...coverage }
 }
 
@@ -128,12 +155,21 @@ const origins = new Map([
   ['unknown', { label: 'Unverified origin', detail: 'The process could not be linked to a verified service or task.' }],
 ])
 
+const listenerHints = new Map([
+  ['probe_active', { label: 'Probe activity nearby', detail: 'A probe was active, but no direct connection to this listener was verified.' }],
+  ['unpaired', { label: 'Listener without a verified peer', detail: 'The controller could not match this listener to a connecting probe.' }],
+  ['partial', { label: 'Incomplete listener sample', detail: 'Some socket evidence was unavailable. The purpose of this listener remains unverified.' }],
+])
+
 export function recordNotes(row, section) {
   const kind = row.section || section
   const notes = []
   if (['network', 'findings'].includes(kind)) {
     const note = probeNote(row)
     if (note) notes.push(note)
+    else if (nativeListener(row) && row.rule === 'unexpected-listener' && listenerHints.has(row.listener_context)) {
+      notes.push(listenerHints.get(row.listener_context))
+    }
   }
   if (['network', 'processes', 'findings'].includes(kind) && origins.has(row.launch_origin)) {
     notes.push(origins.get(row.launch_origin))
@@ -145,7 +181,9 @@ export function recordNotes(row, section) {
     && Number.isFinite(new Date(row.registration_at * 1000).valueOf())) {
     notes.push({
       label: 'Later matched to ' + row.registration_service,
-      detail: 'Registered as ' + row.registration_ownership + ' at ' + formatTime(row.registration_at) + '. Original attribution retained.',
+      detail: (row.registration_evidence === 'same_socket' && row.evidence_section === 'network'
+        ? 'The same socket was observed after registration. ' : '')
+        + 'Registered as ' + row.registration_ownership + ' at ' + formatTime(row.registration_at) + '. Original attribution retained.',
     })
   }
   if (kind === 'integrity' || kind === 'findings') {

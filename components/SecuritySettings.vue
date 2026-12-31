@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { formatTime, readable } from '~/helper/securityMonitoring.js'
+import { budgetMiB, formatTime, readable } from '~/helper/securityMonitoring.js'
 
 const props = defineProps({ overview: { type: Object, required: true }, busy: Boolean })
 const emit = defineEmits(['save', 'action'])
@@ -19,12 +19,33 @@ const collectors = [
 ]
 const limits = [
   ['history_days', 'Activity history (days)', 0, 365], ['audit_days', 'Audit history (days)', 1, 365],
-  ['findings_days', 'Findings (days)', 1, 365], ['max_mb', 'Total storage (MB)', 10, 1024],
+  ['findings_days', 'Findings (days)', 1, 365],
   ['cooldown_min', 'Notification cooldown (minutes)', 1, 1440],
 ]
 const saved = computed(() => props.overview.settings)
-const health = computed(() => Object.entries(props.overview.health).filter(([key]) => key !== 'storage'))
+const healthFields = ['state', 'last_scan', 'duration_ms', 'cpu_ms', 'skipped', 'errors', 'dropped',
+  'backlog', 'evicted', 'size_bytes', 'storage_sync_pending', 'sensor_state', 'sensor_last_seen']
+const health = computed(() => Object.entries(props.overview.health).filter(([key, value]) =>
+  healthFields.includes(key) && (value == null || ['number', 'string', 'boolean'].includes(typeof value))))
 const draft = ref({})
+const budget = computed(() => budgetMiB(draft.value.max_mb))
+const presetBudget = computed(() => budgetMiB(props.overview.presets[draft.value.profile]?.max_mb))
+const savedBudget = computed(() => budgetMiB(saved.value.max_mb))
+const supportsBudget = computed(() => props.overview.health.storage?.minimum_budget_mb === 1)
+const budgetChoice = ref('saved')
+const oversizedBudget = computed(() => typeof saved.value.max_mb === 'number' && !Number.isSafeInteger(saved.value.max_mb))
+const budgetInput = computed(() => typeof draft.value.max_mb === 'number' && !budget.value ? '' : draft.value.max_mb)
+const downgradeBudget = computed(() => {
+  if (!budget.value) return null
+  return budget.value < 10 ? 10 : budget.value > 1024 ? 1024 : null
+})
+const invalidBudget = computed(() => draft.value.profile !== 'disabled' && budget.value === null)
+function editBudget(event) {
+  const value = event.target.value
+  budgetChoice.value = 'edited'
+  draft.value.max_mb = budgetMiB(value) ?? value
+}
+
 const supportsProviderDns = computed(() => typeof saved.value.provider_dns === 'boolean')
 const canResolve = computed(() => supportsProviderDns.value
   && ['standard', 'enhanced', 'custom'].includes(draft.value.profile)
@@ -40,6 +61,7 @@ const revision = ref('')
 const changed = computed(() => JSON.stringify(draft.value) !== initial.value)
 const conflict = computed(() => props.overview.revision !== revision.value || JSON.stringify(saved.value) !== initial.value)
 function revert() {
+  budgetChoice.value = 'saved'
   draft.value = { ...saved.value }
   initial.value = JSON.stringify(saved.value)
   revision.value = props.overview.revision
@@ -48,9 +70,28 @@ watch(saved, () => {
   if (!initial.value || !changed.value) revert()
 }, { immediate: true })
 
+function budgetForProfile(key, preset) {
+  const current = draft.value.max_mb
+  if (budgetChoice.value === 'edited' || key === 'disabled') return current
+  const target = budgetMiB(preset?.max_mb) ?? current
+  if (budgetChoice.value === 'preset') return target
+  // Never replace a saved value the browser cannot represent exactly.
+  if (savedBudget.value === null) return current
+  if (!supportsBudget.value) {
+    // Older controllers only accept overrides on Custom. Show the actual
+    // preset amount (and any reduction) before save. Let the operator go
+    // back to the saved amount without reinstating other settings or consent.
+    if (key === 'custom' && ['custom', 'disabled'].includes(saved.value.profile)) return savedBudget.value
+    return target
+  }
+  const original = budgetMiB(props.overview.presets[saved.value.profile]?.max_mb)
+  return saved.value.profile !== 'custom' && savedBudget.value === original ? target : current
+}
+
 function choose(key) {
   const preset = props.overview.presets[key]
   const next = { ...(preset || draft.value), profile: key }
+  next.max_mb = budgetForProfile(key, preset)
   // Scope is an independent consent, never inherited from preset defaults.
   if (showGuestScope.value) next.lxc_guest = key !== 'disabled' && draft.value.lxc_guest === true
   if (supportsProviderDns.value) {
@@ -64,9 +105,13 @@ function choose(key) {
 const missingProcessScope = computed(() => draft.value.sensors && !draft.value.processes_sec)
 const invalidInterval = computed(() => collectors.find(([key, , min]) => draft.value[key] !== 0 && draft.value[key] < min))
 function save() {
-  if (props.busy || conflict.value || !changed.value || guestUnavailable.value) return
+  if (props.busy || conflict.value || !changed.value || guestUnavailable.value || invalidBudget.value) return
   const { profile } = draft.value
   const payload = profile === 'custom' ? { ...draft.value } : { profile }
+  // Don't override a preset default unnecessarily on older controllers.
+  if (profile === 'custom' || (profile !== 'disabled' && budget.value !== presetBudget.value)) {
+    payload.max_mb = budget.value
+  }
   // Earlier Security v1 controllers reject unknown policy keys.
   if (typeof props.overview.lxc_guest_available === 'boolean') {
     payload.lxc_guest = profile !== 'disabled' && draft.value.lxc_guest === true
@@ -111,6 +156,22 @@ defineExpose({ revert })
           Match provider hostnames with DNS
         </label>
         <p id="provider-dns">When a scheduled check detects a connection burst, the controller can send configured provider hostnames to the system resolver. This does not contact the destination, verify TLS or clear a finding on its own.</p>
+      </div>
+      <div class="budget-choice">
+        <label>Storage budget (MiB)
+          <input type="text" inputmode="numeric" pattern="[0-9]+" required :value="budgetInput" :disabled="busy"
+            :aria-invalid="invalidBudget" :aria-describedby="invalidBudget ? 'budget-help budget-error' : 'budget-help'" @input="editBudget" />
+        </label>
+        <div>
+          <p id="budget-help">Choose a positive whole number. This is a cleanup target, not a disk reservation. Lowering it can remove older activity in batches.</p>
+          <p v-if="oversizedBudget" role="alert">The saved budget exceeds this browser’s exact number range. Replacing it with a smaller value may remove older records.</p>
+          <p v-if="invalidBudget" id="budget-error" role="alert">Enter a whole number of MiB, at least 1, that the dashboard can represent exactly.</p>
+          <p v-else-if="!supportsBudget" class="compatibility">Older controllers may require Custom or reject this size. Choosing a preset uses its default unless you edit the budget.</p>
+          <p v-if="downgradeBudget" role="status" class="budget-decrease">Older controllers fall back to {{ downgradeBudget }} MiB on downgrade and may prune history. Preserve any history you need first.</p>
+          <p v-if="overview.installation_id && budget && savedBudget && budget < savedBudget" role="status" class="budget-decrease">Reducing the saved budget from {{ savedBudget }} MiB can remove older records.</p>
+          <button v-if="presetBudget && budget !== presetBudget" type="button" class="sec-link" :disabled="busy"
+            @click="budgetChoice = 'preset'; draft.max_mb = presetBudget">Use profile default ({{ presetBudget }} MiB)</button>
+        </div>
       </div>
       <h3>Collection intervals</h3>
       <p>Seconds between scans. Set an interval to 0 to turn off that collector. Editing a value selects Custom.</p>
@@ -162,7 +223,7 @@ defineExpose({ revert })
     </template>
     <p v-if="conflict" role="alert">Monitoring settings changed elsewhere. Reload before editing again.</p>
     <div class="sec-flow">
-      <button type="submit" class="sec-primary" :disabled="busy || !changed || conflict || guestUnavailable || missingProcessScope || (draft.profile !== 'disabled' && !!invalidInterval)">Save settings</button>
+      <button type="submit" class="sec-primary" :disabled="busy || !changed || conflict || guestUnavailable || invalidBudget || missingProcessScope || (draft.profile !== 'disabled' && !!invalidInterval)">Save settings</button>
       <button type="button" :disabled="busy || !(changed || conflict)" @click="revert">{{ conflict ? 'Reload settings' : 'Discard changes' }}</button>
       <span v-if="changed">Unsaved changes</span>
     </div>
@@ -186,6 +247,13 @@ defineExpose({ revert })
 </template>
 
 <style scoped>
+.budget-choice { display: grid; grid-template-columns: minmax(10rem, 1fr) 3fr; align-items: center; gap: 1rem;
+  padding: .95rem; margin-block: 1rem; background: var(--app-bg-soft); border-radius: .85rem; }
+.budget-choice p { margin: .2rem 0; font-size: .82rem; }
+.budget-choice input { width: 100%; font-variant-numeric: tabular-nums; }
+.budget-choice .compatibility { color: var(--app-text); }
+.budget-choice .budget-decrease { color: var(--app-text); border-left: .2rem solid var(--dashboard-warm); padding-left: .5rem; }
+@container security (max-width: 640px) { .budget-choice { grid-template-columns: 1fr; gap: .5rem; } }
 .profiles { display: grid; gap: .6rem; grid-template-columns: repeat(5, minmax(0, 1fr)); margin-block: 1rem; }
 .profiles button { flex-direction: column; align-items: flex-start; justify-content: flex-start; text-align: left; padding: 1rem; }
 .profiles button[aria-pressed=true] { border-color: var(--dumb-signal); color: var(--app-text); background: color-mix(in srgb, var(--dumb-signal) 12%, var(--app-surface)); }
