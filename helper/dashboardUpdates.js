@@ -514,3 +514,34 @@ export const mergeUpdateTiming = (updateStatus, installResult) => {
   }
   return merged
 }
+
+// The recurring update-inventory read is distinct from initial, explicit and
+// operation-final reconciliation. Hidden tabs have no recurring timer.
+export const createDashboardInventoryPolling = ({ document, enabled, canRefresh, refresh,
+  schedule = setInterval, cancel = clearInterval }) => {
+  let timer = null
+  let visible = document.visibilityState === 'visible'
+  const stop = () => {
+    if (timer !== null) cancel(timer)
+    timer = null
+  }
+  const eligible = () => document.visibilityState === 'visible' && enabled()
+  const tick = () => {
+    if (eligible() && canRefresh()) void refresh()
+  }
+  const sync = () => {
+    if (!eligible()) stop()
+    else if (timer === null) timer = schedule(tick, 60_000)
+  }
+  const onVisibilityChange = () => {
+    const nowVisible = document.visibilityState === 'visible'
+    if (visible === nowVisible) return
+    visible = nowVisible
+    stop()
+    if (nowVisible) {
+      tick()
+      sync()
+    }
+  }
+  return { stop, sync, onVisibilityChange }
+}
