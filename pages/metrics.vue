@@ -2,7 +2,6 @@
 import { shallowRef, triggerRef, toRaw } from 'vue'
 import { useLocalStorage, useSessionStorage } from '@vueuse/core'
 import { configRepository } from '~/services/config.js'
-import { capabilitiesRepository } from '~/services/capabilities.js'
 import axios from 'axios'
 import {
   databaseProbeLatency,
@@ -1084,7 +1083,7 @@ const loadMetricsStorageStatus = async (probePostgresql = false) => {
 
 const detectMetricsStorageSupport = async () => {
   try {
-    const data = await capabilitiesRepository.getCapabilities()
+    const { data } = await axios.get('/api/process/capabilities')
     metricsStorageSupported.value = Boolean(data?.metrics_history_storage)
     metricsStorageHotActivationSupported.value = Boolean(data?.metrics_history_hot_activation)
     metricsFilesystemSelectionSupported.value = Boolean(data?.metrics_filesystem_selection)

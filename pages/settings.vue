@@ -1,4 +1,6 @@
 <script setup>
+import ExternalConnections from '~/components/ExternalConnections.vue'
+import RemoteAgents from '~/components/RemoteAgents.vue'
 import { useStorage } from '@vueuse/core'
 const minimalMode = useStorage('dumb.minimalMode', false, undefined, { writeDefaults: false, onError: () => {} })
 import SettingsWorkspace from '~/components/SettingsWorkspace.vue'
@@ -9,6 +11,7 @@ import { useStatusStore } from "~/stores/status.js";
 import { useAuthStore } from "~/stores/auth.js";
 import { useOnboardingStore } from "~/stores/onboarding.js";
 import useService from '~/services/useService.js'
+import { useDisplayReads } from '~/composables/useDisplayReads.js'
 import { useRouter } from 'vue-router'
 import { useUiStore } from '~/stores/ui.js'
 import { useProjectUpdateNoticesStore } from '~/stores/projectUpdateNotices.js'
@@ -22,6 +25,8 @@ import MediaProtectionPanel from '~/components/MediaProtectionPanel.vue'
 import { settingsUtilityHref } from '~/helper/settingsUtilities.js'
 import {
   aboutUpdateLabel,
+  majorUpdateNeedsCheck,
+  majorUpdateVersion,
   projectNoticeForService,
 } from '~/helper/updateNotices.js'
 import { storeToRefs } from 'pinia'
@@ -49,6 +54,17 @@ const authStore = useAuthStore()
 const onboardingStore = useOnboardingStore()
 import axios from "axios";
 const { configService, processService } = useService()
+let displayMounted = false
+const displayReads = useDisplayReads({
+  onSessionChange: ({ canRead }) => {
+    settingsCapabilities.value = null
+    authCapabilitiesLoaded.value = false
+    authOidcSupported.value = false
+    authHybridSupported.value = false
+    managedAutheliaSupported.value = false
+    if (canRead && displayMounted) void loadAuthCapabilities()
+  },
+})
 const uiStore = useUiStore()
 const projectUpdateNoticesStore = useProjectUpdateNoticesStore()
 const { availableNotices: projectAvailableNotices } = storeToRefs(projectUpdateNoticesStore)
@@ -89,12 +105,18 @@ const goToOnboarding = async () => {
 }
 
 const loadAuthCapabilities = async () => {
+  const ticket = displayReads.request(
+    { kind: 'capabilities', timeout: 15000 },
+    () => processService.getCapabilities({ timeout: 15000 }),
+  )
   let capabilities = {}
   try {
-    capabilities = await processService.getCapabilities()
+    capabilities = await ticket.promise
   } catch (error) {
+    if (!ticket.isCurrent()) return
     console.warn('Authentication capability detection failed:', error)
   }
+  if (!ticket.isCurrent()) return
   settingsCapabilities.value = capabilities
   const support = authCapabilitySupport(capabilities)
   authOidcSupported.value = support.oidc
@@ -113,7 +135,8 @@ const projectUpdateTitle = (service) => {
   const notice = projectUpdateNotice(service)
   if (!notice) return ''
   const current = service?.version || notice.current_version || 'unknown'
-  const available = notice.available_version || 'unknown'
+  if (majorUpdateNeedsCheck(notice)) return 'Major version unverified. Check for updates again before installing.'
+  const available = majorUpdateVersion(notice) || notice.available_version || 'unknown'
   return `Current ${current}; available ${available}. Open DUMB Updates for details.`
 }
 const openProjectUpdates = () => projectUpdateNoticesStore.openDetails()
@@ -525,6 +548,7 @@ const handleDisableAuth = async () => {
 }
 
 onMounted(() => {
+  displayMounted = true
   initAppearance()
   loadAuthCapabilities()
   loadServiceUiStatus()
@@ -749,6 +773,8 @@ onMounted(() => {
         >
           Launch Onboarding
         </button>
+        <ExternalConnections :capabilities="settingsCapabilities" />
+        <RemoteAgents :capabilities="settingsCapabilities" />
         <div v-if="settingsCapabilities?.setup_arrangements === true" class="border-t border-slate-700 pt-4">
           <h3 class="mb-2 font-semibold">Saved setup checklist</h3>
           <SetupChecklistPreferences />

@@ -17,7 +17,6 @@ import { rcloneOptimizerNotificationKind } from '~/helper/rcloneOptimizer.js'
 import { STARTUP_READINESS_ACTIONS, shouldPollStartupStatus, shouldShowStartupBanner, startupCanRecheck, startupHistorySubject } from '~/helper/startupStatus.js'
 import { useStartupHistoryPreferencesStore } from '~/stores/startupHistoryPreferences.js'
 import { useNoticePreferencesStore } from '~/stores/noticePreferences.js'
-import { capabilitiesRepository } from '~/services/capabilities.js'
 import NoticePreferencesStatus from '~/components/NoticePreferencesStatus.vue'
 
 const processesStore = useProcessesStore()
@@ -355,7 +354,7 @@ onMounted(async () => {
 
   if (!minimalMode.value) await refreshStartupStatus()
   try {
-    const capabilities = await capabilitiesRepository.getCapabilities(15000)
+    const { data: capabilities } = await axios.get('/api/process/capabilities', { timeout: 15000 })
     rcloneOptimizerSupported.value = capabilities?.rclone_optimizer_infinidysk === true
       || capabilities?.rclone_optimizer_nzbdav === true
     if (rcloneOptimizerSupported.value && !minimalMode.value) {

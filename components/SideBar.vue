@@ -5,9 +5,11 @@ import { useUiStore } from '~/stores/ui.js'
 import { orderServicesByPreference } from '~/helper/serviceOrder.js'
 import { serviceBrandUrl, serviceSymbol, serviceSymbolColor } from '~/helper/serviceBrands.js'
 import { serviceDisplayName } from '~/helper/cliDebridIdentity.js'
-import { dashboardInstallableNames } from '~/helper/dashboardUpdates.js'
+import { dashboardAvailableUpdateCount } from '~/helper/dashboardUpdates.js'
 import { useDashboardPreferences } from '~/composables/useDashboardPreferences.js'
+import { securitySupported } from '~/helper/securityMonitoring.js'
 import useService from '~/services/useService.js'
+import { useDisplayReads } from '~/composables/useDisplayReads.js'
 
 const processesStore = useProcessesStore()
 const statusStore = useStatusStore()
@@ -17,6 +19,14 @@ const dashboardUpdateRows = useState('dashboardUpdateRows', () => [])
 const dashboardUpdatesPanelOpen = useState('dashboardUpdatesPanelOpen', () => false)
 const { showMap } = useDashboardPreferences()
 const { processService } = useService()
+let displayMounted = false
+const displayReads = useDisplayReads({
+  onSessionChange: ({ canRead }) => {
+    showSecurity.value = false
+    aiAssistantSupported.value = false
+    if (canRead && displayMounted && !minimalMode.value) void loadSidebarCapabilities()
+  },
+})
 
 const showAllServices = useLocalStorage('sidebar.showAllServices', false)
 const compactMode = useLocalStorage('sidebar.compactMode', false)
@@ -54,6 +64,7 @@ watch(paletteQuery, () => { paletteCursor.value = 0 })
 const pendingShortcutProcess = ref('')
 const sidebarPrefsHydrating = ref(true)
 const aiAssistantSupported = ref(false)
+const showSecurity = ref(false)
 let sidebarPrefsSaveTimer = null
 
 const emit = defineEmits(['toggleSideBar'])
@@ -104,7 +115,7 @@ const scheduleSidebarPreferencesSave = () => {
 }
 
 const allServices = computed(() => processesStore.getProcessesList || [])
-const availableUpdateCount = computed(() => dashboardInstallableNames(dashboardUpdateRows.value).length)
+const availableUpdateCount = computed(() => dashboardAvailableUpdateCount(dashboardUpdateRows.value))
 
 const openUpdatesFromSidebar = async () => {
   if (router.currentRoute.value.name !== 'index') await router.push({ name: 'index' })
@@ -183,10 +194,18 @@ watch(paletteItems, items => {
   if (paletteCursor.value >= items.length) paletteCursor.value = Math.max(0, items.length - 1)
 })
 const loadSidebarCapabilities = async () => {
+  const ticket = displayReads.request(
+    { kind: 'capabilities', timeout: 15000 },
+    () => processService.getCapabilities({ timeout: 15000 }),
+  )
   try {
-    const caps = await processService.getCapabilities()
+    const caps = await ticket.promise
+    if (!ticket.isCurrent()) return
+    showSecurity.value = securitySupported(caps)
     aiAssistantSupported.value = caps?.ai_diagnostics === true
   } catch {
+    if (!ticket.isCurrent()) return
+    showSecurity.value = false
     aiAssistantSupported.value = false
   }
 }
@@ -457,8 +476,9 @@ const closeSidebar = () => {
 }
 
 onMounted(() => {
+  displayMounted = true
   window.addEventListener('keydown', onGlobalKeydown)
-  if (!minimalMode.value) void loadSidebarCapabilities()
+  void loadSidebarCapabilities()
   ;(async () => {
     try {
       const prefs = await uiStore.getSidebarPreferences()
@@ -606,6 +626,10 @@ watch([
           <span class="material-symbols-rounded !text-[20px]" aria-hidden="true">device_hub</span>
           Live service map
         </NuxtLink>
+        <NuxtLink v-if="showSecurity" to="/dumb-security" active-class="sidebar-service-link--active" class="nav-item" @click="closeSidebar">
+          <span class="material-symbols-rounded !text-[20px]" aria-hidden="true">shield</span>
+          Security
+        </NuxtLink>
         <button
           type="button"
           class="nav-item sidebar-updates-link"
@@ -623,7 +647,7 @@ watch([
           >{{ availableUpdateCount }}</span>
         </button>
         <NuxtLink
-          v-if="aiAssistantSupported"
+          v-if="aiAssistantSupported && !minimalMode"
           :to="{ name: 'ai' }"
           class="nav-item" active-class="sidebar-service-link--active"
           title="Open stack-wide AI diagnostics."

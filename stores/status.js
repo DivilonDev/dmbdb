@@ -3,7 +3,7 @@ import { createInfiniDyskV2ServiceObserver } from '~/helper/infinidyskV2Services
 import { processRepository } from '~/services/process.js'
 import { defineStore } from 'pinia'
 import { useProcessesStore } from '~/stores/processes.js'
-import { extractRestartInfo } from '~/helper/restartInfo.js'
+import { extractRestartInfo, restartHistory } from '~/helper/restartInfo.js'
 import { createStatusIndex, setStatusEntry } from '~/helper/statusIndex.js'
 import { installationServiceStatus, installationServicesHeld, installationControlService, installationScopedServices, installationServiceAffected } from '~/helper/installationServiceStatus.js'
 import { refreshTokenForWebSocket } from '@/services/auth'
@@ -494,7 +494,7 @@ export const useStatusStore = defineStore('status', {
               health_status: null,
               health_reason: null,
               health_details: null,
-              restart: currentStatus?.restart ?? null,
+              restart: restartHistory(currentStatus?.restart),
             })
           })
           this.hasSnapshot = true
@@ -516,7 +516,7 @@ export const useStatusStore = defineStore('status', {
             health_status: null,
             health_reason: null,
             health_details: null,
-            restart: currentStatus?.restart ?? null,
+            restart: restartHistory(currentStatus?.restart),
           })
         })
         Array.from(this.statusByName.entries()).forEach(([name, currentStatus]) => {
@@ -528,7 +528,7 @@ export const useStatusStore = defineStore('status', {
             health_status: null,
             health_reason: null,
             health_details: null,
-            restart: currentStatus?.restart ?? null,
+            restart: restartHistory(currentStatus?.restart),
           })
         })
         this.hasSnapshot = true

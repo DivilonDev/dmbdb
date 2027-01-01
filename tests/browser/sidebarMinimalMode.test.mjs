@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import http from 'node:http'
 import { once } from 'node:events'
 import { after, before, test } from 'node:test'
-import { chromium } from 'playwright'
+import { chromium, firefox } from 'playwright'
 import { compileStyle, parse } from 'vue/compiler-sfc'
 import { readFile } from 'node:fs/promises'
 import { buildVueComponentHarness } from '../support/vueComponentHarness.mjs'
@@ -45,15 +45,16 @@ before(async () => {
       },
     })
     app.mount('#app')
+    window.setUpdateRows = rows => { states.get('dashboardUpdateRows').value = rows }
     window.__sidebarReady = true
     addEventListener('pagehide', () => app.unmount(), { once: true })
   `, { modules: {
+    '~/stores/auth.js': `export const useAuthStore = () => ({ user: null, isAuthenticated: false })`,
     '~/stores/status.js': `export const useStatusStore = () => ({ statusByName: new Map(), statusForService: () => ({}) })`,
     '~/stores/ui.js': `export const useUiStore = () => ({ sidebarPreferences: {}, async getSidebarPreferences() { return {} }, async saveSidebarPreferences() {} })`,
     '~/helper/serviceOrder.js': `export const orderServicesByPreference = services => services`,
     '~/helper/serviceBrands.js': `export const serviceBrandUrl = () => ''; export const serviceSymbol = () => 'deployed_code'; export const serviceSymbolColor = () => 'blue'`,
     '~/helper/cliDebridIdentity.js': `export const serviceDisplayName = service => service?.process_name || service?.name || ''`,
-    '~/helper/dashboardUpdates.js': `export const dashboardInstallableNames = () => []`,
     '~/composables/useDashboardPreferences.js': `import { ref } from 'vue'; export const useDashboardPreferences = () => ({ showMap: ref(false) })`,
     '~/services/useService.js': `export default () => ({ processService: { async getCapabilities() { return {} } } })`,
   } })
@@ -77,6 +78,29 @@ after(async () => {
   server.closeAllConnections()
   await new Promise(resolve => server.close(resolve))
 })
+
+for (const engine of [chromium, firefox]) {
+  test(engine.name() + ': sidebar counts held majors and eligible patches once per service', { timeout: 30000 }, async t => {
+    const browser = await engine.launch()
+    t.after(() => browser.close())
+    const page = await browser.newPage()
+    await page.goto(origin)
+    await page.addScriptTag({ content: bundle, type: 'module' })
+    await page.waitForFunction(() => window.__sidebarReady)
+    const held = {
+      status: 'blocked', reason: 'major_update_requires_selection', major_update_available: true,
+      major_update_version: 'v3.0.1', current_version: '2.39.0', available_version: '2.39.0',
+    }
+    await page.evaluate(offer => window.setUpdateRows([{ process_name: 'Audiobookshelf', update_status: offer }]), held)
+    await page.getByRole('button', { name: 'Service updates, 1 available' }).waitFor()
+    await page.evaluate(offer => window.setUpdateRows([
+      { process_name: 'Audiobookshelf', update_status: { ...offer, status: 'update_available', reason: null, current_version: '2.38.0' } },
+      { process_name: 'Example', update_status: { status: 'update_available', available_version: '1.2.3' } },
+    ]), held)
+    await page.getByRole('button', { name: 'Service updates, 2 available' }).waitFor()
+    assert.equal(await page.locator('.sidebar-updates-count').innerText(), '2')
+  })
+}
 
 test('minimal sidebar keeps navigation keyboard operable and leaves the preference in Settings', { timeout: 90000 }, async t => {
   const browser = await chromium.launch({ headless: true })

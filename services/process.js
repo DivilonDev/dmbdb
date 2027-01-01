@@ -1,7 +1,6 @@
 import axios from "axios";
-import { extractRestartInfo } from "../helper/restartInfo.js";
-import { exclusiveAction } from '../helper/serviceActionGuard.js'
-import { capabilitiesRepository } from './capabilities.js'
+import { extractRestartInfo } from "~/helper/restartInfo.js";
+import { exclusiveAction } from '~/helper/serviceActionGuard.js'
 
 const withMigrationCompatibilityFallback = async (request, legacyRequest) => {
   try {
@@ -12,7 +11,7 @@ const withMigrationCompatibilityFallback = async (request, legacyRequest) => {
   }
 }
 
-export const processRepository = ({ capabilities = capabilitiesRepository } = {}) => ({
+export const processRepository = () => ({
   async getCleanuparrNativeCredentials(instance) {
     const { data } = await axios.get('/api/process/cleanuparr-native-credentials', { params: { instance }, headers: { 'Cache-Control': 'no-store' }, timeout: 15000 })
     return data
@@ -157,7 +156,8 @@ export const processRepository = ({ capabilities = capabilitiesRepository } = {}
     return data
   },
   async getCapabilities({ timeout = 15000 } = {}) {
-    return capabilities.getCapabilities(timeout)
+    const { data } = await axios.get('/api/process/capabilities', { timeout })
+    return data
   },
   async getStartupStatus({ signal } = {}) {
     const { data } = await axios.get('/api/process/startup-status', { timeout: 15000, signal })
@@ -277,15 +277,22 @@ export const processRepository = ({ capabilities = capabilitiesRepository } = {}
     })
     return data
   },
-  async runUpdateInstall(processName, allowOverride = false, target = null, protectionOverride = null) {
+  async runUpdateInstall(processName, allowOverride = false, target = null, protectionOverride = null, confirmMajorVersion = null, isCurrent = () => true) {
     return exclusiveAction(processName, async () => {
       const payload = {
         process_name: processName,
         allow_override: allowOverride
       }
       if (target) payload.target = target
+      if (confirmMajorVersion) payload.confirm_major_version = confirmMajorVersion
       if (protectionOverride) payload.protection_override = protectionOverride
-      const { data } = await axios.post('/api/process/update-install', payload)
+      // Even an immediately available Web Lock calls us asynchronously.
+      // Recheck the live decision here, not only before requesting the lock.
+      if (isCurrent() !== true) {
+        throw Object.assign(new Error('Update approval changed before dispatch.'), { code: 'UPDATE_CONSENT_CHANGED' })
+      }
+      // Consent is tied to this session. A 401 requires a new user decision.
+      const { data } = await axios.post('/api/process/update-install', payload, { skipAuthReplay: true })
       return data
     })
   },
