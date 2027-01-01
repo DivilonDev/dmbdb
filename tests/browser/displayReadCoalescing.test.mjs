@@ -264,3 +264,79 @@ for (const engine of [chromium, firefox]) {
     assert.deepEqual(errors, [])
   })
 }
+
+for (const staggered of [false, true]) {
+  test('competing display 401s stay bounded and a later explicit retry works: staggered=' + staggered,
+    { timeout: 20000 }, async t => {
+      const browser = await chromium.launch()
+      t.after(() => browser.close())
+      const page = await browser.newPage()
+      page.setDefaultTimeout(5000)
+      await page.addInitScript(() => { globalThis.defineNuxtPlugin = plugin => plugin })
+      const reads = []
+      const refreshes = []
+      const errors = []
+      page.on('pageerror', error => errors.push(error.message))
+      const wait = async predicate => {
+        const deadline = Date.now() + 5000
+        while (!predicate()) {
+          if (Date.now() > deadline) throw new Error('Display reads did not settle')
+          await new Promise(done => setTimeout(done, 10))
+        }
+      }
+      await page.route('**/*', async route => {
+        const request = route.request()
+        const url = new URL(request.url())
+        if (url.origin !== origin) return route.abort()
+        if (url.pathname === '/') return route.fulfill({
+          contentType: 'text/html', body: '<div id="app"></div><script type="module" src="/fixture.js"></script>',
+        })
+        if (url.pathname === '/fixture.js') return route.fulfill({ contentType: 'text/javascript', body: bundle })
+        if (url.pathname === '/favicon.ico') return route.fulfill({ status: 204, body: '' })
+        const reply = Promise.withResolvers()
+        const allowed = ['/api/process/capabilities', '/api/integrations/authelia/status']
+        if (url.pathname === '/api/auth/refresh') refreshes.push(reply)
+        else if (request.method() === 'GET' && allowed.includes(url.pathname)) {
+          reads.push({ path: url.pathname, reply })
+        } else return route.abort()
+        return route.fulfill(await reply.promise)
+      })
+      const denied = { status: 401, json: {} }
+      try {
+        await page.goto(origin)
+        await page.waitForFunction(() => window.fixture?.controls.a && window.fixture?.controls.b)
+        await page.evaluate(() => {
+          window.fixture.controls.a('capabilities')
+          window.fixture.controls.b('authelia-status')
+        })
+        await wait(() => reads.length === 2)
+        reads[0].reply.resolve(denied)
+        await wait(() => refreshes.length === 1)
+        if (!staggered) reads[1].reply.resolve(denied)
+        await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+        refreshes[0].resolve({ json: { access_token: 'renewed', refresh_token: 'next-renewal' } })
+        await wait(() => reads.length >= 4)
+        if (staggered) reads[1].reply.resolve(denied)
+        for (const item of reads.slice(2)) item.reply.resolve(denied)
+        const failed = () => page.evaluate(() => ['a-capabilities', 'b-authelia-status'].every(id =>
+          document.querySelector('[data-testid="' + id + '"]')?.textContent === 'failed'))
+        const deadline = Date.now() + 5000
+        while (!(await failed()) && refreshes.length === 1 && Date.now() < deadline) await page.waitForTimeout(10)
+        assert.equal(refreshes.length, 1)
+        assert.equal(reads.length, 4)
+        assert.equal(await failed(), true)
+        for (const path of ['/api/process/capabilities', '/api/integrations/authelia/status']) {
+          assert.equal(reads.filter(row => row.path === path).length, 2)
+        }
+        await page.evaluate(() => { window.fixture.controls.a('capabilities') })
+        await wait(() => reads.length === 5)
+        reads[4].reply.resolve({ json: { marker: 'current' } })
+        await page.waitForFunction(() => document.querySelector('[data-testid="a-capabilities"]')?.textContent === 'current')
+        assert.equal(refreshes.length, 1)
+        assert.deepEqual(errors, [])
+      } finally {
+        for (const row of reads) row.reply.resolve(denied)
+        for (const refresh of refreshes) refresh.resolve(denied)
+      }
+    })
+}

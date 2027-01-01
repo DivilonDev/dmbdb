@@ -787,13 +787,13 @@ let displayStatusPending = false
 let displayDomainsPending = false
 let postWriteStatus = null
 const displayReads = useDisplayReads({
-  onSessionChange: ({ canRead }) => {
+  onSessionChange: ({ canRead, sameAccountRenewal }) => {
     // Only invalidate an outstanding display/load operation here. The managed
     // link review owns its own identity checks and post-write evidence.
     if (!statusLoadPending && !domainsLoadPending) return
     // Preserve only a same-account retry that Axios is already performing.
     // Each later attempt must still prove its bearer before applying data.
-    if (canRead && postWriteStatus?.renewal?.()) return
+    if (canRead && sameAccountRenewal && postWriteStatus?.ticket?.renewal?.()) return
     const discardStatus = postWriteStatus !== null
     postWriteStatus = null
     if (discardStatus) message.value = ''
@@ -811,7 +811,9 @@ const displayReads = useDisplayReads({
     }
     tpaDomainsLoading.value = false
     loading.value = false
-    if (restartDisplay && canRead && displayMounted && !busy.value) void load({ display: true })
+    if (restartDisplay && canRead && displayMounted && !busy.value) {
+      void load({ display: true, replacement: true })
+    }
   },
 })
 const loading = ref(true)
@@ -1049,7 +1051,9 @@ const applyTpaDomains = (result) => {
   applyTpaRouteSuggestion(false)
 }
 
-const loadTpaDomains = async ({ display = true, parentCurrent = () => true } = {}) => {
+const loadTpaDomains = async ({
+  display = true, owner = null, replacement = false, parentCurrent = () => true,
+} = {}) => {
   if (!status.value?.tpa?.enabled) {
     displayReads.cancel('tpa-domains')
     domainsLoadPending = false
@@ -1061,10 +1065,15 @@ const loadTpaDomains = async ({ display = true, parentCurrent = () => true } = {
     return
   }
   const ticket = displayReads.request(
-    { kind: 'tpa-domains', timeout: axios.defaults?.timeout ?? 0, fresh: !display },
+    {
+      replacement, kind: 'tpa-domains', timeout: axios.defaults?.timeout ?? 0, fresh: !display, trackRenewal: Boolean(owner),
+    },
     observeAttempt => axios.get('/api/integrations/authelia/tpa-domains', displayReadAxiosConfig(axios, observeAttempt)).then(response => response.data),
   )
-  const isCurrent = () => parentCurrent() && ticket.isCurrent()
+  // Status and domain discovery are consecutive phases of the same readback.
+  // Only the active phase can prove an Axios retry for this operation.
+  if (owner) owner.ticket = ticket
+  const isCurrent = () => parentCurrent() && (owner ? owner.ticket === ticket : ticket.isCurrent())
   domainsLoadPending = true
   displayDomainsPending = display
   tpaDomainsLoading.value = true
@@ -1116,7 +1125,7 @@ const applyStatus = (data) => {
   }
 }
 
-const load = async ({ display = false } = {}) => {
+const load = async ({ display = false, replacement = false } = {}) => {
   displayReads.cancel('tpa-domains')
   domainsLoadPending = false
   displayDomainsPending = false
@@ -1128,9 +1137,12 @@ const load = async ({ display = false } = {}) => {
     { kind: 'authelia-status', timeout: axios.defaults?.timeout ?? 0, fresh: !display, trackRenewal: !display },
     observeAttempt => axios.get('/api/integrations/authelia/status', displayReadAxiosConfig(axios, observeAttempt)).then(response => response.data),
   )
-  postWriteStatus = display ? null : ticket
-  const isCurrent = () => ticket.isCurrent() || (displayMounted && postWriteStatus === ticket
-    && ticket.renewal?.() === 'verified')
+  const owner = display ? null : { ticket }
+  postWriteStatus = owner
+  const isCurrent = () => owner
+    ? displayMounted && postWriteStatus === owner &&
+      (owner.ticket.isCurrent() || owner.ticket.renewal?.() === 'verified')
+    : ticket.isCurrent()
   statusLoadPending = true
   displayStatusPending = display
   loading.value = true
@@ -1138,15 +1150,18 @@ const load = async ({ display = false } = {}) => {
     const data = await ticket.promise
     if (!isCurrent()) return
     applyStatus(data)
-    await loadTpaDomains({ display, parentCurrent: isCurrent })
+    await loadTpaDomains({ display, owner, replacement, parentCurrent: isCurrent })
   } catch (error) {
     if (!isCurrent()) return
     messageKind.value = 'error'
     message.value = error.response?.data?.detail || 'Unable to load Authelia integration status.'
   } finally {
-    if (isCurrent() || postWriteStatus === ticket) {
+    if (isCurrent() || (owner && postWriteStatus === owner)) {
       if (!isCurrent()) {
         status.value = null
+        domainsLoadPending = false
+        displayDomainsPending = false
+        tpaDomainsLoading.value = false
         messageKind.value = 'error'
         message.value = 'The session changed. Check the current integration status before continuing.'
       }

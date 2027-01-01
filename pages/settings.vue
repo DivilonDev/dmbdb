@@ -63,7 +63,7 @@ const clearProviderSupport = () => {
   managedAutheliaSupported.value = false
 }
 const displayReads = useDisplayReads({
-  onSessionChange: ({ canRead, replayFor }) => {
+  onSessionChange: ({ canRead, replayFor, sameAccountRenewal }) => {
     selectedProtectionService.value = null
     const serial = ++displaySessionSerial
     settingsCapabilities.value = null
@@ -81,7 +81,7 @@ const displayReads = useDisplayReads({
         await nextTick()
       }
     }) : null
-    if (!retention) clearProviderSupport()
+    if (!(canRead && sameAccountRenewal) && !retention) clearProviderSupport()
     if (canRead && displayMounted) void loadAuthCapabilities(retention)
   },
 })

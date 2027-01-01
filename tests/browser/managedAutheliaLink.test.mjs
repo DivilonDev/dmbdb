@@ -615,3 +615,81 @@ test('a post-write replay cannot publish an old status after another account tak
   assert.equal(await page.getByText(/ForwardAuth middleware is ready/).count(), 0)
   assert.deepEqual(state.writes, ['forward-auth'])
 })
+
+test('post-write domain discovery applies a verified replay without repeating the middleware write', async t => {
+  const { state, page, apply, expand } = await openMiddlewareWizard(t)
+  let reads = 0
+  state.intercept = key => {
+    if (key === 'POST forward-auth') return { json: { configured: true } }
+    if (key === 'GET tpa-domains') {
+      if (++reads === 1) return { status: 401, json: {} }
+      return { json: {
+        ...state.discovery, domains: [{ id: 'new', domain: 'renewed.example.org', is_default: true }],
+      } }
+    }
+  }
+  await apply()
+  await page.getByText(/ForwardAuth middleware is ready/).waitFor()
+  await expand()
+  await page.waitForFunction(() => document.body.textContent.includes('renewed.example.org'))
+  assert.equal(reads, 2)
+  assert.equal(state.refreshes, 1)
+  assert.deepEqual(state.writes, ['forward-auth'])
+})
+
+test('a verified status retry after provider save still reads the saved provider once', async t => {
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const { state, page, button } = await mountManagedLink(t, browser, bundle, 'settings')
+  await page.getByLabel(/^Provider preset/).selectOption('external-authelia')
+  await page.getByLabel(/^Issuer URL/).fill('https://external.example.org')
+  await page.getByLabel(/^Client ID/).fill('draft')
+  await page.getByLabel(/Client secret/).fill('synthetic')
+  let statuses = 0
+  let readbacks = 0
+  state.intercept = key => {
+    if (key === 'GET status' && ++statuses === 1) return { status: 401, json: {} }
+    if (key === 'GET /api/auth/provider') {
+      readbacks++
+      return { json: { ...state.provider, oidc: { ...state.provider.oidc, client_id: 'confirmed' } } }
+    }
+  }
+  await button('Save provider').click()
+  await page.waitForFunction(() => Array.from(document.querySelectorAll('input'))
+    .some(field => field.value === 'confirmed'))
+  assert.equal(statuses, 2)
+  assert.equal(readbacks, 1)
+  assert.equal(state.refreshes, 1)
+  assert.deepEqual(state.writes, ['/api/auth/provider'])
+})
+
+test('late domain replay cannot apply a previous account’s wizard data', async t => {
+  const { state, page, apply } = await openMiddlewareWizard(t)
+  const replay = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  let reads = 0
+  state.intercept = async key => {
+    if (key === 'POST forward-auth') return { json: { configured: true } }
+    if (key === 'GET tpa-domains') {
+      if (++reads === 1) return { status: 401, json: {} }
+      replay.resolve()
+      await release.promise
+      return { json: {
+        ...state.discovery, domains: [{ id: 'previous', domain: 'previous.example.org', is_default: true }],
+      } }
+    }
+  }
+  const response = page.waitForResponse(r => r.url().endsWith('/tpa-domains') && r.status() === 200)
+  try {
+    await apply()
+    await replay.promise
+    await page.evaluate(() => window.linkFixture.setAccount('second'))
+  } finally {
+    release.resolve()
+  }
+  await (await response).finished()
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+  assert.equal(await page.evaluate(() => document.body.textContent.includes('previous.example.org')), false)
+  assert.equal(await page.getByText(/ForwardAuth middleware is ready/).count(), 0)
+  assert.deepEqual(state.writes, ['forward-auth'])
+})

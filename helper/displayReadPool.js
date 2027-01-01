@@ -18,6 +18,11 @@ export function createDisplayReadPool() {
   function invalidate({ allowReplay = false } = {}) {
     const previousScope = scope
     const previous = [...pending]
+    // A late 401 from a superseded read must not try to refresh a newer session.
+    for (const entry of pending.values()) {
+      const config = entry.attempt?.config
+      if (config && !config._retry && Object.isExtensible(config)) config.skipAuthReplay = true
+    }
     generation += 1
     pending.clear()
     for (const candidate of replacements.values()) candidate.resolve(false)
@@ -78,7 +83,9 @@ export function createDisplayReadPool() {
       && authorization(config) === `Bearer ${current.token}`)
   }
 
-  function request(readScope, { kind, parameters = '', timeout, fresh = false, trackRenewal = false }, read) {
+  function request(readScope, {
+    kind, parameters = '', timeout, fresh = false, trackRenewal = false, replacement = false,
+  }, read) {
     const current = synchronize(readScope)
     const captured = generation
     const isCurrent = () => {
@@ -103,9 +110,15 @@ export function createDisplayReadPool() {
     const entry = { readScope, attempt: null, replacement: null }
     // Start ordinary requests synchronously. An eligible replacement waits
     // only for the existing Axios replay, not for an earlier HTTP result.
+    // A replacement starts under the renewed bearer. Do not let a second
+    // display endpoint rotate it again and restart the first endpoint.
+    const observe = config => {
+      if (replacement) config.skipAuthReplay = true
+      observeAttempt(entry, config)
+    }
     const invoke = () => {
       try {
-        return Promise.resolve(read((share || track) ? config => observeAttempt(entry, config) : undefined))
+        return Promise.resolve(read((share || track || replacement) ? observe : undefined))
       } catch (error) {
         return Promise.reject(error)
       }

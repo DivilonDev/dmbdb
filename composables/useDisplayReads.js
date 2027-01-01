@@ -11,8 +11,10 @@ function createContext() {
   const pool = createDisplayReadPool()
   const observers = new Set()
   const invalidate = event => {
-    const replayFor = pool.invalidate({ allowReplay: event?.type === 'dumb:session-change' })
-    for (const observer of observers) observer(replayFor)
+    const renewal = event?.type === 'dumb:session-change'
+      && authRepository().isSessionRenewal?.(event) === true
+    const replayFor = pool.invalidate({ allowReplay: renewal })
+    for (const observer of observers) observer(replayFor, renewal)
   }
   return { pool, observers, invalidate }
 }
@@ -49,8 +51,15 @@ export function useDisplayReads({ onSessionChange = () => {} } = {}) {
   let disposed = false
   let notificationPending = false
   let latestReplayFor
+  let handlingChange = false
+  let activeAccount = readScope().account
+  let sameAccountRenewal = false
 
-  function onInvalidated(replayFor) {
+  function onInvalidated(replayFor, renewal) {
+    const nextAccount = readScope().account
+    const continuing = Boolean(renewal && nextAccount && nextAccount === activeAccount)
+    activeAccount = nextAccount
+    sameAccountRenewal = notificationPending ? sameAccountRenewal && continuing : continuing
     consumer.invalidate()
     latestReplayFor = replayFor
     if (notificationPending) return
@@ -59,11 +68,18 @@ export function useDisplayReads({ onSessionChange = () => {} } = {}) {
     // the same turn. Clear/refresh the view once, after all views are invalidated.
     queueMicrotask(() => {
       notificationPending = false
-      if (!disposed) onSessionChange({
-        canRead: authStore.isAuthEnabled === false
-          || (authStore.isAuthenticated === true && !!readScope().token),
-        replayFor: latestReplayFor,
-      })
+      if (disposed) return
+      handlingChange = true
+      try {
+        onSessionChange({
+          canRead: authStore.isAuthEnabled === false
+            || (authStore.isAuthenticated === true && !!readScope().token),
+          replayFor: latestReplayFor,
+          sameAccountRenewal,
+        })
+      } finally {
+        handlingChange = false
+      }
     })
   }
   context.observers.add(onInvalidated)
@@ -80,5 +96,10 @@ export function useDisplayReads({ onSessionChange = () => {} } = {}) {
     consumer.dispose()
   })
 
-  return { request: consumer.request, cancel: consumer.cancel }
+  // Only reads started by this invalidation callback consume the retry budget.
+  // A later user-initiated read must still be able to renew its own session.
+  function request(options, read) {
+    return consumer.request(handlingChange ? { ...options, replacement: true } : options, read)
+  }
+  return { request, cancel: consumer.cancel }
 }

@@ -323,11 +323,14 @@ let displayLoadSerial = 0
 let loadPending = false
 let displayLoadPending = false
 let displayStatusPending = false
+let savedStatus = null
 const displayReads = useDisplayReads({
-  onSessionChange: ({ canRead }) => {
+  onSessionChange: ({ canRead, sameAccountRenewal }) => {
     // Managed linking has its own identity/readback guard. Never start or
     // replace its settled evidence because an unrelated display session changed.
     if (!loadPending) return
+    if (canRead && sameAccountRenewal && savedStatus?.renewal?.()) return
+    savedStatus = null
     const restartDisplay = displayLoadPending
     displayLoadSerial += 1
     loadPending = false
@@ -478,10 +481,14 @@ const loadManagedAuthelia = async ({ display, ticketCurrent }) => {
   displayStatusPending = false
   if (!props.managedAutheliaSupported) return ticketCurrent
   const ticket = displayReads.request(
-    { kind: 'authelia-status', timeout: axios.defaults?.timeout ?? 0, fresh: !display },
+    {
+      kind: 'authelia-status', timeout: axios.defaults?.timeout ?? 0, fresh: !display, trackRenewal: !display,
+    },
     observeAttempt => axios.get('/api/integrations/authelia/status', displayReadAxiosConfig(axios, observeAttempt)).then(response => response.data),
   )
-  const isCurrent = () => ticketCurrent() && ticket.isCurrent()
+  savedStatus = display ? null : ticket
+  const isCurrent = () => ticketCurrent() && (ticket.isCurrent() ||
+    (displayMounted && savedStatus === ticket && ticket.renewal?.() === 'verified'))
   displayStatusPending = display
   try {
     const data = await ticket.promise
@@ -549,7 +556,8 @@ const load = async ({ display = false } = {}) => {
     messageKind.value = 'error'
     message.value = error.response?.data?.detail || 'Unable to load provider settings.'
   } finally {
-    if (isCurrent()) {
+    if (ticketCurrent()) {
+      savedStatus = null
       loadPending = false
       displayLoadPending = false
       loading.value = false
@@ -625,6 +633,7 @@ const save = async () => {
       ? 'Local authentication mode saved.'
       : 'Authentication provider saved. Test sign-in before ending the current session.'
     await authStore.checkAuthStatus()
+    if (!displayMounted) return
     messageKind.value = 'success'
     form.client_secret = ''
     await load()

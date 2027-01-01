@@ -49,6 +49,7 @@ before(async () => {
     sessionStorage.setItem('dumb_refresh_token','fixture-refresh')
     auth.$patch({user:{username:'first'},authSupported:true,isAuthEnabled:true,hasUsers:false,authMode:'local'})
     installAxios()
+    window.renewFixtureSession = () => authRepository().refreshToken().then(() => true)
     globalThis.settingsDisplayFixture = {
       account(name) {
         auth.$patch({user:{username:name}})
@@ -243,4 +244,57 @@ test('verifying the same account after a provider save preserves its confirmatio
   await page.getByText('Local authentication mode saved.', { exact: true }).waitFor()
   assert.equal(verifications, 1)
   assert.deepEqual(writes, [['PUT', '/api/auth/provider']])
+})
+
+test('idle renewal retains an unsaved provider draft but a generic bearer replacement does not', async t => {
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  page.setDefaultTimeout(5000)
+  await page.addInitScript(() => { globalThis.defineNuxtPlugin = plugin => plugin })
+  const writes = []
+  await page.route('**/*', route => {
+    const request = route.request()
+    const url = new URL(request.url())
+    if (url.origin !== origin) return route.abort()
+    if (url.pathname === '/settings') return route.fulfill({
+      contentType: 'text/html', body: '<div id="app"></div><script type="module" src="/fixture.js"></script>',
+    })
+    if (url.pathname === '/fixture.js') return route.fulfill({ contentType: 'text/javascript', body: bundle })
+    if (url.pathname === '/api/auth/refresh') {
+      return route.fulfill({ json: { access_token: 'rotated', refresh_token: 'next' } })
+    }
+    if (request.method() !== 'GET') writes.push(url.pathname)
+    if (url.pathname === '/api/process/capabilities') {
+      return route.fulfill({ json: { auth_oidc: true, auth_hybrid: true } })
+    }
+    if (url.pathname === '/api/auth/provider') {
+      return route.fulfill({ json: { mode: 'local', oidc: { enabled: false } } })
+    }
+    return route.fulfill({ json: {} })
+  })
+  await page.goto(origin + '/settings#authentication')
+  const mode = page.getByLabel(/^Authentication mode/)
+  await mode.selectOption('hybrid')
+  const client = page.getByLabel(/^Client ID/)
+  await client.fill('current-draft')
+  const original = await client.elementHandle()
+  const capabilities = () => page.waitForResponse('**/api/process/capabilities')
+  const afterRenewal = capabilities()
+  await page.evaluate(() => window.renewFixtureSession())
+  await (await afterRenewal).finished()
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+  assert.equal(await original.evaluate(input => input.isConnected), true)
+  assert.equal(await client.inputValue(), 'current-draft')
+  const replacement = capabilities()
+  await page.evaluate(() => {
+    sessionStorage.setItem('dumb_access_token', 'other-session')
+    window.dispatchEvent(new Event('dumb:session-change'))
+  })
+  await (await replacement).finished()
+  await original.waitForElementState('hidden')
+  await mode.waitFor()
+  assert.equal(await mode.inputValue(), 'local')
+  assert.equal(await original.evaluate(input => input.isConnected), false)
+  assert.deepEqual(writes, [])
 })
