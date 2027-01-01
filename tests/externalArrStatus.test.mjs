@@ -185,8 +185,15 @@ test('only a bounded status GET reaches DUMB regardless of embedded context; no 
   body = { services: [row] }
   await read(502, {}, '', true)
   assert.equal(calls.length, 13)
-  for (const call of calls) {
-    assert.equal(call.path, '/process/external-arr-services')
+  status = 404
+  await read(404, {}, '', true)
+  status = 503
+  await read(503, { headers: { ...headers, accept: 'application/vnd.dumb.setup-arr+json' } }, '', false, true)
+  assert.equal(calls.length, 15, 'unavailable contracts must not fall back')
+  const registryReads = new Set([1, 10, 12, 13, 14])
+  for (const [index, call] of calls.entries()) {
+    assert.equal(call.path, registryReads.has(index)
+      ? '/process/external-arr-registry-status' : '/process/external-arr-services')
     assert.equal(call.method, 'GET')
     assert.equal(call.headers.authorization, headers.authorization)
     for (const key of ['cookie', 'referer', 'x-api-key', 'x-dumb-ui-service']) assert.equal(call.headers[key], undefined)
