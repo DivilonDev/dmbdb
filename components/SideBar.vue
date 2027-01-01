@@ -24,7 +24,7 @@ const displayReads = useDisplayReads({
   onSessionChange: ({ canRead }) => {
     showSecurity.value = false
     aiAssistantSupported.value = false
-    if (canRead && displayMounted && !minimalMode.value) void loadSidebarCapabilities()
+    if (canRead && displayMounted) void loadSidebarCapabilities()
   },
 })
 

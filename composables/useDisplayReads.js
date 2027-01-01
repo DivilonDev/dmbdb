@@ -68,7 +68,7 @@ export function useDisplayReads({ onSessionChange = () => {} } = {}) {
   }
   context.observers.add(onInvalidated)
   const stop = watch(
-    () => [authStore.user?.username, authStore.isAuthenticated],
+    [() => authStore.user?.username, () => authStore.isAuthenticated],
     context.invalidate,
     { flush: 'sync' },
   )

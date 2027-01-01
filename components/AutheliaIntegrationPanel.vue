@@ -785,17 +785,24 @@ let statusLoadPending = false
 let domainsLoadPending = false
 let displayStatusPending = false
 let displayDomainsPending = false
+let postWriteStatus = null
 const displayReads = useDisplayReads({
   onSessionChange: ({ canRead }) => {
     // Only invalidate an outstanding display/load operation here. The managed
     // link review owns its own identity checks and post-write evidence.
     if (!statusLoadPending && !domainsLoadPending) return
+    // Preserve only a same-account retry that Axios is already performing.
+    // Each later attempt must still prove its bearer before applying data.
+    if (canRead && postWriteStatus?.renewal?.()) return
+    const discardStatus = postWriteStatus !== null
+    postWriteStatus = null
+    if (discardStatus) message.value = ''
     const restartDisplay = displayStatusPending || displayDomainsPending
     statusLoadPending = false
     domainsLoadPending = false
     displayStatusPending = false
     displayDomainsPending = false
-    if (restartDisplay) {
+    if (discardStatus || restartDisplay) {
       status.value = null
       tpaDomains.value = []
       tpaRouteApplications.value = []
@@ -1113,24 +1120,37 @@ const load = async ({ display = false } = {}) => {
   displayReads.cancel('tpa-domains')
   domainsLoadPending = false
   displayDomainsPending = false
+  if (tpaDomainsLoading.value) {
+    tpaDomainsLoading.value = false
+    tpaDomainsError.value = 'Discovery was interrupted. Retry to reload domains.'
+  }
   const ticket = displayReads.request(
-    { kind: 'authelia-status', timeout: axios.defaults?.timeout ?? 0, fresh: !display },
+    { kind: 'authelia-status', timeout: axios.defaults?.timeout ?? 0, fresh: !display, trackRenewal: !display },
     observeAttempt => axios.get('/api/integrations/authelia/status', displayReadAxiosConfig(axios, observeAttempt)).then(response => response.data),
   )
+  postWriteStatus = display ? null : ticket
+  const isCurrent = () => ticket.isCurrent() || (displayMounted && postWriteStatus === ticket
+    && ticket.renewal?.() === 'verified')
   statusLoadPending = true
   displayStatusPending = display
   loading.value = true
   try {
     const data = await ticket.promise
-    if (!ticket.isCurrent()) return
+    if (!isCurrent()) return
     applyStatus(data)
-    await loadTpaDomains({ display, parentCurrent: ticket.isCurrent })
+    await loadTpaDomains({ display, parentCurrent: isCurrent })
   } catch (error) {
-    if (!ticket.isCurrent()) return
+    if (!isCurrent()) return
     messageKind.value = 'error'
     message.value = error.response?.data?.detail || 'Unable to load Authelia integration status.'
   } finally {
-    if (ticket.isCurrent()) {
+    if (isCurrent() || postWriteStatus === ticket) {
+      if (!isCurrent()) {
+        status.value = null
+        messageKind.value = 'error'
+        message.value = 'The session changed. Check the current integration status before continuing.'
+      }
+      postWriteStatus = null
       statusLoadPending = false
       displayStatusPending = false
       loading.value = false

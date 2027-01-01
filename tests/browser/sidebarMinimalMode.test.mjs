@@ -49,14 +49,18 @@ before(async () => {
     window.__sidebarReady = true
     addEventListener('pagehide', () => app.unmount(), { once: true })
   `, { modules: {
-    '~/stores/auth.js': `export const useAuthStore = () => ({ user: null, isAuthenticated: false })`,
+    '~/stores/auth.js': `export const useAuthStore = () => window.testSecuritySession || ({ user: null, isAuthenticated: false })`,
     '~/stores/status.js': `export const useStatusStore = () => ({ statusByName: new Map(), statusForService: () => ({}) })`,
     '~/stores/ui.js': `export const useUiStore = () => ({ sidebarPreferences: {}, async getSidebarPreferences() { return {} }, async saveSidebarPreferences() {} })`,
     '~/helper/serviceOrder.js': `export const orderServicesByPreference = services => services`,
     '~/helper/serviceBrands.js': `export const serviceBrandUrl = () => ''; export const serviceSymbol = () => 'deployed_code'; export const serviceSymbolColor = () => 'blue'`,
     '~/helper/cliDebridIdentity.js': `export const serviceDisplayName = service => service?.process_name || service?.name || ''`,
     '~/composables/useDashboardPreferences.js': `import { ref } from 'vue'; export const useDashboardPreferences = () => ({ showMap: ref(false) })`,
-    '~/services/useService.js': `export default () => ({ processService: { async getCapabilities() { return {} } } })`,
+    '~/services/useService.js': `export default () => ({ processService: { async getCapabilities() {
+      if (typeof window.testSecurityReads !== 'number') return {}
+      window.testSecurityReads++
+      return { security_monitoring: true, security_monitoring_protocol: 1 }
+    } } })`,
   } })
 
   server = http.createServer((request, response) => {
@@ -131,4 +135,28 @@ test('minimal sidebar keeps navigation keyboard operable and leaves the preferen
   assert.equal(await workspace.getAttribute('aria-expanded'), 'true')
   assert.equal(await page.evaluate(() => localStorage.getItem('dumb.minimalMode')), 'true')
   assert.deepEqual(pageErrors, [])
+})
+
+test('minimal mode keeps Security discoverable after a renewed session', async t => {
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  page.setDefaultTimeout(5000)
+  await page.goto(origin)
+  await page.evaluate(() => {
+    localStorage.setItem('dumb.minimalMode', 'true')
+    sessionStorage.setItem('dumb_access_token', 'first')
+    window.testSecurityReads = 0
+    window.testSecuritySession = { isAuthEnabled: true, isAuthenticated: true, user: { username: 'fixture' } }
+  })
+  await page.addScriptTag({ content: bundle, type: 'module' })
+  const link = page.getByRole('link', { name: 'Security', exact: true })
+  await link.waitFor()
+  await page.evaluate(() => {
+    sessionStorage.setItem('dumb_access_token', 'second')
+    window.dispatchEvent(new Event('dumb:session-change'))
+  })
+  await page.waitForFunction(() => window.testSecurityReads === 2)
+  await link.waitFor()
+  assert.equal(await page.locator('.sidebar-tools-panel').count(), 0)
 })

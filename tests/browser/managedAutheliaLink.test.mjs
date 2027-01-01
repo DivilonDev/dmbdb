@@ -516,3 +516,102 @@ for (const engine of [chromium, firefox]) describe(engine.name() + ' managed Aut
     assert.deepEqual(state.writes, ['/api/auth/provider'])
   })
 })
+
+async function openMiddlewareWizard(t) {
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const ui = await mountManagedLink(t, browser, bundle, 'wizard')
+  const expand = () => ui.page.locator('details').evaluateAll(nodes => nodes.forEach(node => { node.open = true }))
+  const apply = async () => {
+    await expand()
+    await ui.button('Create/update middleware').click()
+  }
+  return { ...ui, expand, apply }
+}
+
+test('a post-write status replay after renewal updates the wizard without repeating the write', async t => {
+  const { state, page, apply } = await openMiddlewareWizard(t)
+  let reads = 0
+  state.intercept = key => {
+    if (key === 'POST forward-auth') return { json: { configured: true } }
+    if (key === 'GET status') {
+      if (++reads === 1) return { status: 401, json: {} }
+      return { json: {
+        ...state.status, managed: { ...state.status.managed, public_url: 'https://after.example.com' },
+      } }
+    }
+  }
+  await apply()
+  await page.waitForFunction(() => Array.from(document.querySelectorAll('input'))
+    .some(field => field.value === 'https://after.example.com'))
+  assert.equal(state.refreshes, 1)
+  assert.equal(reads, 2)
+  assert.deepEqual(state.writes, ['forward-auth'])
+})
+
+test('a failed status replacement leaves interrupted domain discovery retryable', async t => {
+  const { page, state, apply, expand, button } = await openMiddlewareWizard(t)
+  const held = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  let reads = 0
+  state.intercept = async key => {
+    if (key === 'POST forward-auth') return { json: { configured: true } }
+    if (key === 'GET status' && state.writes.length === 2) {
+      return { status: 503, json: { detail: 'Synthetic status failure' } }
+    }
+    if (key === 'GET tpa-domains') {
+      if (++reads === 1) return { status: 503, json: {} }
+      if (reads === 2) {
+        held.resolve()
+        await release.promise
+      }
+    }
+  }
+  try {
+    await apply()
+    await page.getByText(/You can continue with manual URL/).waitFor({ state: 'attached' })
+    await expand()
+    await button('Retry discovery').click()
+    await held.promise
+    await apply()
+    await page.getByText('Synthetic status failure', { exact: true }).waitFor()
+    await expand()
+    await button('Retry discovery').waitFor()
+    assert.equal(await page.getByText(/Loading TPA domains/).count(), 0)
+  } finally {
+    release.resolve()
+  }
+  assert.deepEqual(state.writes, ['forward-auth', 'forward-auth'])
+})
+test('a post-write replay cannot publish an old status after another account takes over', async t => {
+  const { state, page, apply } = await openMiddlewareWizard(t)
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  let reads = 0
+  state.intercept = async key => {
+    if (key === 'POST forward-auth') return { json: { configured: true } }
+    if (key === 'GET status') {
+      if (++reads === 1) return { status: 401, json: {} }
+      started.resolve()
+      await release.promise
+      return { json: {
+        ...state.status, managed: { ...state.status.managed, public_url: 'https://previous.example.com' },
+      } }
+    }
+  }
+  const finished = page.waitForResponse(r => r.url().endsWith('/authelia/status') && r.status() === 200)
+  try {
+    await apply()
+    await started.promise
+    await page.evaluate(() => window.linkFixture.setAccount('second'))
+  } finally {
+    release.resolve()
+  }
+  await (await finished).finished()
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+  const oldIssuer = await page.evaluate(() => Array.from(document.querySelectorAll('input'))
+    .some(field => field.value === 'https://previous.example.com'))
+  assert.equal(oldIssuer, false)
+  assert.equal(await page.getByText(/ForwardAuth middleware is ready/).count(), 0)
+  assert.deepEqual(state.writes, ['forward-auth'])
+})

@@ -209,3 +209,38 @@ for (const engine of [chromium, firefox]) {
     })
   }
 }
+
+test('verifying the same account after a provider save preserves its confirmation', async t => {
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  page.setDefaultTimeout(5000)
+  await page.addInitScript(() => { globalThis.defineNuxtPlugin = plugin => plugin })
+  const writes = []
+  let verifications = 0
+  const provider = { mode: 'local', oidc: { enabled: false } }
+  await page.route('**/*', route => {
+    const request = route.request()
+    const url = new URL(request.url())
+    if (url.origin !== origin) return route.abort()
+    if (url.pathname === '/settings') return route.fulfill({
+      contentType: 'text/html', body: '<div id="app"></div><script type="module" src="/fixture.js"></script>',
+    })
+    if (url.pathname === '/fixture.js') return route.fulfill({ contentType: 'text/javascript', body: bundle })
+    if (url.pathname === '/api/process/capabilities') return route.fulfill({ json: { auth_oidc: true } })
+    if (url.pathname === '/api/auth/status') return route.fulfill({ json: { enabled: true, mode: 'local', has_users: true } })
+    if (url.pathname === '/api/auth/verify') {
+      verifications++
+      return route.fulfill({ json: { valid: true, username: 'first' } })
+    }
+    if (request.method() !== 'GET') writes.push([request.method(), url.pathname])
+    return route.fulfill({ json: url.pathname === '/api/auth/provider' ? provider : {} })
+  })
+  await page.goto(origin + '/settings#authentication')
+  const button = page.getByRole('button', { name: 'Save provider', exact: true })
+  await button.click()
+  await button.waitFor()
+  await page.getByText('Local authentication mode saved.', { exact: true }).waitFor()
+  assert.equal(verifications, 1)
+  assert.deepEqual(writes, [['PUT', '/api/auth/provider']])
+})

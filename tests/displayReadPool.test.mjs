@@ -250,3 +250,17 @@ test('an old replay cannot become the replacement of another account or the wron
     assert.equal(current.isCurrent(), true)
   }
 })
+
+test('a fresh read retires older pending results for future display callers', async () => {
+  const pool = createDisplayReadPool()
+  const scope = () => ({ account: 'fixture', token: 'one' })
+  const held = deferred()
+  const first = pool.request(scope, options, () => held.promise)
+  const fresh = pool.request(scope, { ...options, fresh: true }, () => Promise.resolve('updated'))
+  assert.equal(await fresh.promise, 'updated')
+  const later = pool.request(scope, options, () => Promise.resolve('current'))
+  assert.notEqual(later.promise, first.promise)
+  held.resolve('old')
+  assert.equal(await first.promise, 'old')
+  assert.equal(await later.promise, 'current')
+})

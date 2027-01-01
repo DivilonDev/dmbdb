@@ -41,6 +41,7 @@ export function createDisplayReadPool() {
       const promise = new Promise(settle => { resolve = settle })
       const candidate = { entry, promise, scope: next, generation, resolve: confirmed => {
         clearTimeout(fallback)
+        if (confirmed && typeof key === 'symbol') entry.renewedAt = candidate.generation
         if (entry.replacement === candidate) entry.replacement = null
         if (!confirmed && replacements.get(key) === candidate) replacements.delete(key)
         resolve(confirmed)
@@ -77,7 +78,7 @@ export function createDisplayReadPool() {
       && authorization(config) === `Bearer ${current.token}`)
   }
 
-  function request(readScope, { kind, parameters = '', timeout, fresh = false }, read) {
+  function request(readScope, { kind, parameters = '', timeout, fresh = false, trackRenewal = false }, read) {
     const current = synchronize(readScope)
     const captured = generation
     const isCurrent = () => {
@@ -85,7 +86,16 @@ export function createDisplayReadPool() {
       return generation === captured
     }
     const share = !fresh && known(current)
-    const key = JSON.stringify([kind, parameters, timeout])
+    const displayKey = JSON.stringify([kind, parameters, timeout])
+    if (fresh) {
+      // Older readers keep their own promises, but a later mount must not join one.
+      pending.delete(displayKey)
+      replacements.delete(displayKey)
+    }
+    // A post-write GET can be replayed by Axios after renewal. Observe that
+    // one attempt under a private key; no other caller can share its result.
+    const track = fresh && trackRenewal && known(current)
+    const key = track ? Symbol(kind) : displayKey
     if (share && pending.has(key)) {
       return { promise: pending.get(key).promise, isCurrent }
     }
@@ -95,7 +105,7 @@ export function createDisplayReadPool() {
     // only for the existing Axios replay, not for an earlier HTTP result.
     const invoke = () => {
       try {
-        return Promise.resolve(read(share ? config => observeAttempt(entry, config) : undefined))
+        return Promise.resolve(read((share || track) ? config => observeAttempt(entry, config) : undefined))
       } catch (error) {
         return Promise.reject(error)
       }
@@ -109,7 +119,7 @@ export function createDisplayReadPool() {
       })
       : invoke()
     entry.promise = promise
-    if (share && generation === captured) {
+    if ((share || track) && generation === captured) {
       pending.set(key, entry)
       const release = () => {
         // Identity checks matter here even when an old request settles after
@@ -120,7 +130,12 @@ export function createDisplayReadPool() {
       }
       promise.then(release, release)
     }
-    return { promise, isCurrent }
+    const renewal = () => {
+      synchronize(readScope)
+      if (entry.renewedAt === generation) return 'verified'
+      return entry.replacement?.generation === generation ? 'pending' : null
+    }
+    return track ? { promise, isCurrent, renewal } : { promise, isCurrent }
   }
 
   return { request, invalidate }
@@ -149,6 +164,9 @@ export function createDisplayReadConsumer(pool, readScope) {
     const ticket = pool.request(readScope, options, read)
     return {
       promise: ticket.promise,
+      ...(ticket.renewal && {
+        renewal: () => !disposed && !serials.has(options.kind) ? ticket.renewal() : null,
+      }),
       isCurrent: () => !disposed && generation === captured
         && serials.get(options.kind) === serial && ticket.isCurrent(),
     }
