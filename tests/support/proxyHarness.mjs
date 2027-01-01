@@ -4,6 +4,7 @@ import { transform } from 'esbuild'
 import { createProxyMiddleware, responseInterceptor } from 'http-proxy-middleware'
 import * as routes from '../../server/utils/embeddedServiceRoutes.js'
 import * as cookies from '../../server/utils/proxyCookies.js'
+import { proxyExternalArrStatus } from '../../server/utils/externalArrStatus.js'
 import * as targets from '../../server/utils/traefikTarget.js'
 import * as context from '../../server/utils/embeddedRequestContext.js'
 import * as adapter from '../../server/utils/embeddedBrowserAdapter.js'
@@ -21,7 +22,7 @@ export async function loadProxyHarness({ apiUrl, traefikUrl, proxy = createProxy
   const errors = []
   const logs = []
   const sandbox = vm.createContext({
-    ...routes, ...cookies, ...targets, ...context, ...adapter, ...workers, ...workerAdapter, ...infiniDyskV2, ...silo, ...sabnzbd, ...chaptarr, ...cleanuparr,
+    proxyExternalArrStatus, ...routes, ...cookies, ...targets, ...context, ...adapter, ...workers, ...workerAdapter, ...infiniDyskV2, ...silo, ...sabnzbd, ...chaptarr, ...cleanuparr,
     URL, Buffer, Date: now ? class extends Date { static now() { return now() } } : Date, AbortSignal, setTimeout, clearTimeout, responseInterceptor,
     process: { env: { DUMB_API_URL: apiUrl, DUMB_TRAEFIK_URL: traefikUrl } },
     resolveTraefikTarget: () => traefikUrl || 'http://traefik.invalid',

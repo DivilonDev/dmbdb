@@ -61,14 +61,6 @@ test('pending required and optional work stays separate from supported automatic
   assert.deepEqual(setupReviewRemainingActions({ actions }).map(action => action.id), ['explicit-ready-test', 'required-input', 'optional-test', 'unsupported'])
 })
 
-test('not-applicable optional work leaves the pending review while re-enabled work remains', () => {
-  const actions = [
-    { id: 'not-needed', automation: 'after_input', required: false, execution: 'not_applicable' },
-    { id: 'enabled-again', automation: 'after_input', required: false, execution: 'waiting_input' },
-  ]
-  assert.deepEqual(setupReviewRemainingActions({ actions }).map(action => action.id), ['enabled-again'])
-})
-
 test('setup admission blockers expose the authored controller requirement in the main review', () => {
   const detail = 'Setup is blocked because PostgreSQL migration metadata cannot be read safely.'
   const blocker = setupReviewBlocker({ key: 'setup_admission', detail })
@@ -81,4 +73,18 @@ test('one-request native-setting agreement remains a later explicit action even 
   const automatic = { id: 'ordinary-input', automation: 'after_input', missing_inputs: [], execution: 'planned' }
   const agreement = { ...automatic, id: 'silo::protection', explicit_consent: true, required: true }
   assert.deepEqual(setupReviewRemainingActions({ actions: [automatic, agreement] }).map(action => action.id), ['silo::protection'])
+})
+
+test('current external selection excludes only non-applicable optional rows and preserves selected failures', () => {
+  const removed = { id: 'external_arr.two::external_ready', required: false, automation: 'after_input', execution: 'not_applicable', verification: 'stale', evidence: { level: 'adapter' } }
+  const selected = { id: 'external_arr.one::external_ready', required: true, automation: 'after_input', execution: 'failed', verification: 'failed' }
+  const unrelated = { id: 'plex::account', required: true, automation: 'manual', execution: 'waiting_input' }
+  const inconsistent = { ...removed, id: 'unexpected-required', required: true, verification: 'failed' }
+  const inconsistentOptional = { ...removed, id: 'unexpected-optional-failure', verification: 'failed' }
+  const actions = [removed, selected, unrelated, inconsistent, inconsistentOptional]
+  const original = structuredClone(actions)
+  assert.deepEqual(setupReviewRemainingActions({ actions }).map(action => action.id), [selected.id, unrelated.id, inconsistent.id, inconsistentOptional.id])
+  assert.deepEqual(actions, original)
+  const returned = { ...removed, required: true, execution: 'waiting_input', missing_inputs: ['setup::external_arrs'] }
+  assert.deepEqual(setupReviewRemainingActions({ actions: [returned, selected] }).map(action => action.id), [returned.id, selected.id])
 })

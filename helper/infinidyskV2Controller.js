@@ -1,3 +1,4 @@
+import { postgresCutoverRequestAllowed } from './infinidyskV2PostgresProtection.js'
 import { infinidyskV2ActivateReady, infinidyskV2PreparedActivationSupported } from './infinidyskV2Prepared.js'
 import { infinidyskV2StageRetry, infinidyskV2StageRetryReady, infinidyskV2StageRetrySupported } from './infinidyskV2StageRetry.js'
 import { infinidyskV2AmbiguousRequest, infinidyskV2MutationObserved, infinidyskV2PostgresRequestPending } from './infinidyskV2Status.js'
@@ -189,6 +190,7 @@ export const createInfiniDyskV2Controller = ({ state, repository, storage = null
     if (kind === 'postgres' && action === 'postgresStart' && infinidyskV2PostgresRequestPending(state.value.postgresMutation)) throw infinidyskV2ClientError('The previous database start request is still unconfirmed. Refresh status; do not start another copy.')
     if (kind === 'postgres' && isInfiniDyskV2CleanupActive(state.value.majorJob)) throw infinidyskV2ClientError('Old-installation cleanup is still running.')
     if (kind === 'postgres' && isInfiniDyskV2JobActive(state.value.majorJob)) throw infinidyskV2ClientError('Resolve the major migration or its service recovery before changing the database provider.')
+    if (action === 'postgresCutover' && (kind !== 'postgres' || !postgresCutoverRequestAllowed(state.value, support.postgres, payload, context.consentKey))) throw infinidyskV2ClientError('The database switch or protection review changed. Refresh status and review the current job before trying again.')
     if (action === 'postgresPrepareTarget' && (kind !== 'postgres' || !infinidyskV2PostgresPreparationSupported(state.value.capabilities)
       || state.value.major?.runtime_generation !== '2' || state.value.postgres?.provider !== 'sqlite'
       || !infinidyskV2ActionAllowed(state.value.postgres, 'start') || infinidyskV2NeedsAttention(state.value.postgresJob)

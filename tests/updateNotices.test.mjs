@@ -3,6 +3,8 @@ import test from 'node:test'
 
 import {
   actionableProjectNotices,
+  majorConfirmationVersion,
+  majorUpdateNeedsCheck,
   compareProjectVersions,
   projectNoticeActionable,
   aboutUpdateLabel,
@@ -80,6 +82,36 @@ test('explicit pins and branch or commit updates remain actionable', () => {
   assert.equal(projectNoticeActionable({ available_version: 'dev-abcdef' }, '1.92.0'), true)
   assert.equal(projectNoticeActionable({ available_version: '1.92.0', configured_target_kind: 'branch' }, '1.92.0'), true)
   assert.equal(aboutUpdateLabel({ available_version: 'dev-abcdef' }, '1.92.0-dev.26'), 'Update available')
+})
+
+test('major notices compare the reviewed version, not a held same-major release', () => {
+  const offer = { type: 'available', current_version: '2.39.0', available_version: 'v2.39.0', major_update_available: true, major_update_version: 'v3.0.1' }
+  assert.equal(aboutUpdateLabel(offer, 'v2.39.0'), 'Major update available')
+  assert.equal(aboutUpdateLabel(offer, 'v3.0.1'), '')
+  assert.equal(aboutUpdateLabel({ ...offer, major_update_available: false }, 'v2.39.0'), '')
+})
+
+test('unverified major offers stay visible; confirmation requires a matching exact higher release', () => {
+  const offer = { current_version: '1.0.0', available_version: '2.0.0+build.1', major_update_available: true, major_update_version: 'v2.0.0+build.1' }
+  assert.equal(majorConfirmationVersion(offer), offer.major_update_version)
+  for (const change of [
+    { major_update_version: undefined }, { major_update_version: '2.0' }, { major_update_version: '2.0.0+build.2' },
+    { available_version: '2.0.1' }, { available_version: undefined }, { current_version: 'unknown' },
+    { current_version: '2.0.0' }, { current_version: '0.0.0' }, { current_version: '2026.10.0' },
+  ]) {
+    const invalid = { ...offer, ...change }
+    assert.equal(majorUpdateNeedsCheck(invalid), true)
+    assert.equal(majorConfirmationVersion(invalid), '')
+    assert.equal(aboutUpdateLabel(invalid), 'Major update · check again')
+  }
+  for (const major_update_available of [false, undefined, 'true']) {
+    const unflagged = { ...offer, major_update_available }
+    assert.equal(majorConfirmationVersion(unflagged), '')
+    assert.equal(majorUpdateNeedsCheck(unflagged), false)
+  }
+  const fallback = { ...offer, available_version: '1.2.3' }
+  assert.equal(majorUpdateNeedsCheck(fallback), false)
+  assert.equal(majorConfirmationVersion(fallback), '')
 })
 
 test('fresh installed process version filters stale notices without deleting history', () => {

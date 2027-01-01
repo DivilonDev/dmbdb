@@ -89,6 +89,26 @@ onMounted(async () => { if (supported.value) await store.previewSetupChoices() }
       <p v-for="service in reviewPayload.optional_services || []" :key="typeof service === 'string' ? service : service.key">{{ typeof service === 'string' ? service : service.key }}</p>
       <p class="text-sm text-[var(--app-text-muted)]">This DUMB version starts the selected apps. Follow the app guides to finish their connections afterward.</p>
     </section>
+    <p v-if="store.chaptarrSetup.reviewUnavailable && store.optionalServices.some(item => (item?.key || item) === 'chaptarr')" role="status">
+      Chaptarr connection review is unavailable on this backend. Your existing Chaptarr setup is not included in this plan.
+    </p>
+    <aside v-if="optionalSelected('chaptarr') && store.chaptarrSetup.choices.length"
+      class="dumb-panel dumb-panel--quiet space-y-2 rounded-lg border border-[var(--app-border)] p-4 text-sm">
+      <h3 class="font-semibold">Chaptarr connections</h3>
+      <template v-if="store.chaptarrSetup.selected">
+        <p>Core service: {{ store.chaptarrSetup.selected.label }}</p>
+        <p v-if="!store.chaptarrSetup.options.audiobook_root && !store.chaptarrSetup.options.ebook_root">
+          DUMB will create a mixed book library in the core service’s symlink folder.
+        </p>
+        <ul>
+          <li v-for="field in store.chaptarrSetup.fields.filter(item => item.toggle || store.chaptarrSetup.options[item.key])" :key="field.key" class="break-words">
+            {{ field.label }}: {{ field.toggle ? (store.chaptarrSetup.options[field.key] ? 'Yes' : 'No') : store.chaptarrSetup.options[field.key] }}
+          </li>
+        </ul>
+      </template>
+      <p v-else>Manual configuration. DUMB will not set up book downloads, indexers or library connections.</p>
+      <button type="button" class="dumb-button underline text-[var(--app-accent)]" @click="store.step = store.wizardSteps.findIndex(step => step.id === 'options:chaptarr') + 1">Edit Chaptarr options</button>
+    </aside>
     <p v-for="row in reviewPayload.optional_service_options?.kometa?.instances || []" :key="row.instance_name" class="break-words text-sm">
       Kometa · {{ row.instance_name }} · {{ row.schedule ? row.schedule + ' server time' : 'Existing schedule' }}
     </p>

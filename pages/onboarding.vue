@@ -24,6 +24,13 @@ const setup = useSetupArrangementsStore()
 const { step, coreServices, submitting } = storeToRefs(store)
 // current service key for conditional disabling
 const currentServiceKey = computed(() => store.currentServiceKey)
+// Removing a downloader or losing backend support revokes its book setup
+// draft. Adding that downloader back later does not renew the old consent.
+watch(() => store.chaptarrSetup.selected?.value, (value, previous) => {
+  if (previous && !value && store._userServiceOptions.chaptarr?.core_service) {
+    store.setUserServiceOptions('chaptarr', { core_service: undefined })
+  }
+}, { flush: 'sync' })
 const supportsOptionalOnly = computed(() => store._capabilities?.optional_only_onboarding === true)
 const skipError = ref('')
 const skipping = ref(false)
@@ -118,11 +125,12 @@ const nextBlocked = computed(() => (
   || (store.instanceTarget && (store.preflightRunning || store.targetError))
   || (['companions', 'instances'].includes(store.currentWizardStep.component) && store.kometaError)
   || store._instanceNameBlocked
+  || (currentServiceKey.value === 'chaptarr' && store.chaptarrDecisionRequired)
   || !rivenFrontendOrigin.value || !cloudflaredTunnelTokenEntered.value
   || !aioStreamsBaseUrlValid.value || !aioStreamsAdminCredentialsValid.value
 ))
-const startBlocked = computed(() => submitting.value || store.kometaError || store.targetError
-  || (!coreServices.value.length && !store.optionalServices.length)
+const startBlocked = computed(() => submitting.value || store.chaptarrDecisionRequired || store.kometaError || store.targetError
+  || (!coreServices.value.length && !store.reviewPayload.optional_services.length)
   || (!supportsOptionalOnly.value && !coreServices.value.length)
   || (store._capabilities?.setup_arrangements === true && (
     setup.loading || !setup.plan || setup.planSignature !== JSON.stringify(store.setupPayload)

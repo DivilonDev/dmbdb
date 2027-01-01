@@ -3,6 +3,7 @@ import { defineAsyncComponent, nextTick } from 'vue'
 import { useConfigStore } from '~/stores/config.js'
 import { useUiStore } from '~/stores/ui.js'
 import { useStatusStore } from '~/stores/status.js'
+import { hasMajorUpdate, majorUpdateNeedsCheck, majorUpdateVersion, sameMajorAlternative } from '~/helper/updateNotices.js'
 import { cardProtection } from '~/helper/cardPolicies.js'
 import { useGeekMetricsStore } from '~/stores/geekMetrics.js'
 import { useAuthStore } from '~/stores/auth.js'
@@ -17,8 +18,14 @@ import {
 } from '~/helper/serviceOrder.js'
 import { dashboardInventoryViewState } from '~/helper/dashboardStatus.js'
 import {
+  checkedDashboardOffer,
+  checkedOfferIdentity,
+  matchesCheckedOffer,
+  dashboardUpdateFeedback,
+  dashboardAvailableUpdateCount,
+  dashboardInventoryIdentity,
+  dashboardTargetGuard,
   dashboardInstallableNames,
-  dashboardProcessSourceIdentity,
   dashboardProtectionSummary,
   dashboardUpdateCanInstall,
   dashboardUpdateIdentity,
@@ -44,6 +51,7 @@ const SetupStatusPanel = defineAsyncComponent(() => import('~/components/SetupSt
 const StartupReadinessAction = defineAsyncComponent(() => import('~/components/StartupReadinessAction.vue'))
 const MediaProtectionDecisionModal = defineAsyncComponent(() => import('~/components/MediaProtectionDecisionModal.vue'))
 const StackOverview = defineAsyncComponent(() => import('~/components/StackOverview.vue'))
+const ExternalArrStatus = defineAsyncComponent(() => import('~/components/ExternalArrStatus.vue'))
 const ServiceCard = defineAsyncComponent(() => import('~/components/ServiceCard.vue'))
 const BridgeSignal = defineAsyncComponent(() => import('~/components/BridgeSignal.vue'))
 const InfoBar = defineAsyncComponent(() => import('~/components/InfoBar.vue'))
@@ -170,6 +178,8 @@ const dashboardServiceHref = (service) => ({
   params: { serviceId: service.process_name },
 })
 const geekModeEnabled = computed(() => !!uiStore.sidebarPreferences?.geek_mode)
+const externalStatusEnabled = computed(() => !minimalMode.value && backendCapabilities.value?.external_arr_status === true
+  && authStore.isAuthEnabled && authStore.isAuthenticated)
 const dashboardUpdatesSupported = computed(() => backendCapabilities.value?.dashboard_bulk_updates === true)
 const updateTimingSupported = computed(() => backendCapabilities.value?.update_timing_metrics === true)
 const dashboardMediaProtectionSupported = computed(() => backendCapabilities.value?.media_library_protection === true)
@@ -181,7 +191,8 @@ const updateRowsByProcessName = computed(() => new Map(
   dashboardUpdateRows.value.map((row) => [row.process_name, row])
 ))
 const availableUpdateNames = computed(() => dashboardInstallableNames(dashboardUpdateRows.value))
-const availableUpdateCount = computed(() => availableUpdateNames.value.length)
+const majorUpdateCount = computed(() => dashboardUpdateRows.value.filter(row => hasMajorUpdate(row.update_status)).length)
+const availableUpdateCount = computed(() => dashboardAvailableUpdateCount(dashboardUpdateRows.value))
 const selectedInstallableNames = computed(() => {
   const available = new Set(availableUpdateNames.value)
   return selectedUpdateNames.value.filter((name) => available.has(name))
@@ -211,7 +222,8 @@ const retryProcessInventory = async () => {
 }
 
 const errorMessage = (error, fallback) => String(
-  error?.response?.data?.detail
+  error?.response?.data?.detail?.message
+  || error?.response?.data?.detail
   || error?.response?.data?.message
   || error?.message
   || fallback
@@ -335,7 +347,9 @@ const cleanupInstallCache = async () => {
   }
 }
 
-const updateStatusClass = (row) => ({
+const updateStatusClass = (row) => hasMajorUpdate(row.update_status) && row.operation === 'idle'
+  ? 'border-amber-500/50 bg-amber-500/10'
+  : ({
   update_available: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200',
   updated: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200',
   up_to_date: 'border-sky-500/40 bg-sky-500/10 text-sky-200',
@@ -357,6 +371,7 @@ const refreshDashboardUpdateInventory = async (refreshProcesses = false) => {
       processesStore.getProcessesList,
       dashboardUpdateRows.value,
       dashboardUpdateBusy.value,
+      checkedOffers,
     )
     const available = new Set(dashboardInstallableNames(dashboardUpdateRows.value))
     selectedUpdateNames.value = selectedUpdateNames.value.filter((name) => available.has(name))
@@ -432,8 +447,14 @@ const closeUpdatesPanel = () => {
   updatesPanelOpen.value = false
 }
 
+const checkedOffers = new Map()
+const liveUpdateService = name => processesStore.getProcessesList.find(service => service.process_name === name)
 const checkAllDashboardUpdates = async () => {
   if (dashboardUpdateBusy.value || !dashboardUpdateRows.value.length) return
+  const context = dashboardAuthContext()
+  const token = dashboardUpdateRunToken.value
+  const current = () => token === dashboardUpdateRunToken.value && context === dashboardAuthContext()
+  checkedOffers.clear()
   checkingAllUpdates.value = true
   selectedUpdateNames.value = []
   let failures = 0
@@ -442,10 +463,17 @@ const checkAllDashboardUpdates = async () => {
       updateProgress.value = `Checking ${index + 1} of ${dashboardUpdateRows.value.length}: ${row.display_name || row.process_name}`
       setDashboardUpdateResult(row.process_name, row.update_status, 'checking')
       try {
+        const inventory = dashboardInventoryIdentity(liveUpdateService(row.process_name))
         const payload = await processService.runUpdateCheck(row.process_name, true)
+        if (!current()) return
         setDashboardUpdateResult(row.process_name, payload)
+        if (payload?.status === 'update_available' && inventory === dashboardInventoryIdentity(liveUpdateService(row.process_name))) {
+          const check = checkedDashboardOffer(row, payload, inventory)
+          if (check.inventory !== check.target) checkedOffers.set(row.process_name, check)
+        }
         if (payload?.status === 'error') failures += 1
       } catch (error) {
+        if (!current()) return
         failures += 1
         const message = errorMessage(error, 'Update check failed.')
         setDashboardUpdateResult(row.process_name, row.update_status, 'error', message)
@@ -455,11 +483,13 @@ const checkAllDashboardUpdates = async () => {
     const count = availableUpdateCount.value
     toast.success({
       title: 'Update check complete',
-      message: `${count} update${count === 1 ? '' : 's'} available${failures ? `; ${failures} check${failures === 1 ? '' : 's'} failed` : ''}.`,
+      message: `${count} update${count === 1 ? '' : 's'} available${majorUpdateCount.value ? `; ${majorUpdateCount.value} major for review` : ''}${failures ? `; ${failures} check${failures === 1 ? '' : 's'} failed` : ''}.`,
     })
   } finally {
-    checkingAllUpdates.value = false
-    updateProgress.value = ''
+    if (token === dashboardUpdateRunToken.value) {
+      checkingAllUpdates.value = false
+      updateProgress.value = ''
+    }
   }
 }
 
@@ -467,8 +497,9 @@ const installDashboardUpdates = async (requestedNames) => {
   const names = orderDashboardInstallNames(requestedNames, dashboardUpdateRows.value)
     .filter(name => dashboardUpdateCanInstall(updateRowsByProcessName.value.get(name)))
   if (dashboardUpdateBusy.value || !names.length) return
-  const targets = new Map(names.map(name => [name, dashboardUpdateIdentity(updateRowsByProcessName.value.get(name))]))
-  const initialLiveVersions = new Map(names.map(name => [name, processesStore.getProcessesList.find(service => service.process_name === name)?.update_status?.available_version || '']))
+  const guards = new Map(names.map(name => [name, dashboardTargetGuard(
+    updateRowsByProcessName.value.get(name), liveUpdateService(name), checkedOffers.get(name),
+  )]))
   const context = dashboardAuthContext()
   const token = ++dashboardUpdateRunToken.value
   const batchCurrent = () => dashboardPageActive && token === dashboardUpdateRunToken.value && context === dashboardAuthContext()
@@ -481,25 +512,17 @@ const installDashboardUpdates = async (requestedNames) => {
     for (const [index, processName] of names.entries()) {
       if (!batchCurrent()) break
       const row = updateRowsByProcessName.value.get(processName)
-      const currentTarget = () => {
-        const live = processesStore.getProcessesList.find(service => service.process_name === processName)
-        const liveVersion = live?.update_status?.available_version
-        return batchCurrent() && !!live
-          && (live?.config?.enabled === true || live?.config?.enabled === 'true'
-            || (live?.config?.enabled == null && (live.enabled === true || live.enabled === 'true')))
-          && live?.supports_manual_update === true
-          && String(live.config_key || live.key || '').trim() === row?.config_key
-          && dashboardProcessSourceIdentity(live) === row?.source_identity
-          && (!liveVersion || liveVersion === initialLiveVersions.get(processName) || liveVersion === row?.update_status?.available_version)
-          && targets.get(processName) === dashboardUpdateIdentity(updateRowsByProcessName.value.get(processName))
-      }
+      let dispatched = false
+      let installingRow = null
+      const currentTarget = () => batchCurrent() && guards.get(processName)(
+        updateRowsByProcessName.value.get(processName), liveUpdateService(processName), dispatched,
+      )
       if (!currentTarget()) {
         deferred += 1
         setDashboardUpdateResult(processName, { ...row?.update_status, status: 'deferred', reason: 'consent_changed' }, 'deferred', 'The update target changed. Check this service again before installing.')
         continue
       }
       updateProgress.value = `Installing ${index + 1} of ${names.length}: ${row?.display_name || processName}`
-      let dispatched = false
       try {
         const payload = await runProtectedDashboardUpdate({
           processName,
@@ -508,8 +531,12 @@ const installDashboardUpdates = async (requestedNames) => {
           choose: preflight => askDashboardProtectionDecision(row, preflight, currentTarget),
           isCurrent: currentTarget,
           install: override => {
-            dispatched = true
-            return processService.runUpdateInstall(processName, false, null, override)
+            installingRow = updateRowsByProcessName.value.get(processName)
+            return processService.runUpdateInstall(processName, false, null, override, null, () => {
+              if (!currentTarget() || updateRowsByProcessName.value.get(processName) !== installingRow) return false
+              dispatched = true
+              return true
+            })
           },
           onPhase: (phase, preflight) => {
             if (!batchCurrent()) return
@@ -550,6 +577,16 @@ const installDashboardUpdates = async (requestedNames) => {
           )
         }
       } catch (error) {
+        if (error?.code === 'UPDATE_CONSENT_CHANGED') {
+          // A newer row or session owns its own state. Retire just our marker
+          // and do not treat a cancelled dispatch as a frontend restart.
+          if (token === dashboardUpdateRunToken.value && installingRow?.operation === 'installing'
+            && updateRowsByProcessName.value.get(processName) === installingRow) {
+            patchDashboardProtection(processName, { operation: 'idle' })
+          }
+          deferred++
+          continue
+        }
         if (!batchCurrent()) break
         if (
           dispatched &&
@@ -663,8 +700,14 @@ const selectAllAvailableUpdates = () => {
   selectedUpdateNames.value = [...availableUpdateNames.value]
 }
 
+let dashboardSessionGeneration = 0
+const invalidateDashboardSession = () => {
+  dashboardSessionGeneration++
+  checkedOffers.clear()
+  closeDashboardProtectionDecision()
+}
 const dashboardAuthContext = () => JSON.stringify([
-  authStore.isAuthEnabled, authStore.isAuthenticated, authStore.authMode,
+  dashboardSessionGeneration, authStore.isAuthEnabled, authStore.isAuthenticated, authStore.authMode,
   authStore.user?.username || '', authService.getAccessToken(),
 ])
 const closeDashboardProtectionDecision = (choice = null) => {
@@ -738,6 +781,7 @@ watch(() => [
   authStore.isAuthEnabled, authStore.isAuthenticated, authStore.authMode, authStore.user,
 ], () => {
   dashboardUpdateRunToken.value += 1
+  checkedOffers.clear()
   closeDashboardProtectionDecision()
   dashboardUpdateRows.value = []
   selectedUpdateNames.value = []
@@ -748,21 +792,22 @@ watch(() => [
   serviceUiMetadata.value = null
   if (!minimalMode.value && dashboardPageActive && (!authStore.isAuthEnabled || authStore.isAuthenticated)) initializeDashboardUpdates()
 }, { deep: true })
-watch(() => dashboardUpdateRows.value.map(dashboardUpdateIdentity).join('\n'), () => {
+const revalidateOffers = () => {
+  for (const [name, check] of checkedOffers) {
+    if (!matchesCheckedOffer(check, updateRowsByProcessName.value.get(name), dashboardInventoryIdentity(liveUpdateService(name)))) {
+      // Also invalidate guards already queued behind another service.
+      check.invalidated = true
+      checkedOffers.delete(name)
+    }
+  }
   if (mediaProtectionDecision.value && !mediaProtectionDecision.value.isCurrent()) closeDashboardProtectionDecision()
-})
+}
+watch(() => dashboardUpdateRows.value.map(checkedOfferIdentity), revalidateOffers, { flush: 'sync' })
 
 watch(minimalMode, enabled => {
   if (enabled) updatesPanelOpen.value = false
 })
-watch(() => processesStore.getProcessesList.map(service => [
-  service.process_name, service.config?.enabled, service.supports_manual_update,
-  service.config_key, service.key,
-  service.update_status?.available_version,
-  dashboardProcessSourceIdentity(service),
-]), () => {
-  if (mediaProtectionDecision.value && !mediaProtectionDecision.value.isCurrent()) closeDashboardProtectionDecision()
-}, { deep: true })
+watch(() => processesStore.getProcessesList.map(dashboardInventoryIdentity), revalidateOffers, { flush: 'sync' })
 
 const toggleSplitView = () => {
   splitViewEnabled.value = !splitViewEnabled.value
@@ -1009,12 +1054,14 @@ const syncDashboardUpdatePolling = () => {
 watch(minimalMode, syncDashboardUpdatePolling)
 
 onMounted(() => {
+  window.addEventListener('dumb:session-change', invalidateDashboardSession)
   configStore.loadAutoRestartPolicy()
   uiStore.loadSidebarPreferences()
   syncDashboardUpdatePolling()
 })
 
 onUnmounted(() => {
+  window.removeEventListener('dumb:session-change', invalidateDashboardSession)
   dashboardPageActive = false
   updatesPanelOpen.value = false
   closeDashboardProtectionDecision()
@@ -1081,7 +1128,7 @@ onUnmounted(() => {
 
     <div v-if="!minimalMode && (inventoryViewState === 'ready' || dashboardUpdatesSupported)" class="dashboard-toolbar">
       <div>
-        <h2 class="text-xl font-semibold">Services · {{ displayedProcesses.length }}</h2>
+        <h2 class="text-xl font-semibold">{{ externalStatusEnabled ? 'Local services' : 'Services' }} · {{ displayedProcesses.length }}</h2>
         <p v-if="inventoryViewState === 'ready'" class="dashboard-reorder-hint">
           <span class="hidden md:inline">Use the arrows to reorder services.</span>
           <span class="md:hidden">{{ touchReorderUnlocked ? 'Touch reorder is on. Drag a handle to move a service.' : 'Touch reorder is locked. Use the arrows to move services.' }}</span>
@@ -1273,11 +1320,16 @@ onUnmounted(() => {
     <section v-else-if="inventoryViewState === 'empty'" role="status" class="dashboard-empty">
       <span class="material-symbols-rounded dashboard-empty__icon" aria-hidden="true">stacks</span>
       <div>
-        <h2>No services are enabled yet</h2>
+        <h2>{{ externalStatusEnabled ? 'No local services are enabled yet' : 'No services are enabled yet' }}</h2>
         <p>Choose the media tools you want to run, then return here to manage their status and updates.</p>
       </div>
       <NuxtLink :to="{ name: 'onboarding' }" class="dashboard-empty__link">Open setup guide</NuxtLink>
     </section>
+
+    <ExternalArrStatus
+      v-if="externalStatusEnabled"
+      :key="authStore.user?.username"
+    />
 
     <dialog
       v-if="updatesPanelOpen"
@@ -1321,7 +1373,7 @@ onUnmounted(() => {
             </button>
             <button
               class="dumb-button !px-3 !py-2 !gap-1"
-              :disabled="dashboardUpdateBusy || !availableUpdateCount"
+              :disabled="dashboardUpdateBusy || !availableUpdateNames.length"
               @click="selectAllAvailableUpdates"
             >
               Select available
@@ -1339,6 +1391,9 @@ onUnmounted(() => {
           </div>
           <div class="dashboard-update-muted text-xs">
             {{ availableUpdateCount }} available · {{ dashboardUpdateRows.length }} update-capable
+            <span v-if="majorUpdateCount" class="block" role="status">
+              {{ majorUpdateCount }} major {{ majorUpdateCount === 1 ? 'update requires' : 'updates require' }} individual review. Bulk installs skip major versions.
+            </span>
           </div>
         </div>
 
@@ -1524,7 +1579,9 @@ onUnmounted(() => {
                 :disabled="dashboardUpdateBusy || !dashboardUpdateCanInstall(row)"
                 :aria-label="'Select update for ' + row.process_name"
                 class="mt-1 size-4 accent-emerald-500 md:mt-0"
-                :title="dashboardUpdateStatus(row) === 'blocked' ? 'Review the saved source target on this service page.' : 'Select this update.'"
+                :title="hasMajorUpdate(row.update_status) && !dashboardUpdateCanInstall(row)
+                  ? 'Review this major update on the service page.'
+                  : dashboardUpdateStatus(row) === 'blocked' ? 'Review the saved source target on this service page.' : 'Select this update.'"
               />
               <div class="min-w-0">
                 <div class="flex flex-wrap items-center gap-2">
@@ -1535,12 +1592,22 @@ onUnmounted(() => {
                 </div>
                 <div class="mt-1 text-xs text-slate-400">
                   Current: {{ row.update_status?.current_version || row.current_version || 'unknown' }}
-                  <template v-if="row.update_status?.available_version">
+                  <template v-if="row.update_status?.available_version && (!hasMajorUpdate(row.update_status) || dashboardUpdateCanInstall(row))">
                     · Available: <span class="text-slate-200">{{ row.update_status.available_version }}</span>
                   </template>
                 </div>
-                <div v-if="row.error || row.update_status?.message" class="mt-1 text-xs" style="color: var(--app-text)">
-                  {{ row.error || row.update_status.message }}
+                <div v-if="majorUpdateNeedsCheck(row.update_status)" class="mt-1 text-xs" role="status">
+                  Major version unverified. Check for updates again before installing.
+                </div>
+                <div v-else-if="majorUpdateVersion(row.update_status)" class="mt-1 break-words text-xs" style="color: var(--app-text)">
+                  <strong>Major: {{ majorUpdateVersion(row.update_status) }}</strong> · May include breaking changes. Review release notes and back up first.
+                  <span v-if="sameMajorAlternative(row.update_status)">
+                    <template v-if="dashboardUpdateCanInstall(row)">Only {{ row.update_status.available_version }} can be selected here.</template>
+                    Choose the exact major release in DUMB Config to upgrade.
+                  </span>
+                </div>
+                <div v-if="dashboardUpdateFeedback(row)" class="mt-1 text-xs" style="color: var(--app-text)">
+                  {{ dashboardUpdateFeedback(row) }}
                 </div>
                 <div v-if="dashboardMediaProtectionSupported" class="mt-2 space-y-1 text-xs text-slate-300" data-update-protection>
                   <div>{{ row.protection_error || dashboardProtectionSummary(row.protection) }}</div>
@@ -1571,7 +1638,7 @@ onUnmounted(() => {
                 </div>
               </div>
               <NuxtLink
-                :to="{ name: 'services-serviceId', params: { serviceId: row.process_name } }"
+                :to="{ name: 'services-serviceId', params: { serviceId: row.process_name }, query: hasMajorUpdate(row.update_status) ? { utility: 'updates' } : {} }"
                 class="col-start-2 text-xs text-sky-300 hover:text-sky-200 md:col-start-auto"
                 @click="updatesPanelOpen = false"
               >

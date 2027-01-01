@@ -1,4 +1,6 @@
 <script setup>
+import ExternalConnections from '~/components/ExternalConnections.vue'
+import RemoteAgents from '~/components/RemoteAgents.vue'
 import { useStorage } from '@vueuse/core'
 const minimalMode = useStorage('dumb.minimalMode', false, undefined, { writeDefaults: false, onError: () => {} })
 import SettingsWorkspace from '~/components/SettingsWorkspace.vue'
@@ -22,6 +24,8 @@ import MediaProtectionPanel from '~/components/MediaProtectionPanel.vue'
 import { settingsUtilityHref } from '~/helper/settingsUtilities.js'
 import {
   aboutUpdateLabel,
+  majorUpdateNeedsCheck,
+  majorUpdateVersion,
   projectNoticeForService,
 } from '~/helper/updateNotices.js'
 import { storeToRefs } from 'pinia'
@@ -113,7 +117,8 @@ const projectUpdateTitle = (service) => {
   const notice = projectUpdateNotice(service)
   if (!notice) return ''
   const current = service?.version || notice.current_version || 'unknown'
-  const available = notice.available_version || 'unknown'
+  if (majorUpdateNeedsCheck(notice)) return 'Major version unverified. Check for updates again before installing.'
+  const available = majorUpdateVersion(notice) || notice.available_version || 'unknown'
   return `Current ${current}; available ${available}. Open DUMB Updates for details.`
 }
 const openProjectUpdates = () => projectUpdateNoticesStore.openDetails()
@@ -749,6 +754,8 @@ onMounted(() => {
         >
           Launch Onboarding
         </button>
+        <ExternalConnections :capabilities="settingsCapabilities" />
+        <RemoteAgents :capabilities="settingsCapabilities" />
         <div v-if="settingsCapabilities?.setup_arrangements === true" class="border-t border-slate-700 pt-4">
           <h3 class="mb-2 font-semibold">Saved setup checklist</h3>
           <SetupChecklistPreferences />
