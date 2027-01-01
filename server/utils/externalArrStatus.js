@@ -54,7 +54,14 @@ export async function proxyExternalArrStatus({ req, res }, apiUrl, source = 'sta
   if (!/^Bearer \S+$/i.test(authorization || '')) return fail(401)
 
   try {
-    const response = await fetch(apiUrl.replace(/\/$/, '') + '/process/external-arr-services', {
+    // The setup projection and registry view share the legacy registry source;
+    // revisioned status uses its own protected endpoint. Never fall back between
+    // these contracts on a rejected or unavailable read.
+    const setup = source === 'status' && req.headers.accept === 'application/vnd.dumb.setup-arr+json'
+    const upstreamPath = source === 'registry' || setup
+      ? '/process/external-arr-registry-status'
+      : '/process/external-arr-services'
+    const response = await fetch(apiUrl.replace(/\/$/, '') + upstreamPath, {
       headers: { authorization }, redirect: 'error', signal: AbortSignal.timeout(10_000),
     })
     if (response.status !== 200) {
@@ -71,7 +78,7 @@ export async function proxyExternalArrStatus({ req, res }, apiUrl, source = 'sta
     }
     const data = JSON.parse(Buffer.concat(chunks).toString('utf8'))
     const project = source === 'registry' ? externalArrRegistrySnapshot
-      : req.headers.accept === 'application/vnd.dumb.setup-arr+json' ? setupArrSnapshot : externalArrSnapshot
+      : setup ? setupArrSnapshot : externalArrSnapshot
     res.end(JSON.stringify(project(data)))
   } catch {
     fail(502)
