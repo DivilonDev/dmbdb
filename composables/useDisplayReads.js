@@ -10,9 +10,9 @@ const documentContexts = new WeakMap()
 function createContext() {
   const pool = createDisplayReadPool()
   const observers = new Set()
-  const invalidate = () => {
-    pool.invalidate()
-    for (const observer of observers) observer()
+  const invalidate = event => {
+    const replayFor = pool.invalidate({ allowReplay: event?.type === 'dumb:session-change' })
+    for (const observer of observers) observer(replayFor)
   }
   return { pool, observers, invalidate }
 }
@@ -48,9 +48,11 @@ export function useDisplayReads({ onSessionChange = () => {} } = {}) {
   const consumer = createDisplayReadConsumer(context.pool, readScope)
   let disposed = false
   let notificationPending = false
+  let latestReplayFor
 
-  function onInvalidated() {
+  function onInvalidated(replayFor) {
     consumer.invalidate()
+    latestReplayFor = replayFor
     if (notificationPending) return
     notificationPending = true
     // A native session event and the reactive account transition can occur in
@@ -58,7 +60,9 @@ export function useDisplayReads({ onSessionChange = () => {} } = {}) {
     queueMicrotask(() => {
       notificationPending = false
       if (!disposed) onSessionChange({
-        canRead: authStore.isAuthenticated === true || authStore.isAuthEnabled === false,
+        canRead: authStore.isAuthEnabled === false
+          || (authStore.isAuthenticated === true && !!readScope().token),
+        replayFor: latestReplayFor,
       })
     })
   }

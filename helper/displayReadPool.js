@@ -4,24 +4,77 @@ export function createDisplayReadPool() {
   let generation = 0
   let scope = null
   const pending = new Map()
+  const replacements = new Map()
 
-  function invalidate() {
+  const currentScope = readScope => {
+    const current = readScope()
+    return { account: current?.account ?? null, token: current?.token ?? null }
+  }
+  const known = scope => typeof scope?.account === 'string' && scope.account.length > 0
+    && typeof scope.token === 'string' && scope.token.length > 0
+  const same = (left, right) => left?.account === right?.account && left?.token === right?.token
+  const authorization = config => config?.headers?.get?.('Authorization') ?? config?.headers?.Authorization
+
+  function invalidate({ allowReplay = false } = {}) {
+    const previousScope = scope
+    const previous = [...pending]
     generation += 1
     pending.clear()
+    for (const candidate of replacements.values()) candidate.resolve(false)
+    replacements.clear()
     scope = null
+    if (!allowReplay || !known(previousScope) || !previous.length) return
+
+    // A native session event can be synchronous inside the existing Axios
+    // renewal, before its one replay is dispatched. Do not retain an old
+    // result: allow the equivalent replacement to wait for proof of that
+    // exact replay under the new token and current account.
+    const next = currentScope(previous[0][1].readScope)
+    if (!known(next) || previousScope.account !== next.account) return
+    scope = next
+    const replayProofs = new Map()
+    for (const [key, entry] of previous) {
+      const attempt = entry.attempt
+      if (!attempt || attempt.replay || attempt.config?._retry !== true
+        || authorization(attempt.config) !== `Bearer ${previousScope.token}`) continue
+      let resolve
+      const promise = new Promise(settle => { resolve = settle })
+      const candidate = { entry, promise, scope: next, generation, resolve: confirmed => {
+        clearTimeout(fallback)
+        if (entry.replacement === candidate) entry.replacement = null
+        if (!confirmed && replacements.get(key) === candidate) replacements.delete(key)
+        resolve(confirmed)
+      } }
+      // The repository's successful renewal emits synchronously before its
+      // Axios replay runs in the promise queue. If no dispatch is proved by
+      // the next task, this was not that replay: start a new current read.
+      // An unrelated token event or hanging refresh must not stall display.
+      const fallback = setTimeout(() => candidate.resolve(false), 0)
+      entry.replacement = candidate
+      replacements.set(key, candidate)
+      replayProofs.set(key, promise)
+    }
+    // Expose only proof of that exact request's replay, never token data.
+    return ({ kind, parameters = '', timeout }) => replayProofs.get(JSON.stringify([kind, parameters, timeout])) ?? null
   }
 
   function synchronize(readScope) {
-    const current = readScope()
-    const next = {
-      account: current?.account ?? null,
-      token: current?.token ?? null,
-    }
-    if (!scope || scope.account !== next.account || scope.token !== next.token) {
+    const next = currentScope(readScope)
+    if (!scope || !same(scope, next)) {
       invalidate()
       scope = next
     }
     return next
+  }
+
+  function observeAttempt(entry, config) {
+    entry.attempt = { config, replay: config?._retry === true }
+    const candidate = entry.replacement
+    if (!candidate) return
+    const current = currentScope(entry.readScope)
+    candidate.resolve(generation === candidate.generation && same(current, candidate.scope)
+      && entry.attempt.replay && config.method === 'get'
+      && authorization(config) === `Bearer ${current.token}`)
   }
 
   function request(readScope, { kind, parameters = '', timeout, fresh = false }, read) {
@@ -31,26 +84,39 @@ export function createDisplayReadPool() {
       synchronize(readScope)
       return generation === captured
     }
-    // When identity is not known, do not share even an apparently identical read.
-    const share = !fresh && typeof current.account === 'string' && current.account.length > 0
-      && typeof current.token === 'string' && current.token.length > 0
+    const share = !fresh && known(current)
     const key = JSON.stringify([kind, parameters, timeout])
     if (share && pending.has(key)) {
-      return { promise: pending.get(key), isCurrent }
+      return { promise: pending.get(key).promise, isCurrent }
     }
 
-    // Invoke the request synchronously so it cannot silently begin under a later
-    // session between capturing the identity and starting the HTTP call.
-    let promise
-    try {
-      promise = Promise.resolve(read())
-    } catch (error) {
-      promise = Promise.reject(error)
+    const entry = { readScope, attempt: null, replacement: null }
+    // Start ordinary requests synchronously. An eligible replacement waits
+    // only for the existing Axios replay, not for an earlier HTTP result.
+    const invoke = () => {
+      try {
+        return Promise.resolve(read(share ? config => observeAttempt(entry, config) : undefined))
+      } catch (error) {
+        return Promise.reject(error)
+      }
     }
+    const candidate = share ? replacements.get(key) : null
+    const promise = candidate
+      ? candidate.promise.then(confirmed => {
+        if (!isCurrent()) return undefined
+        if (!confirmed) return invoke()
+        return candidate.entry.promise
+      })
+      : invoke()
+    entry.promise = promise
     if (share && generation === captured) {
-      pending.set(key, promise)
+      pending.set(key, entry)
       const release = () => {
-        if (generation === captured && pending.get(key) === promise) pending.delete(key)
+        // Identity checks matter here even when an old request settles after
+        // a new generation has installed another pending read.
+        if (pending.get(key) === entry) pending.delete(key)
+        if (replacements.get(key)?.entry === entry) replacements.delete(key)
+        entry.replacement?.resolve(false)
       }
       promise.then(release, release)
     }

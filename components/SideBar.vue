@@ -196,7 +196,7 @@ watch(paletteItems, items => {
 const loadSidebarCapabilities = async () => {
   const ticket = displayReads.request(
     { kind: 'capabilities', timeout: 15000 },
-    () => processService.getCapabilities({ timeout: 15000 }),
+    observeAttempt => processService.getCapabilities({ timeout: 15000, observeAttempt }),
   )
   try {
     const caps = await ticket.promise

@@ -32,6 +32,50 @@ for (const engine of [chromium, firefox]) describe(engine.name() + ' managed Aut
   const mount = (t, screen, options) => mountManagedLink(t, browser, bundle, screen, options)
 
   for (const screen of ['settings', 'wizard']) {
+    test(screen + ': display status 401 replays once after renewal, without a replacement GET', { timeout: 30_000 }, async t => {
+      let reads = 0
+      let renewals = 0
+      const ui = await mount(t, screen, {
+        enabled: false, prepare: false,
+        intercept: key => {
+          if (key === 'GET status' && ++reads === 1) return expired
+          if (key === 'POST /api/auth/refresh') return { json: {
+            access_token: 'renewed-' + ++renewals, refresh_token: 'next-refresh',
+          } }
+        },
+      })
+      const ready = screen === 'settings'
+        ? ui.page.getByLabel(/^Authentication mode/)
+        : ui.page.getByText('Authelia bootstrap complete')
+      await ready.waitFor()
+      await ui.page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      assert.equal(ui.state.refreshes, 1)
+      assert.deepEqual(ui.state.requests.filter(r => r.key === 'GET status').map(r => r.authorization),
+        ['Bearer first', 'Bearer renewed-1'])
+      assert.deepEqual(ui.state.writes, [])
+    })
+
+    test(screen + ': consecutive display status denials stop after the single replay', { timeout: 30_000 }, async t => {
+      let renewals = 0
+      const ui = await mount(t, screen, {
+        enabled: false, prepare: false,
+        intercept: key => {
+          if (key === 'GET status' && renewals < 3) return expired
+          if (key === 'POST /api/auth/refresh') return { json: {
+            access_token: 'renewed-' + ++renewals, refresh_token: 'next-refresh',
+          } }
+        },
+      })
+      // A test fixture that keeps rotating tokens must not hide an infinite loop.
+      await ui.page.waitForFunction(() => !document.body.innerText.includes(
+        location.pathname === '/wizard' ? 'Loading integration status…' : 'Loading provider settings…'))
+      await ui.page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      assert.equal(ui.state.refreshes, 1)
+      assert.deepEqual(ui.state.requests.filter(r => r.key === 'GET status').map(r => r.authorization),
+        ['Bearer first', 'Bearer renewed-1'])
+      assert.deepEqual(ui.state.writes, [])
+    })
+
     test(screen + ': review and cancel are read-only; double submit links once in route order', { timeout: 60_000 }, async t => {
       const ui = await mount(t, screen)
       await reviewPlan(ui)

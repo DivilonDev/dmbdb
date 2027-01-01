@@ -292,6 +292,7 @@ import ManagedLinkReview from '~/components/ManagedLinkReview.vue'
 import { useManagedLink } from '~/composables/useManagedLink.js'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useDisplayReads } from '~/composables/useDisplayReads.js'
+import { displayReadAxiosConfig } from '~/helper/displayReadAxios.js'
 import { authRepository } from '@/services/auth'
 import { useAuthStore } from '@/stores/auth'
 import {
@@ -321,6 +322,7 @@ let displayMounted = false
 let displayLoadSerial = 0
 let loadPending = false
 let displayLoadPending = false
+let displayStatusPending = false
 const displayReads = useDisplayReads({
   onSessionChange: ({ canRead }) => {
     // Managed linking has its own identity/readback guard. Never start or
@@ -330,6 +332,7 @@ const displayReads = useDisplayReads({
     displayLoadSerial += 1
     loadPending = false
     displayLoadPending = false
+    displayStatusPending = false
     if (restartDisplay) managedAutheliaStatus.value = null
     loading.value = false
     if (restartDisplay && canRead && displayMounted && !busy.value) void load({ display: true })
@@ -472,17 +475,21 @@ const applySelectedPreset = () => {
 
 const loadManagedAuthelia = async ({ display, ticketCurrent }) => {
   managedAutheliaStatus.value = null
+  displayStatusPending = false
   if (!props.managedAutheliaSupported) return ticketCurrent
   const ticket = displayReads.request(
     { kind: 'authelia-status', timeout: axios.defaults?.timeout ?? 0, fresh: !display },
-    () => axios.get('/api/integrations/authelia/status').then(response => response.data),
+    observeAttempt => axios.get('/api/integrations/authelia/status', displayReadAxiosConfig(axios, observeAttempt)).then(response => response.data),
   )
   const isCurrent = () => ticketCurrent() && ticket.isCurrent()
+  displayStatusPending = display
   try {
     const data = await ticket.promise
     if (isCurrent()) managedAutheliaStatus.value = data
   } catch (error) {
     if (isCurrent()) console.warn('Managed Authelia status is unavailable:', error)
+  } finally {
+    if (isCurrent()) displayStatusPending = false
   }
   return isCurrent
 }
@@ -628,6 +635,11 @@ const save = async () => {
     busy.value = false
   }
 }
+
+// The parent may preserve this hidden instance only for its own pending
+// display status read, never an active save, linking plan or stale receipt.
+defineExpose({ canRetainDisplayStatus: () => displayStatusPending && loadPending && displayLoadPending
+  && loading.value && !busy.value && !linkFlow.plan && !linkFlow.needsRefresh })
 
 onMounted(() => {
   displayMounted = true

@@ -62,7 +62,7 @@ export const issuer = 'https://auth.example.com'
 const callback = origin + '/api/auth/oidc/callback'
 const documentHtml = '<!doctype html><html><body><div id="app"></div><script type="module" src="/fixture.js"></script></body></html>'
 
-export async function mountManagedLink(t, browser, bundle, screen, { enabled = true } = {}) {
+export async function mountManagedLink(t, browser, bundle, screen, { enabled = true, prepare = true, intercept = null } = {}) {
   const page = await browser.newPage({ serviceWorkers: 'block' })
   const errors = []
   t.after(async () => {
@@ -73,7 +73,7 @@ export async function mountManagedLink(t, browser, bundle, screen, { enabled = t
   page.on('pageerror', error => errors.push(error.message))
   await page.addInitScript(() => { globalThis.defineNuxtPlugin = plugin => plugin })
   const state = {
-    reads: [], writes: [], refreshes: 0,
+    reads: [], writes: [], refreshes: 0, requests: [], intercept,
     provider: { mode: 'local', oidc: { enabled: false } },
     status: {
       managed: { enabled: true, configured: true, public_url: issuer, cookie_domain: 'example.com', port: 9091, clients: [] },
@@ -104,6 +104,7 @@ export async function mountManagedLink(t, browser, bundle, screen, { enabled = t
     const method = request.method()
     const body = request.postDataJSON()
     const key = method + ' ' + path
+    state.requests.push({ key, authorization: request.headers().authorization })
     if (method === 'GET') state.reads.push(path)
     else if (key === 'POST /api/auth/refresh') state.refreshes++
     else if (key !== 'POST /api/auth/verify') {
@@ -153,6 +154,7 @@ export async function mountManagedLink(t, browser, bundle, screen, { enabled = t
     }
   })
   await page.goto(origin + '/' + screen)
+  if (!prepare) return { state, page }
   if (screen === 'wizard') await page.getByRole('button', { name: 'Open setup & integrations' }).click()
   else await page.getByLabel(/^Authentication mode/).selectOption('hybrid')
   const choice = page.getByRole('combobox', { name: 'Route handling', exact: true })

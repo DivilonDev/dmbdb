@@ -1,4 +1,5 @@
 import axios from "axios";
+import { displayReadAxiosConfig } from '../helper/displayReadAxios.js'
 import { extractRestartInfo } from "~/helper/restartInfo.js";
 import { exclusiveAction } from '~/helper/serviceActionGuard.js'
 
@@ -155,8 +156,8 @@ export const processRepository = () => ({
     )
     return data
   },
-  async getCapabilities({ timeout = 15000 } = {}) {
-    const { data } = await axios.get('/api/process/capabilities', { timeout })
+  async getCapabilities({ timeout = 15000, observeAttempt } = {}) {
+    const { data } = await axios.get('/api/process/capabilities', displayReadAxiosConfig(axios, observeAttempt, { timeout }))
     return data
   },
   async getStartupStatus({ signal } = {}) {

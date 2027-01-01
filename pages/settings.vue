@@ -12,6 +12,7 @@ import { useAuthStore } from "~/stores/auth.js";
 import { useOnboardingStore } from "~/stores/onboarding.js";
 import useService from '~/services/useService.js'
 import { useDisplayReads } from '~/composables/useDisplayReads.js'
+import { nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { useUiStore } from '~/stores/ui.js'
 import { useProjectUpdateNoticesStore } from '~/stores/projectUpdateNotices.js'
@@ -55,14 +56,33 @@ const onboardingStore = useOnboardingStore()
 import axios from "axios";
 const { configService, processService } = useService()
 let displayMounted = false
+let displaySessionSerial = 0
+const clearProviderSupport = () => {
+  authOidcSupported.value = false
+  authHybridSupported.value = false
+  managedAutheliaSupported.value = false
+}
 const displayReads = useDisplayReads({
-  onSessionChange: ({ canRead }) => {
+  onSessionChange: ({ canRead, replayFor }) => {
+    selectedProtectionService.value = null
+    const serial = ++displaySessionSerial
     settingsCapabilities.value = null
     authCapabilitiesLoaded.value = false
-    authOidcSupported.value = false
-    authHybridSupported.value = false
-    managedAutheliaSupported.value = false
-    if (canRead && displayMounted) void loadAuthCapabilities()
+    // A real status replay can finish before the parent's capability reload.
+    // Keep only that pending panel instance, hidden and inert, so a remount
+    // cannot manufacture another status GET. For all other invalidations,
+    // discard it; a failed/obsolete proof never makes its old UI actionable.
+    const replay = canRead && authOidcSupported.value && authProviderPanel.value?.canRetainDisplayStatus?.()
+      ? replayFor?.({ kind: 'authelia-status', timeout: axios.defaults?.timeout ?? 0 })
+      : null
+    const retention = replay ? replay.then(async confirmed => {
+      if (!confirmed && serial === displaySessionSerial) {
+        clearProviderSupport()
+        await nextTick()
+      }
+    }) : null
+    if (!retention) clearProviderSupport()
+    if (canRead && displayMounted) void loadAuthCapabilities(retention)
   },
 })
 const uiStore = useUiStore()
@@ -84,12 +104,14 @@ const utilityGlobalConfig = ref({})
 const selectedProtectionService = ref(null)
 const openSettingsUtility = (tool) => {
   if (tool?.id === 'library-protection') {
+    if (!authCapabilitiesLoaded.value || settingsCapabilities.value?.media_library_protection !== true) return
     selectedProtectionService.value = tool
     return
   }
   const destination = settingsUtilityHref(tool)
   if (destination) router.push(destination)
 }
+const authProviderPanel = ref(null)
 const authCapabilitiesLoaded = ref(false)
 const authOidcSupported = ref(false)
 const authHybridSupported = ref(false)
@@ -104,10 +126,10 @@ const goToOnboarding = async () => {
   }
 }
 
-const loadAuthCapabilities = async () => {
+const loadAuthCapabilities = async (retention = null) => {
   const ticket = displayReads.request(
     { kind: 'capabilities', timeout: 15000 },
-    () => processService.getCapabilities({ timeout: 15000 }),
+    observeAttempt => processService.getCapabilities({ timeout: 15000, observeAttempt }),
   )
   let capabilities = {}
   try {
@@ -116,6 +138,7 @@ const loadAuthCapabilities = async () => {
     if (!ticket.isCurrent()) return
     console.warn('Authentication capability detection failed:', error)
   }
+  if (retention) await retention
   if (!ticket.isCurrent()) return
   settingsCapabilities.value = capabilities
   const support = authCapabilitySupport(capabilities)
@@ -566,11 +589,11 @@ onMounted(() => {
   <main class="dumb-page settings-page relative min-h-full flex flex-col gap-7 px-4 py-4 md:px-8 pb-16">
     <InfoBar />
     <MediaProtectionPanel
-      v-if="selectedProtectionService"
+      v-if="selectedProtectionService && authCapabilitiesLoaded && settingsCapabilities?.media_library_protection === true"
       :key="selectedProtectionService.processName"
       :process-name="selectedProtectionService.processName"
       :service-key="selectedProtectionService.serviceKey"
-      :plex-settings-supported="settingsCapabilities.plex_library_settings === true"
+      :plex-settings-supported="settingsCapabilities?.plex_library_settings === true"
       @close="selectedProtectionService = null"
     />
 
@@ -894,11 +917,14 @@ onMounted(() => {
 
         <AuthProviderSettings
           v-if="authOidcSupported"
+          ref="authProviderPanel"
+          v-show="authCapabilitiesLoaded"
+          :inert="authCapabilitiesLoaded ? undefined : ''"
           :hybrid-supported="authHybridSupported"
           :managed-authelia-supported="managedAutheliaSupported"
         />
         <div
-          v-else-if="authCapabilitiesLoaded"
+          v-if="authCapabilitiesLoaded && !authOidcSupported"
           class="rounded-lg border border-slate-700 bg-slate-800 p-4 text-sm text-slate-300 dumb-panel"
         >
           <p class="font-semibold text-slate-100">Single sign-on is unavailable on this DUMB backend</p>
@@ -909,7 +935,7 @@ onMounted(() => {
           </p>
         </div>
         <div
-          v-else
+          v-else-if="!authCapabilitiesLoaded"
           class="rounded-lg border border-slate-700 bg-slate-800 p-4 text-sm text-slate-400 dumb-panel"
         >
           Checking single sign-on support…

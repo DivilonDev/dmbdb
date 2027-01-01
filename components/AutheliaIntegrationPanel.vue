@@ -766,6 +766,7 @@ import axios from 'axios'
 import ManagedLinkReview from '~/components/ManagedLinkReview.vue'
 import { useManagedLink } from '~/composables/useManagedLink.js'
 import { useDisplayReads } from '~/composables/useDisplayReads.js'
+import { displayReadAxiosConfig } from '~/helper/displayReadAxios.js'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 
 const props = defineProps({
@@ -1054,7 +1055,7 @@ const loadTpaDomains = async ({ display = true, parentCurrent = () => true } = {
   }
   const ticket = displayReads.request(
     { kind: 'tpa-domains', timeout: axios.defaults?.timeout ?? 0, fresh: !display },
-    () => axios.get('/api/integrations/authelia/tpa-domains').then(response => response.data),
+    observeAttempt => axios.get('/api/integrations/authelia/tpa-domains', displayReadAxiosConfig(axios, observeAttempt)).then(response => response.data),
   )
   const isCurrent = () => parentCurrent() && ticket.isCurrent()
   domainsLoadPending = true
@@ -1114,7 +1115,7 @@ const load = async ({ display = false } = {}) => {
   displayDomainsPending = false
   const ticket = displayReads.request(
     { kind: 'authelia-status', timeout: axios.defaults?.timeout ?? 0, fresh: !display },
-    () => axios.get('/api/integrations/authelia/status').then(response => response.data),
+    observeAttempt => axios.get('/api/integrations/authelia/status', displayReadAxiosConfig(axios, observeAttempt)).then(response => response.data),
   )
   statusLoadPending = true
   displayStatusPending = display
