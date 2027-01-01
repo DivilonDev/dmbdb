@@ -631,7 +631,11 @@ test('post-write domain discovery applies a verified replay without repeating th
   await apply()
   await page.getByText(/ForwardAuth middleware is ready/).waitFor()
   await expand()
-  await page.waitForFunction(() => document.body.textContent.includes('renewed.example.org'))
+  const domain = page.locator('details').first().getByRole('combobox', { name: 'TPA root FQDN', exact: true })
+  const renewed = domain.locator('option[value="new"]')
+  await renewed.waitFor({ state: 'attached' })
+  assert.equal((await renewed.textContent()).trim(), 'renewed.example.org (default)')
+  assert.equal(await domain.inputValue(), 'new')
   assert.equal(reads, 2)
   assert.equal(state.refreshes, 1)
   assert.deepEqual(state.writes, ['forward-auth'])
@@ -689,7 +693,10 @@ test('late domain replay cannot apply a previous account’s wizard data', async
   }
   await (await response).finished()
   await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
-  assert.equal(await page.evaluate(() => document.body.textContent.includes('previous.example.org')), false)
+  const staleDomain = await page.locator('select option').evaluateAll(options => options.some(option =>
+    option.value === 'previous' || option.textContent.trim() === 'previous.example.org (default)'
+  ))
+  assert.equal(staleDomain, false)
   assert.equal(await page.getByText(/ForwardAuth middleware is ready/).count(), 0)
   assert.deepEqual(state.writes, ['forward-auth'])
 })
