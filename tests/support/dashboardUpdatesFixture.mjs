@@ -32,12 +32,18 @@ const state = Vue.reactive({ processes:rows(), calls:[], toasts:[], mode:'idle',
  auth:{isAuthEnabled:false,isAuthenticated:true,authMode:'local',user:{username:'first'},...globalThis.dashboardAuth}, token:'first-token' })
 const states = new Map()
 let releaseStatus = null
+let releaseInventory = null
+let releaseCapabilities = null
 const authService = { getAccessToken: () => state.token }
 const processStore = {
  get processesLoaded(){return globalThis.dashboardProcessesLoaded === true},
  get enabledProcesses(){return state.processes.filter(x=>x.config.enabled)},
  get getProcessesList(){return state.processes},
- async getProcesses(){state.calls.push({kind:'inventory'})},
+ async getProcesses(){
+  state.calls.push({kind:'inventory'})
+  if(state.holdInventory){state.holdInventory=false;await new Promise((resolve,reject)=>{releaseInventory={resolve,reject}})}
+  if(state.failInventory){state.failInventory=false;throw new Error('fixture inventory unavailable')}
+ },
 }
 const preflight = name => {
  const activity = state.mode==='busy'?'busy':state.mode==='unknown'?'unknown':'idle'
@@ -45,7 +51,11 @@ const preflight = name => {
  media_servers:[{key:'plex',process_name:name==='Provider A'?'Plex A':'Plex B',running:true,activity:{state:activity,active_sessions:activity==='busy'?1:0}}]}
 }
 const service = {
- async getCapabilities(){return {dashboard_bulk_updates:true,media_library_protection:true,...globalThis.dashboardCapabilities}},
+ async getCapabilities(){
+  state.calls.push({kind:'capabilities'})
+  if(globalThis.dashboardHoldCapabilities){globalThis.dashboardHoldCapabilities=false;await new Promise(resolve=>{releaseCapabilities=resolve})}
+  return {dashboard_bulk_updates:true,media_library_protection:true,...globalThis.dashboardCapabilities}
+ },
  async getMediaProtectionPreflight(name,action){
   state.calls.push({kind:'preflight',name,action})
   if(state.nextLiveOffer){
@@ -74,7 +84,7 @@ globalThis.dashboardProtectionHttpPost = async (url,payload) => {
  return {data:await installResult(payload.process_name,payload.allow_override,payload.target??null,payload.protection_override??null)}
 }
 service.runUpdateInstall=processRepository().runUpdateInstall
-globalThis.dashboardProtectionBackend={processService:service,configService:{}}
+globalThis.dashboardProtectionBackend={processService:service,configService:{async getServiceUiStatus(options){state.calls.push({kind:'metadata',options});return {}}}}
 globalThis.dashboardProtectionAuth=state.auth
 globalThis.dashboardProtectionAuthService=authService
 Object.assign(globalThis,{
@@ -90,6 +100,10 @@ app.component('ServiceCard',{props:['process'],emits:['install-update'],setup:(p
 app.mount('#app')
 window.dashboardProtectionFixture={
  ready:true,snapshot:()=>JSON.parse(JSON.stringify({calls:state.calls,toasts:state.toasts,rows:states.get('dashboardUpdateRows')?.value,progress:states.get('dashboardUpdateProgress')?.value})),
+ holdInventory:()=>{state.holdInventory=true},
+ failInventory:()=>{state.failInventory=true},
+ releaseInventory:()=>{releaseInventory?.resolve();releaseInventory=null},
+ releaseCapabilities:()=>{releaseCapabilities?.();releaseCapabilities=null},
  setOffers:offers=>{state.offers=offers},
  setLiveOffer:(name,offer)=>{state.processes.find(row=>row.process_name===name).update_status=offer},
  changeOnPreflight:offer=>{state.nextLiveOffer=offer},

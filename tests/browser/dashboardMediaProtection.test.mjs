@@ -409,3 +409,91 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
     } finally { await browser.close() }
   })
 }
+
+test('chromium: hidden update inventory has no periodic reads and resumes once', { timeout: 30000 }, async () => {
+  const browser = await chromium.launch({ headless: true })
+  try {
+    const page = await browser.newPage()
+    await page.addInitScript(() => {
+      let visible = false
+      Object.defineProperty(document, 'visibilityState', { get: () => visible ? 'visible' : 'hidden' })
+      window.dashboardCapabilities = { infinidysk_v2_embedded_ui_adapter: true, infinidysk_v2_embedded_ui_protocol: 1 }
+      window.dashboardHoldCapabilities = true
+      const intervals = new Map()
+      let next = -1
+      const schedule = window.setInterval.bind(window)
+      const cancel = window.clearInterval.bind(window)
+      window.setInterval = (callback, ms, ...args) => {
+        if (ms !== 60_000) return schedule(callback, ms, ...args)
+        intervals.set(next, callback)
+        return next--
+      }
+      window.clearInterval = id => id < 0 ? intervals.delete(id) : cancel(id)
+      window.inventoryTest = {
+        visible: value => { visible = value; document.dispatchEvent(new Event('visibilitychange')) },
+        tick: () => [...intervals.values()].forEach(callback => callback()),
+        timers: () => intervals.size,
+      }
+    })
+    await page.goto(fixture.origin)
+    await page.waitForFunction(() => window.dashboardProtectionFixture?.ready)
+    const counts = () => page.evaluate(() => {
+      const calls = dashboardProtectionFixture.snapshot().calls
+      return { inventory: calls.filter(c => c.kind === 'inventory').length,
+        metadata: calls.filter(c => c.kind === 'metadata').length,
+        checks: calls.filter(c => c.kind === 'check').length,
+        installs: calls.filter(c => c.kind === 'install').length,
+        timers: inventoryTest.timers() }
+    })
+    const waitReads = n => page.waitForFunction(expected =>
+      dashboardProtectionFixture.snapshot().calls.filter(c => c.kind === 'inventory').length === expected, n)
+    await page.evaluate(() => dashboardProtectionFixture.releaseCapabilities())
+    await waitReads(1)
+    await page.evaluate(() => { for(let i=0;i<4;i++) inventoryTest.tick() })
+    assert.deepEqual(await counts(), { inventory: 1, metadata: 1, checks: 0, installs: 0, timers: 0 })
+    await page.evaluate(() => {
+      dashboardProtectionFixture.holdInventory()
+      inventoryTest.visible(true)
+      inventoryTest.visible(true)
+      inventoryTest.tick()
+      inventoryTest.visible(false)
+      inventoryTest.visible(true)
+    })
+    assert.deepEqual(await counts(), { inventory: 2, metadata: 1, checks: 0, installs: 0, timers: 1 })
+    await page.evaluate(() => dashboardProtectionFixture.releaseInventory())
+    await page.waitForFunction(() => !document.querySelector('.dashboard-action--updates')?.disabled)
+    await page.evaluate(() => { dashboardProtectionFixture.failInventory(); inventoryTest.tick() })
+    await page.waitForFunction(() => dashboardProtectionFixture.snapshot().toasts.some(t => t.title === 'Updates unavailable'))
+    await page.evaluate(() => inventoryTest.tick())
+    await waitReads(4)
+    await page.evaluate(() => inventoryTest.visible(false))
+    await page.getByRole('button', { name: /Updates/ }).first().click()
+    await page.getByRole('button', { name: 'Check all' }).click()
+    await page.waitForFunction(() => dashboardProtectionFixture.snapshot().calls.filter(c => c.kind === 'check').length === 2)
+    assert.deepEqual(await counts(), { inventory: 4, metadata: 1, checks: 2, installs: 0, timers: 0 })
+    await page.keyboard.press('Escape')
+
+    // An account switch still initializes the new session, even while hidden.
+    // Releasing the old read must neither publish stale rows nor block recovery.
+    await page.evaluate(() => {
+      dashboardProtectionFixture.holdInventory()
+      inventoryTest.visible(true)
+      inventoryTest.visible(false)
+      dashboardProtectionFixture.setAuth()
+    })
+    await waitReads(6)
+    await page.evaluate(() => dashboardProtectionFixture.releaseInventory())
+    assert.deepEqual(await counts(), { inventory: 6, metadata: 2, checks: 2, installs: 0, timers: 0 })
+    await page.evaluate(() => inventoryTest.visible(true))
+    await waitReads(7)
+    await page.evaluate(() => {
+      localStorage.setItem('dumb.minimalMode', 'true')
+      window.dispatchEvent(new StorageEvent('storage', { key: 'dumb.minimalMode', newValue: 'true', storageArea: localStorage }))
+    })
+    await page.locator('.dashboard-page--minimal').waitFor()
+    await page.evaluate(() => { inventoryTest.tick(); inventoryTest.visible(false); inventoryTest.visible(true); inventoryTest.tick() })
+    assert.deepEqual(await counts(), { inventory: 7, metadata: 2, checks: 2, installs: 0, timers: 0 })
+    await page.evaluate(() => { dashboardProtectionFixture.unmount(); inventoryTest.visible(false); inventoryTest.visible(true); inventoryTest.tick() })
+    assert.deepEqual(await counts(), { inventory: 7, metadata: 2, checks: 2, installs: 0, timers: 0 })
+  } finally { await browser.close() }
+})

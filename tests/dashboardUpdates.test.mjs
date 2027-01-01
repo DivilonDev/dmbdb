@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 
 import {
   checkedDashboardOffer,
+  createDashboardInventoryPolling,
   dashboardUpdateFeedback,
   createDashboardUpdateRows,
   dashboardInventoryIdentity,
@@ -508,4 +509,77 @@ test('a deferred target is not inherited by a changed source when the backend om
   const changed = reconcileDashboardUpdateRows([{ ...service, config: { ...service.config, branch: 'custom' }, update_status: { status: 'protection_required' } }], previous)
   assert.equal(changed[0].update_status.available_version, undefined)
   assert.deepEqual(dashboardInstallableNames(changed), [])
+})
+
+const inventoryPollingFixture = (visibilityState = 'visible') => {
+  const document = { visibilityState }
+  const intervals = new Map()
+  let sequence = 0
+  let enabled = false
+  let busy = false
+  let reads = 0
+  const polling = createDashboardInventoryPolling({
+    document,
+    enabled: () => enabled,
+    canRefresh: () => !busy,
+    refresh: () => { reads++; busy = true },
+    schedule: (callback, ms) => {
+      assert.equal(ms, 60_000)
+      intervals.set(++sequence, callback)
+      return sequence
+    },
+    cancel: id => intervals.delete(id),
+  })
+  return {
+    ...polling,
+    show: state => { document.visibilityState = state; polling.onVisibilityChange() },
+    eligible: value => { enabled = value; polling.sync() },
+    busy: value => { busy = value },
+    tick: () => [...intervals.values()].forEach(callback => callback()),
+    snapshot: () => ({ reads, timers: intervals.size }),
+  }
+}
+
+test('hidden dashboard inventory skips recurring reads, resumes once and keeps one minute cadence', () => {
+  const fixture = inventoryPollingFixture('hidden')
+  fixture.eligible(true)
+  for (let i = 0; i < 4; i++) fixture.tick()
+  assert.deepEqual(fixture.snapshot(), { reads: 0, timers: 0 })
+  fixture.show('visible')
+  fixture.show('visible')
+  fixture.sync()
+  assert.deepEqual(fixture.snapshot(), { reads: 1, timers: 1 })
+  fixture.tick()
+  assert.deepEqual(fixture.snapshot(), { reads: 1, timers: 1 })
+  fixture.busy(false)
+  fixture.tick()
+  assert.deepEqual(fixture.snapshot(), { reads: 2, timers: 1 })
+  fixture.show('hidden')
+  fixture.busy(false)
+  fixture.tick()
+  assert.deepEqual(fixture.snapshot(), { reads: 2, timers: 0 })
+  fixture.stop()
+})
+
+test('dashboard inventory waits for eligibility and skips a busy resume without replaying it', () => {
+  const fixture = inventoryPollingFixture()
+  fixture.show('hidden')
+  fixture.show('visible')
+  assert.deepEqual(fixture.snapshot(), { reads: 0, timers: 0 })
+  fixture.busy(true)
+  fixture.eligible(true)
+  fixture.show('hidden')
+  fixture.show('visible')
+  assert.deepEqual(fixture.snapshot(), { reads: 0, timers: 1 })
+  fixture.busy(false)
+  fixture.tick()
+  assert.deepEqual(fixture.snapshot(), { reads: 1, timers: 1 })
+  fixture.busy(false)
+  fixture.eligible(false)
+  fixture.tick()
+  assert.deepEqual(fixture.snapshot(), { reads: 1, timers: 0 })
+  fixture.eligible(true)
+  fixture.stop()
+  fixture.tick()
+  assert.deepEqual(fixture.snapshot(), { reads: 1, timers: 0 })
 })
