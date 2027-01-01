@@ -255,3 +255,9 @@ and browser CI passed. Live account verification and deployment remain separate.
   live service checks are separate. WSL is stopped; backup consistency is
   unknown, so do not start the stack until the runtime owner verifies the
   recovery point and coordinates the operation.
+
+## Fork integration request — 2027-01-01 (in progress)
+
+- David requested advancing work in the own forks while upstream review is pending. This isolated branch integrates the already approved dashboard inventory polling contribution from upstream PR #364 and its focused local session-loading correction, preserving the fork-specific external Arr contracts.
+- Scope: recurring inventory reads pause when hidden, resume without overlap, and clear current-session controls independently of obsolete requests. Existing explicit actions, setup and deployment remain unchanged.
+- Base: own dev 2b976509f69442e97974fcd23c66b305252da5ca. Source commits 7fb9c20228929ee6d3b7aa2206f3c7ea95680920 and 8abbd2da9c7f8eab4cecfe1d2824e8844e75d9a7. Local integration only pending exact-tree verification; no upstream update or deployment.

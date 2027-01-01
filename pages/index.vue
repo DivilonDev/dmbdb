@@ -19,6 +19,7 @@ import {
 import { dashboardInventoryViewState } from '~/helper/dashboardStatus.js'
 import {
   checkedDashboardOffer,
+  createDashboardInventoryPolling,
   checkedOfferIdentity,
   matchesCheckedOffer,
   dashboardUpdateFeedback,
@@ -105,7 +106,9 @@ const installCacheAction = ref('')
 const installCacheCleanupScope = ref('legacy')
 const installCacheLimitGib = ref(25)
 const installCacheLimitDirty = ref(false)
-let dashboardUpdateRefreshTimer = null
+let dashboardUpdatePolling = null
+let dashboardInitialization = null
+const pendingInventoryRefreshes = new Map()
 const enabledProcesses = computed(() => {
   return orderServicesByPreference(
     processesStore.enabledProcesses || [],
@@ -369,6 +372,7 @@ const updateStatusClass = (row) => hasMajorUpdate(row.update_status) && row.oper
 const refreshDashboardUpdateInventory = async (refreshProcesses = false) => {
   if (!dashboardUpdatesSupported.value) return
   const context = dashboardAuthContext()
+  pendingInventoryRefreshes.set(context, (pendingInventoryRefreshes.get(context) || 0) + 1)
   updateInventoryLoading.value = true
   try {
     if (refreshProcesses) await processesStore.getProcesses()
@@ -382,10 +386,16 @@ const refreshDashboardUpdateInventory = async (refreshProcesses = false) => {
     const available = new Set(dashboardInstallableNames(dashboardUpdateRows.value))
     selectedUpdateNames.value = selectedUpdateNames.value.filter((name) => available.has(name))
   } catch (error) {
+    if (!dashboardPageActive || context !== dashboardAuthContext()) return
     console.error('Failed to load dashboard update inventory:', error)
     toast.error({ title: 'Updates unavailable', message: 'Could not load service update status.' })
   } finally {
-    updateInventoryLoading.value = false
+    const remaining = pendingInventoryRefreshes.get(context) - 1
+    if (remaining > 0) pendingInventoryRefreshes.set(context, remaining)
+    else pendingInventoryRefreshes.delete(context)
+    // An obsolete request remains part of the automatic no-overlap guard,
+    // but its lifetime must not disable the current account's controls.
+    if (context === dashboardAuthContext()) updateInventoryLoading.value = remaining > 0
   }
 }
 
@@ -417,6 +427,19 @@ const initializeDashboardUpdates = async () => {
   }
 }
 
+const initializeDashboardInventoryPolling = async () => {
+  const initialization = {}
+  dashboardInitialization = initialization
+  try {
+    await initializeDashboardUpdates()
+  } finally {
+    if (dashboardInitialization === initialization) {
+      dashboardInitialization = null
+      dashboardUpdatePolling?.sync()
+    }
+  }
+}
+
 const setDashboardUpdateResult = (processName, payload, operation = 'idle', error = '') => {
   dashboardUpdateRows.value = mergeDashboardUpdateResult(
     dashboardUpdateRows.value,
@@ -434,7 +457,7 @@ const openUpdatesPanel = () => { updatesPanelOpen.value = true }
 watch(updatesDialog, dialog => {
   if (!dialog || dialog.open) return
   dialog.showModal()
-  if (minimalMode.value && !backendCapabilities.value) void initializeDashboardUpdates()
+  if (minimalMode.value && !backendCapabilities.value) void initializeDashboardInventoryPolling()
   else void refreshDashboardUpdateInventory(false)
   void refreshInstallCacheStatus()
 }, { flush: 'post' })
@@ -709,6 +732,8 @@ const selectAllAvailableUpdates = () => {
 let dashboardSessionGeneration = 0
 const invalidateDashboardSession = () => {
   dashboardSessionGeneration++
+  updateInventoryLoading.value = false
+  dashboardUpdatePolling?.sync()
   checkedOffers.clear()
   closeDashboardProtectionDecision()
 }
@@ -786,6 +811,8 @@ const inspectDashboardProtection = async row => {
 watch(() => [
   authStore.isAuthEnabled, authStore.isAuthenticated, authStore.authMode, authStore.user,
 ], () => {
+  dashboardSessionGeneration++
+  updateInventoryLoading.value = false
   dashboardUpdateRunToken.value += 1
   checkedOffers.clear()
   closeDashboardProtectionDecision()
@@ -796,7 +823,8 @@ watch(() => [
   updateProgress.value = ''
   backendCapabilities.value = null
   serviceUiMetadata.value = null
-  if (!minimalMode.value && dashboardPageActive && (!authStore.isAuthEnabled || authStore.isAuthenticated)) initializeDashboardUpdates()
+  dashboardUpdatePolling?.sync()
+  if (!minimalMode.value && dashboardPageActive && (!authStore.isAuthEnabled || authStore.isAuthenticated)) initializeDashboardInventoryPolling()
 }, { deep: true })
 const revalidateOffers = () => {
   for (const [name, check] of checkedOffers) {
@@ -1045,22 +1073,27 @@ watch([geekModeEnabled, minimalMode], ([enabled, minimal]) => {
   else geekMetricsStore.stopPolling()
 }, { immediate: true })
 
+const dashboardInventoryPollingEnabled = () => dashboardPageActive && !minimalMode.value
+  && dashboardUpdatesSupported.value
+  && (!authStore.isAuthEnabled || (authStore.isAuthenticated && !!authService.getAccessToken()))
+
 const syncDashboardUpdatePolling = () => {
-  if (dashboardUpdateRefreshTimer) clearInterval(dashboardUpdateRefreshTimer)
-  dashboardUpdateRefreshTimer = null
+  dashboardUpdatePolling?.stop()
   if (minimalMode.value || !dashboardPageActive) return
-  initializeDashboardUpdates()
-  dashboardUpdateRefreshTimer = setInterval(() => {
-    if (dashboardUpdatesSupported.value && !dashboardUpdateBusy.value && !updateInventoryLoading.value) {
-      refreshDashboardUpdateInventory(true)
-    }
-  }, 60_000)
+  void initializeDashboardInventoryPolling()
 }
 
 watch(minimalMode, syncDashboardUpdatePolling)
 
 onMounted(() => {
   window.addEventListener('dumb:session-change', invalidateDashboardSession)
+  dashboardUpdatePolling = createDashboardInventoryPolling({
+    document,
+    enabled: dashboardInventoryPollingEnabled,
+    canRefresh: () => !dashboardInitialization && !dashboardUpdateBusy.value && !pendingInventoryRefreshes.size,
+    refresh: () => refreshDashboardUpdateInventory(true),
+  })
+  document.addEventListener('visibilitychange', dashboardUpdatePolling.onVisibilityChange)
   configStore.loadAutoRestartPolicy()
   uiStore.loadSidebarPreferences()
   syncDashboardUpdatePolling()
@@ -1072,8 +1105,9 @@ onUnmounted(() => {
   updatesPanelOpen.value = false
   closeDashboardProtectionDecision()
   geekMetricsStore.stopPolling()
-  if (dashboardUpdateRefreshTimer) clearInterval(dashboardUpdateRefreshTimer)
-  dashboardUpdateRefreshTimer = null
+  document.removeEventListener('visibilitychange', dashboardUpdatePolling.onVisibilityChange)
+  dashboardUpdatePolling.stop()
+  dashboardUpdatePolling = null
 })
 </script>
 
