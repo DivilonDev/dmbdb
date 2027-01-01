@@ -8,6 +8,9 @@ let reconnectAttempts = 0
 let isConnecting = false
 let shouldReconnect = true
 let authFailurePause = false
+let feedRequested = false
+let boundaryPending = false
+let boundaryFeedRequested = false
 
 const buildUrl = () => {
   const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws'
@@ -47,13 +50,33 @@ const isAuthCloseEvent = (event) => {
 export const useMetricsStore = defineStore('metrics', {
   state: () => ({
     latestSnapshot: null,
+    snapshotEpoch: 0,
     status: 'disconnected',
     error: null,
   }),
   actions: {
+    invalidateSnapshot({ resume = false, defer = false } = {}) {
+      this.snapshotEpoch++
+      this.latestSnapshot = null
+      // A feed's URL/session belongs to its original context. Replace only a
+      // previously requested feed, never start one from another page.
+      const requested = feedRequested || boundaryFeedRequested
+      if (requested) this.disconnect()
+      if (defer) {
+        boundaryPending = true
+        boundaryFeedRequested = requested
+      } else if (resume && requested) this.resume()
+    },
+    finishSnapshotBoundary({ resume = false } = {}) {
+      const requested = boundaryFeedRequested
+      boundaryPending = false
+      boundaryFeedRequested = false
+      if (resume && requested) this.resume()
+    },
     connect() {
-      if (!process.client) return
+      if (!process.client || boundaryPending) return
       if (!shouldReconnect) return
+      feedRequested = true
       if (authFailurePause) return
       if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) {
         return
@@ -65,6 +88,7 @@ export const useMetricsStore = defineStore('metrics', {
       this.error = null
       authFailurePause = false
 
+      const epoch = this.snapshotEpoch
       const ws = openFeed(buildUrl())
       socket = ws
 
@@ -78,7 +102,7 @@ export const useMetricsStore = defineStore('metrics', {
       })
 
       ws.addEventListener('message', (event) => {
-        if (socket !== ws) return
+        if (socket !== ws || this.snapshotEpoch !== epoch) return
         try {
           const payload = JSON.parse(event.data)
           // An open/close loop without data must still back off.
@@ -115,6 +139,7 @@ export const useMetricsStore = defineStore('metrics', {
         if (shouldReconnect) {
           if (isAuthCloseEvent(event)) {
             const refreshed = await refreshTokenForWebSocket()
+            if (this.snapshotEpoch !== epoch || !shouldReconnect) return
             if (refreshed) {
               reconnectAttempts = 0
               this.connect()
@@ -130,6 +155,8 @@ export const useMetricsStore = defineStore('metrics', {
       })
     },
     disconnect() {
+      feedRequested = false
+      boundaryFeedRequested = false
       shouldReconnect = false
       authFailurePause = false
       if (reconnectTimer) {
@@ -145,6 +172,10 @@ export const useMetricsStore = defineStore('metrics', {
       this.status = 'disconnected'
     },
     resume() {
+      if (boundaryPending) {
+        boundaryFeedRequested = true
+        return
+      }
       shouldReconnect = true
       authFailurePause = false
       reconnectAttempts = 0

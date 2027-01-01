@@ -34,7 +34,7 @@ const shims = {
   'services/useService.setup.js': "import { processRepository } from " + JSON.stringify(path.join(root, 'services/process.js')) + ";export default()=>{const repository=processRepository();return {processService:{...repository,getCapabilities(...args){globalThis.__setupRecoverySetupCapabilityProbes=(globalThis.__setupRecoverySetupCapabilityProbes||0)+1;return repository.getCapabilities(...args)}}}}",
   'stores/processes.js': "export const useProcessesStore=()=>({projectName:'DUMB',getProcesses:async()=>[]})",
   'stores/logs.js': "export const useLogsStore=()=>({getAllLogs:async()=>[]})",
-  'stores/metrics.js': "export const useMetricsStore=()=>({latestSnapshot:null})",
+  'stores/metrics.js': "import {reactive} from 'vue';const store=reactive({latestSnapshot:null,snapshotEpoch:0,invalidateSnapshot(){this.snapshotEpoch++;this.latestSnapshot=null},finishSnapshotBoundary(){},disconnect(){}});export const useMetricsStore=()=>store",
   'stores/status.js': "export const useStatusStore=()=>({resume(){}})",
   'stores/auth.js': "import {reactive} from 'vue';const auth=reactive({_initialized:true,isAuthEnabled:false,isAuthenticated:true,authMode:'local',user:null});export const useAuthStore=()=>auth",
   'stores/ui.js': "export const useUiStore=()=>({loadLogTimestampFormat(){},logTimestampFormat:'iso'})",

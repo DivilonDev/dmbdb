@@ -8,6 +8,8 @@ import { serviceBrandUrl, serviceSymbol, serviceSymbolColor } from '~/helper/ser
 import { serviceDisplayName } from '~/helper/cliDebridIdentity.js'
 import { useDashboardPreferences } from '~/composables/useDashboardPreferences.js'
 import { feedLabel } from '~/helper/stackStatus.js'
+import { inject } from 'vue'
+import { METRICS_SHARED_CONTEXT, selectedProcessMetrics, formatResidentMemory } from '~/helper/processMapMetrics.js'
 
 const processesStore = useProcessesStore()
 const statusStore = useStatusStore()
@@ -182,6 +184,14 @@ const selectedNode = computed(() => allMapNodes.value.find(
   (node) => node.processName === selectedProcessName.value
 ) || null)
 const selectedStatus = computed(() => selectedNode.value?.state || 'unknown')
+const sharedMetrics = inject(METRICS_SHARED_CONTEXT, null)
+const resourceMetrics = computed(() => selectedProcessMetrics({
+  inventory: services.value,
+  processName: selectedProcessName.value,
+  snapshot: sharedMetrics?.snapshot.value,
+  now: sharedMetrics?.clock.value,
+  minimal: minimalMode.value,
+}))
 const selectedLinks = computed(() => dependencyEdges.value.filter(
   (edge) => edge.source === selectedProcessName.value || edge.target === selectedProcessName.value
 ))
@@ -869,7 +879,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <aside id="map-inspector" tabindex="-1" class="service-inspector" aria-label="Selected service details" aria-live="polite" aria-atomic="true">
+      <aside id="map-inspector" tabindex="-1" class="service-inspector" aria-label="Selected service details">
         <p class="sr-only" role="status" aria-live="polite">{{ selectionAnnouncement }}</p>
         <template v-if="selectedNode">
           <div class="inspector-heading">
@@ -896,6 +906,10 @@ onBeforeUnmount(() => {
             <span class="material-symbols-rounded" aria-hidden="true">arrow_forward</span>
           </button>
           <p v-else class="inspector-description">This dependency is not part of the current service inventory.</p>
+          <div v-if="resourceMetrics" class="inspector-metrics inspector-resource-metrics" role="group" aria-label="Selected service resource usage" aria-live="off">
+            <div v-if="resourceMetrics.cpu !== null"><strong>{{ resourceMetrics.cpu.toFixed(1) }}%</strong><span>CPU</span></div>
+            <div v-if="resourceMetrics.rss !== null"><strong>{{ formatResidentMemory(resourceMetrics.rss) }}</strong><span>Memory RSS</span></div>
+          </div>
           <div v-if="graph" class="inspector-metrics">
             <div><strong>{{ selectedLinks.length }}</strong><span>Visible links</span></div>
             <div><strong>{{ relatedCount }}</strong><span>Related services</span></div>

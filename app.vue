@@ -1,5 +1,6 @@
 <script setup>
 import { provide } from 'vue'
+import { METRICS_SHARED_CONTEXT } from '~/helper/processMapMetrics.js'
 import { useLocalStorage } from '@vueuse/core'
 import { useProcessesStore } from "~/stores/processes.js";
 import { useMetricsStore } from "~/stores/metrics.js";
@@ -57,6 +58,7 @@ let startupRequestFinished = Promise.resolve()
 let startupRecheckTask = null
 let startupFreshnessTimer = null
 const startupProofNow = ref(Date.now())
+provide(METRICS_SHARED_CONTEXT, { clock: startupProofNow, snapshot: computed(() => metricsStore.latestSnapshot) })
 const startupContext = () => ['/login', '/setup'].includes(route.path) ? null : authStore.isAuthEnabled
   ? authStore.isAuthenticated ? 'account:' + (authStore.authMode || 'local') + ':' + (authStore.user?.username || '') : null : 'shared'
 const startupHistorySupported = computed(() => startupCapabilities.value?.startup_history_preferences === true && startupCapabilities.value.startup_history_preferences_protocol === 1)
@@ -237,6 +239,7 @@ provide(STARTUP_READINESS_ACTIONS, {
 })
 
 watch(startupContext, () => {
+  invalidateMetricsContext()
   startupEpoch++
   startupRequest?.abort()
   startupRequest = null
@@ -264,16 +267,28 @@ const resumeMetricsPolling = () => queueMicrotask(refreshMetricsSnapshot)
 let metricsPending = false
 const metricsAllowed = computed(() => !minimalMode.value && !['/login', '/setup'].includes(route.path)
   && (!authStore.isAuthEnabled || authStore.isAuthenticated) && !backupActivity.value.authorizationRejected)
-const needsMetricsPoll = () => startupStatusMounted && !minimalMode.value && metricsAllowed.value && document.visibilityState !== 'hidden'
+let metricsBoundaryTimer = null
+const invalidateMetricsContext = () => {
+  if (metricsBoundaryTimer !== null) return
+  // Reject in-flight data immediately. Token rotation and the account watcher
+  // may fire in the same turn; resume the prior feed only after both settle.
+  metricsStore.invalidateSnapshot({ defer: true })
+  metricsBoundaryTimer = setTimeout(() => {
+    metricsBoundaryTimer = null
+    metricsStore.finishSnapshotBoundary({ resume: startupStatusMounted && metricsAllowed.value })
+  }, 0)
+}
+const needsMetricsPoll = () => metricsBoundaryTimer === null && startupStatusMounted && !minimalMode.value && metricsAllowed.value && document.visibilityState !== 'hidden'
   && metricsStore.status !== 'connected' && metricsStore.status !== 'connecting'
 
 const refreshMetricsSnapshot = async () => {
   if (metricsPending || !needsMetricsPoll()) return
   metricsPending = true
   const previous = metricsStore.latestSnapshot
+  const epoch = metricsStore.snapshotEpoch
   try {
     const response = await axios.get('/api/metrics', { timeout: metricsPollMs })
-    if (response?.data && needsMetricsPoll() && metricsStore.latestSnapshot === previous) {
+    if (response?.data && needsMetricsPoll() && metricsStore.latestSnapshot === previous && metricsStore.snapshotEpoch === epoch) {
       metricsStore.latestSnapshot = response.data
     }
   } catch (err) {
@@ -285,11 +300,15 @@ const refreshMetricsSnapshot = async () => {
 
 
 watch(metricsAllowed, allowed => {
+  if (!allowed) invalidateMetricsContext()
+}, { flush: 'sync' })
+watch(metricsAllowed, allowed => {
   if (allowed && startupStatusMounted) resumeMetricsPolling()
 })
 
 onMounted(async () => {
   startupStatusMounted = true
+  window.addEventListener('dumb:session-change', invalidateMetricsContext)
   watch(minimalMode, enabled => {
     const appDataAllowed = !['/login', '/setup'].includes(route.path)
       && (!authStore.isAuthEnabled || authStore.isAuthenticated)
@@ -379,6 +398,12 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   startupStatusMounted = false
+  window.removeEventListener('dumb:session-change', invalidateMetricsContext)
+  if (metricsBoundaryTimer !== null) {
+    clearTimeout(metricsBoundaryTimer)
+    metricsBoundaryTimer = null
+    metricsStore.finishSnapshotBoundary()
+  }
   startupRecheckTask = null
   startupRecheckQueued.value = false
   clearInterval(startupFreshnessTimer)

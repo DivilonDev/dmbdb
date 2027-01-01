@@ -37,7 +37,7 @@ const fixture = async () => {
     '~/stores/auth.js': "export const useAuthStore=()=>({_initialized:true,isAuthEnabled:false,isAuthenticated:true,user:{username:'fixture_operator'}})",
     '~/stores/config.js': "export const useConfigStore=()=>({getAutoRestartPolicy:async()=>({enabled:false})})",
     '~/stores/logs.js': "export const useLogsStore=()=>({getAllLogs:async()=>[]})",
-    '~/stores/metrics.js': "export const useMetricsStore=()=>({latestSnapshot:null})",
+    '~/stores/metrics.js': "import {reactive} from 'vue';const store=reactive({latestSnapshot:null,snapshotEpoch:0,invalidateSnapshot(){this.snapshotEpoch++;this.latestSnapshot=null},finishSnapshotBoundary(){},disconnect(){}});export const useMetricsStore=()=>store",
     '~/stores/ui.js': "export const useUiStore=()=>({sidebarPreferences:{},getSidebarPreferences:async()=>({}),saveSidebarPreferences:async()=>({})})",
     '~/composables/useAppearance.js': "export const useAppearance=()=>({initAppearance(){}})",
     '@/services/auth': "export const refreshTokenForWebSocket=async()=>true",
