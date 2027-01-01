@@ -794,6 +794,7 @@ const displayReads = useDisplayReads({
     // Preserve only a same-account retry that Axios is already performing.
     // Each later attempt must still prove its bearer before applying data.
     if (canRead && sameAccountRenewal && postWriteStatus?.ticket?.renewal?.()) return
+    if (canRead && displayMounted && postWriteStatus && displayReads.restartReadback()) return
     const discardStatus = postWriteStatus !== null
     postWriteStatus = null
     if (discardStatus) message.value = ''
@@ -1184,7 +1185,7 @@ const run = async (action, successMessage) => {
     message.value = typeof successMessage === 'function'
       ? successMessage(result)
       : successMessage
-    await load()
+    await displayReads.readAfterWrite(load)
   } catch (error) {
     messageKind.value = 'error'
     message.value = error.response?.data?.detail || error.message || 'The integration action failed.'

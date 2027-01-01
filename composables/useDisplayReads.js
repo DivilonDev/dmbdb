@@ -55,11 +55,41 @@ export function useDisplayReads({ onSessionChange = () => {} } = {}) {
   let activeAccount = readScope().account
   let sameAccountRenewal = false
 
+  // Keep one completion for the initiating UI action. Only its GETs can be
+  // replaced: a late result cannot finish the action or unlock its controls.
+  let readback = null
+  function cancelReadback() {
+    readback?.cancel()
+    readback = null
+  }
+  function readAfterWrite(read) {
+    cancelReadback()
+    return new Promise((resolve, reject) => {
+      function start(replacement) {
+        const owner = { cancel: resolve, restart: () => start(true) }
+        readback = owner
+        const settle = done => value => {
+          if (readback !== owner) return
+          readback = null
+          done(value)
+        }
+        read({ replacement }).then(settle(resolve), settle(reject))
+      }
+      start(false)
+    })
+  }
+  function restartReadback() {
+    if (!readback || disposed || !handlingChange || !sameAccountRenewal) return false
+    readback.restart()
+    return true
+  }
+
   function onInvalidated(replayFor, renewal) {
     const nextAccount = readScope().account
     const continuing = Boolean(renewal && nextAccount && nextAccount === activeAccount)
     activeAccount = nextAccount
     sameAccountRenewal = notificationPending ? sameAccountRenewal && continuing : continuing
+    if (!sameAccountRenewal) cancelReadback()
     consumer.invalidate()
     latestReplayFor = replayFor
     if (notificationPending) return
@@ -91,6 +121,7 @@ export function useDisplayReads({ onSessionChange = () => {} } = {}) {
 
   onScopeDispose(() => {
     disposed = true
+    cancelReadback()
     stop()
     context.observers.delete(onInvalidated)
     consumer.dispose()
@@ -101,5 +132,5 @@ export function useDisplayReads({ onSessionChange = () => {} } = {}) {
   function request(options, read) {
     return consumer.request(handlingChange ? { ...options, replacement: true } : options, read)
   }
-  return { request, cancel: consumer.cancel }
+  return { request, readAfterWrite, restartReadback, cancel: consumer.cancel }
 }

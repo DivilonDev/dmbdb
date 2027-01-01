@@ -330,6 +330,7 @@ const displayReads = useDisplayReads({
     // replace its settled evidence because an unrelated display session changed.
     if (!loadPending) return
     if (canRead && sameAccountRenewal && savedStatus?.renewal?.()) return
+    if (canRead && displayMounted && !displayLoadPending && displayReads.restartReadback()) return
     savedStatus = null
     const restartDisplay = displayLoadPending
     displayLoadSerial += 1
@@ -636,7 +637,7 @@ const save = async () => {
     if (!displayMounted) return
     messageKind.value = 'success'
     form.client_secret = ''
-    await load()
+    await displayReads.readAfterWrite(load)
   } catch (error) {
     messageKind.value = 'error'
     message.value = error.response?.data?.detail || error.message || 'Unable to save provider.'

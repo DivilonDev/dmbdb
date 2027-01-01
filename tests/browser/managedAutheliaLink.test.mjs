@@ -700,3 +700,127 @@ test('late domain replay cannot apply a previous account’s wizard data', async
   assert.equal(await page.getByText(/ForwardAuth middleware is ready/).count(), 0)
   assert.deepEqual(state.writes, ['forward-auth'])
 })
+
+async function postWriteFixture(t, screen) {
+  if (screen === 'wizard') return openMiddlewareWizard(t)
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const ui = await mountManagedLink(t, browser, bundle, 'settings')
+  await ui.page.getByLabel(/^Provider preset/).selectOption('external-authelia')
+  await ui.choice.waitFor({ state: 'hidden' })
+  await ui.page.getByLabel(/^Issuer URL/).fill('https://external.example.org')
+  await ui.page.getByLabel(/^Client ID/).fill('draft')
+  await ui.page.getByLabel(/Client secret/).fill('synthetic')
+  return { ...ui, apply: () => ui.button('Save provider').click() }
+}
+
+for (const [screen, heldKey, path] of [
+  ['wizard', 'GET status', '/api/integrations/authelia/status'],
+  ['wizard', 'GET tpa-domains', '/api/integrations/authelia/tpa-domains'],
+  ['settings', 'GET status', '/api/integrations/authelia/status'],
+  ['settings', 'GET /api/auth/provider', '/api/auth/provider'],
+]) {
+  test(screen + ': unrelated renewal replaces the held ' + heldKey + ' read, not the write',
+    { timeout: 25000 }, async t => {
+      const { state, page, apply, button, expand } = await postWriteFixture(t, screen)
+      const held = Promise.withResolvers()
+      const release = Promise.withResolvers()
+      let attempts = 0
+      let background = 0
+      state.intercept = async key => {
+        if (key === 'GET /api/fixture/read') {
+          return ++background === 1 ? { status: 401, json: {} } : { json: {} }
+        }
+        if (key === 'POST forward-auth') return { json: { configured: true } }
+        const previous = key === heldKey && ++attempts === 1
+        if (previous) {
+          held.resolve()
+          await release.promise
+        }
+        const marker = previous ? 'outdated' : 'current'
+        if (key === 'GET status') return { json: {
+          ...state.status, managed: { ...state.status.managed, public_url: 'https://' + marker + '.example.org' },
+        } }
+        if (key === 'GET tpa-domains') return { json: {
+          ...state.discovery, domains: [{ id: marker, domain: marker + '.example.org', is_default: true }],
+        } }
+        if (key === 'GET /api/auth/provider') return { json: {
+          ...state.provider, oidc: { ...state.provider.oidc, client_id: marker },
+        } }
+      }
+      const current = async () => {
+        if (screen === 'wizard') {
+          await page.getByText(/ForwardAuth middleware is ready/).waitFor()
+          await expand()
+          assert.equal(await button('Create/update middleware').isEnabled(), true)
+          const field = page.locator('details').first()
+          assert.equal(await field.getByPlaceholder('https://auth.example.com', { exact: true }).inputValue(),
+            'https://current.example.org')
+          assert.equal(await field.getByRole('combobox', { name: 'TPA root FQDN', exact: true }).inputValue(), 'current')
+        } else {
+          await page.getByText(/Authentication provider saved/).waitFor()
+          assert.equal(await button('Save provider').isEnabled(), true)
+          assert.equal(await page.getByLabel(/^Client ID/).inputValue(), 'current')
+        }
+      }
+      try {
+        await apply()
+        await held.promise
+        assert.equal(await page.evaluate(() => window.linkFixture.concurrentRead()), 200)
+        await current()
+        const late = page.waitForResponse(response => new URL(response.url()).pathname === path)
+        release.resolve()
+        await (await late).finished()
+      } finally {
+        release.resolve()
+      }
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+      await current()
+      assert.equal(attempts, 2)
+      assert.equal(state.refreshes, 1)
+      assert.deepEqual(state.writes, [screen === 'wizard' ? 'forward-auth' : '/api/auth/provider'])
+    })
+}
+
+test('a late wizard read cannot unlock its replacement or publish to a different account',
+  { timeout: 20000 }, async t => {
+    const { state, page, apply } = await openMiddlewareWizard(t)
+    const started = [Promise.withResolvers(), Promise.withResolvers()]
+    const release = [Promise.withResolvers(), Promise.withResolvers()]
+    let reads = 0
+    let background = 0
+    state.intercept = async key => {
+      if (key === 'POST forward-auth') return { json: { configured: true } }
+      if (key === 'GET /api/fixture/read') return ++background === 1 ? { status: 401, json: {} } : { json: {} }
+      if (key !== 'GET status') return
+      const index = reads++
+      started[index].resolve()
+      await release[index].promise
+      return { json: {
+        ...state.status, managed: { ...state.status.managed, public_url: 'https://outdated.example.org' },
+      } }
+    }
+    const finish = async index => {
+      const response = page.waitForResponse(r => new URL(r.url()).pathname === '/api/integrations/authelia/status')
+      release[index].resolve()
+      await (await response).finished()
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+    }
+    try {
+      await apply()
+      await started[0].promise
+      await page.evaluate(() => window.linkFixture.concurrentRead())
+      await started[1].promise
+      await finish(0)
+      await page.getByText(/Loading integration status/).waitFor()
+      await page.evaluate(() => window.linkFixture.setAccount('second'))
+      await finish(1)
+      assert.equal(await page.getByText(/ForwardAuth middleware is ready/).count(), 0)
+      const values = await page.locator('input').evaluateAll(inputs => inputs.map(input => input.value))
+      assert.equal(values.some(value => value === 'https://outdated.example.org'), false)
+      assert.equal(reads, 2)
+      assert.deepEqual(state.writes, ['forward-auth'])
+    } finally {
+      for (const gate of release) gate.resolve()
+    }
+  })
