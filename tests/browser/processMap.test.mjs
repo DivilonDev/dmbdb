@@ -55,9 +55,12 @@ const bundle = await buildVueComponentHarness(`
     getProcesses: async () => {},
     getProcessesList: globalThis.mapServices || ${JSON.stringify(defaultServices)},
   })`,
-  '~/stores/status.js': `export const useStatusStore = () => ({
-    status: 'connected', statusByName: new Map(), statusForService: service => ({ status: service.enabled ? 'running' : 'stopped' }),
-  })`,
+  '~/stores/status.js': `export const useStatusStore = () => {
+    const services = globalThis.mapServices || ${JSON.stringify(defaultServices)}
+    const statusByName = globalThis.ref(new Map(services.map(service=>[service.process_name,{status:service.enabled?'running':'stopped',observed:Date.now()}]))).value
+    globalThis.fixtureStatus = statusByName
+    return { status:'connected', statusByName, statusForService:service=>statusByName.get(service.process_name) || {status: 'unknown'} }
+  }`,
   '~/services/useService.js': `export default () => ({ processService: {
     getDependencyGraph: (name, scope, { signal } = {}) => new Promise((resolve, reject) => {
       const request = { name, scope, signal, resolve, reject }
@@ -774,7 +777,22 @@ test('Órbita displays every declared connection and preserves normal-map state'
   assert.equal(await orbit.getByTestId('orbita-stellar-comets').count(),0)
   await page.emulateMedia({reducedMotion:'no-preference'})
   await orbit.getByTestId('orbita-motion').waitFor()
-  assert.equal(await orbit.getByTestId('orbita-declared-motion').locator('.orbita-link-particle').count(),43)
+  const runningPairs=edges.slice(0,pairs).filter(e=>e.strength!=='soft_linkage'&&names.indexOf(e.source)<27&&names.indexOf(e.target)<27).length
+  assert.ok(runningPairs>0 && runningPairs<pairs)
+  assert.equal(await orbit.getByTestId('orbita-declared-motion').locator('.orbita-link-particle').count(),runningPairs)
+  assert.equal(await orbit.locator('[data-state-mode="disabled"] .orbita-link-particle').count(),0)
+  assert.equal(await orbit.locator('[data-observed="true"]').count(),27)
+  assert.equal(await orbit.locator('[data-state-mode="running"]').count(),runningPairs)
+  const runningLink=edges.find(e=>e.strength!=='soft_linkage'&&names.indexOf(e.source)<27&&names.indexOf(e.target)<27)
+  await page.evaluate(name=>window.fixtureStatus.set(name,{status:'running',health_status:'degraded',observed:Date.now()}),runningLink.source)
+  await orbit.locator('.orbita-observed-burst').first().waitFor()
+  assert.ok(await orbit.locator('[data-state-mode="attention"]').count()>0)
+  assert.ok(await orbit.getByTestId('orbita-declared-motion').locator('.orbita-link-particle').count()<runningPairs)
+  await page.evaluate(name=>window.fixtureStatus.set(name,{status:'unknown',stale:true}),runningLink.source)
+  await orbit.locator('[data-node-id="'+runningLink.source+'"][data-observed="false"]').waitFor()
+  assert.ok(await orbit.locator('[data-state-mode="unobserved"]').count()>0)
+  await page.evaluate(name=>window.fixtureStatus.set(name,{status:'running',observed:Date.now()}),runningLink.source)
+  await orbit.locator('[data-node-id="'+runningLink.source+'"][data-observed="true"]').waitFor()
   assert.equal(await orbit.locator('.stellar-orbit-comet').count(),5)
   assert.equal(await orbit.getByTestId('orbita-stellar-comets').locator('animateMotion').count(),9)
   const stellar=orbit.locator('.stellar-orbit-comet').first()
@@ -792,6 +810,10 @@ test('Órbita displays every declared connection and preserves normal-map state'
   const linkStart=await linkPosition()
   await page.waitForTimeout(300)
   assert.notDeepEqual(await linkPosition(), linkStart,'illustrative light travels along a declared link')
+  await orbit.getByRole('button',{name:'Atmosphere: on'}).click()
+  assert.equal(await orbit.getByTestId('orbita-motion').count(),0,'atmospheric motion can be disabled independently')
+  assert.ok(await orbit.getByTestId('orbita-declared-motion').locator('.orbita-link-particle').count()>0)
+  await orbit.getByRole('button',{name:'Atmosphere: off'}).click()
   await orbit.getByRole('button',{name:'Motion: on'}).click()
   assert.equal(await orbit.getByTestId('orbita-motion').count(),0,'motion toggle stops particles')
   assert.equal(await orbit.getByTestId('orbita-declared-motion').count(),0)

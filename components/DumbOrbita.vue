@@ -28,6 +28,7 @@ const eventFilter = ref('all')
 const expanded = ref(false)
 // Decorative motion only: pause when hidden, and always honor reduced motion.
 const motionEnabled = ref(true)
+const ambientEnabled = ref(true)
 const motionAllowed = ref(false)
 const pageVisible = ref(true)
 let motionQuery
@@ -43,6 +44,7 @@ onBeforeUnmount(() => {
   if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', syncMotion)
 })
 const motionActive = computed(() => motionEnabled.value && motionAllowed.value && pageVisible.value)
+const ambientActive = computed(() => motionActive.value && ambientEnabled.value)
 const geometry = computed(() => makeOrbitaTopology(props.nodes, props.edges))
 const collisions = computed(() => props.inventoryNames.filter((name, i, all) => all.indexOf(name) !== i))
 const selectedNode = computed(() => selectionType.value === 'node' ? geometry.value.nodes.find(n => n.id === selected.value) : null)
@@ -78,12 +80,48 @@ const eventNode = event => geometry.value.nodes.find(n => n.id === event.name ||
 const nodeById = computed(() => new Map(geometry.value.nodes.map(n => [n.id,n])))
 const familyLight = n => ({violet:'#b183ee',amber:'#e9be68',green:'#56d7bd',cyan:'#48c6ff'}[n?.family] || '#65c9ff')
 const edgeColor = e => linked(e) ? '#e2f9ff' : e.strength === 'soft_linkage' ? '#af80ff' : e.strength === 'hard_configured' ? '#e7b970' : familyLight(nodeById.value.get(e.source))
+const observedMotion = node => Boolean(node?.observation) && node?.enabled !== false
+const endpointMode = edge => {
+  const a=nodeById.value.get(edge.source), b=nodeById.value.get(edge.target)
+  if (edge.strength === 'soft_linkage') return 'optional'
+  if (a?.enabled === false || b?.enabled === false) return 'disabled'
+  if (!observedMotion(a) || !observedMotion(b)) return 'unobserved'
+  if ([a.state,b.state].some(s=>['unhealthy','degraded'].includes(s))) return 'attention'
+  if ([a.state,b.state].includes('stopped')) return 'stopped'
+  if ([a.state,b.state].includes('starting')) return 'starting'
+  if (a.state==='running' && b.state==='running') return 'running'
+  return 'quiet'
+}
+const observationCounts = computed(() => ({
+  observed: geometry.value.nodes.filter(observedMotion).length,
+  running: geometry.value.nodes.filter(n=>observedMotion(n)&&n.state==='running').length,
+  attention: geometry.value.nodes.filter(n=>observedMotion(n)&&['unhealthy','degraded'].includes(n.state)).length,
+  starting: geometry.value.nodes.filter(n=>observedMotion(n)&&n.state==='starting').length,
+}))
+const coreStrength = computed(() => .34 + .62 * (observationCounts.value.running / Math.max(1,observationCounts.value.observed)))
+const modeColor = e => ({attention:'#ffb45c',starting:'#ffd189',disabled:'#65728f',stopped:'#8390a6',unobserved:'#7587a8',optional:'#ad88e8'}[endpointMode(e)] || edgeColor(e))
+const stateFlowModes = computed(() => visibleEdges.value.reduce((acc,e)=>{const mode=endpointMode(e);acc[mode]=(acc[mode]||0)+1;return acc},{}))
+const recentTransitions=ref([])
+let knownTransitions=new Set()
+let transitionTimer
+onMounted(() => { knownTransitions=new Set(props.events.map(e=>e.id)) })
+watch(()=>props.events, events => {
+  const newEvents=events.filter(e=>e.id&&!knownTransitions.has(e.id))
+  knownTransitions=new Set(events.map(e=>e.id))
+  if (!newEvents.length || !motionActive.value) return
+  const byId=new Map(geometry.value.nodes.map(n=>[n.id,n]))
+  recentTransitions.value=newEvents.filter(e=>observedMotion(byId.get(e.name))).slice(0,8)
+  clearTimeout(transitionTimer)
+  transitionTimer=setTimeout(()=>{recentTransitions.value=[]},3500)
+})
+watch(motionActive,active=>{if(!active){recentTransitions.value=[];clearTimeout(transitionTimer)}})
+onBeforeUnmount(()=>clearTimeout(transitionTimer))
 const illustratedLinks = computed(() => {
   // A bounded visual sample, never a count of connections or sessions.
-  const edges=visibleEdges.value, count=Math.min(48,edges.length)
+  const edges=visibleEdges.value.filter(e=>['running','starting'].includes(endpointMode(e))), count=Math.min(48,edges.length)
   return Array.from({length:count},(_,i)=>{
     const edge=edges[Math.floor(i*edges.length/count)]
-    return { edge, color:edgeColor(edge), dur:(4.0+(i%9)*.58)+'s', begin:'-'+(i*.83%8.5).toFixed(2)+'s' }
+    return { edge, color:modeColor(edge), dur:(endpointMode(edge)==='starting'?7.2:4.8)+'s', begin:'-'+(i*.83%4.5).toFixed(2)+'s' }
   })
 })
 const starfield = computed(() => Array.from({length:46},(_,i)=>({
@@ -172,14 +210,23 @@ const timestamp = value => { const date = new Date(Number(value)); return Number
       <button type="button" :aria-pressed="expanded" @click="expanded=!expanded">{{ expanded ? 'Compact view' : 'Expand map' }}</button>
       <button type="button" @click="zoomStep(-.2)" aria-label="Zoom out">−</button><button type="button" @click="zoom=1">Fit all</button><button type="button" @click="zoomStep(.2)" aria-label="Zoom in">+</button>
       <button type="button" :aria-pressed="motionEnabled && motionAllowed" :disabled="!motionAllowed" @click="motionEnabled=!motionEnabled">{{ motionEnabled && motionAllowed ? 'Motion: on' : 'Motion: off' }}</button>
+      <button type="button" :aria-pressed="ambientEnabled" :disabled="!motionActive" @click="ambientEnabled=!ambientEnabled">{{ ambientEnabled ? 'Atmosphere: on' : 'Atmosphere: off' }}</button>
       <span class="orbita-readout">{{ filteredNodes.length }}/{{ geometry.nodes.length }} nodes · {{ visibleEdges.length }}/{{ geometry.edges.length }} links</span>
+    </div>
+    <div class="orbita-observatory" aria-label="State-driven animation legend">
+      <span class="orbita-live-chip" :class="{'orbita-live-chip--active':observationCounts.observed>0}"><b>{{ observationCounts.observed }}</b> fresh service observations</span>
+      <span class="orbita-legend-state"><i class="legend-running"/> {{ stateFlowModes.running || 0 }} running endpoint pairs</span>
+      <span class="orbita-legend-state"><i class="legend-starting"/> {{ stateFlowModes.starting || 0 }} starting pairs</span>
+      <span class="orbita-legend-state"><i class="legend-warning"/> {{ stateFlowModes.attention || 0 }} attention pairs</span>
+      <span class="orbita-legend-state"><i class="legend-muted"/> {{ (stateFlowModes.disabled||0)+(stateFlowModes.unobserved||0)+(stateFlowModes.stopped||0)+(stateFlowModes.quiet||0)+(stateFlowModes.optional||0) }} quiet / unobserved / optional</span>
+      <span class="orbita-legend-note">Status-driven lights, not traffic measurements</span>
     </div>
     <p v-if="collisions.length || geometry.duplicateIds.length" class="orbita-notice" role="alert">Duplicate process identities reported. The inventory may not be complete.</p>
     <p v-if="graphError" class="orbita-notice" role="status">{{ graphError }}</p>
     <p v-if="loading || !graphAvailable" class="orbita-notice" role="status">{{ loading ? 'Resolving declared relationships…' : 'Relationship data unavailable; only the inventory is shown.' }}</p>
     <div class="orbita-body" :class="{'orbita-body--expanded':expanded}">
       <div class="orbita-graph" role="region" aria-label="All declared service connections" tabindex="0">
-        <svg :viewBox="'0 0 '+ geometry.width +' '+ geometry.height" :style="{width:(zoom*100)+'%'}" class="orbita-svg" :class="{'motion-active':motionActive}" role="group" aria-label="Service topology">
+        <svg :viewBox="'0 0 '+ geometry.width +' '+ geometry.height" :style="{width:(zoom*100)+'%'}" class="orbita-svg" :class="{'motion-active':ambientActive}" role="group" aria-label="Service topology">
           <defs>
             <radialGradient id="orbita-core-halo"><stop offset="0" stop-color="#1184ff" stop-opacity=".55"/><stop offset="1" stop-color="#0036bd" stop-opacity="0"/></radialGradient>
             <filter id="orbita-blur" x="-60%" y="-50%" width="220%" height="200%"><feGaussianBlur stdDeviation="3"/></filter><radialGradient id="orbita-white-core"><stop offset="0" stop-color="#f0fcff" stop-opacity=".8"/><stop offset=".23" stop-color="#90deff" stop-opacity=".46"/><stop offset="1" stop-color="#125fff" stop-opacity="0"/></radialGradient>
@@ -199,7 +246,7 @@ const timestamp = value => { const date = new Date(Number(value)); return Number
           <g aria-hidden="true" pointer-events="none" class="orbita-starfield">
             <circle v-for="(star,i) in starfield" :key="'star'+i" :cx="star.x" :cy="star.y" :r="star.r" :fill="star.color" :style="{animationDelay:star.delay}" class="orbita-star"/>
           </g>
-          <g aria-hidden="true" class="decorative-core" :class="{'motion-active':motionActive}">
+          <g aria-hidden="true" class="decorative-core" :class="{'motion-active':ambientActive}" :style="{'--core-strength':coreStrength}">
             <ellipse :cx="geometry.center" :cy="geometry.height*.56" rx="248" :ry="geometry.height*.6" fill="url(#orbita-core-halo)"/>
             <g opacity=".44"><ellipse v-for="i in 3" :key="'orbit'+i" :cx="geometry.center" :cy="geometry.height/2" :rx="190+i*118" :ry="geometry.height*.44-i*24" fill="none" stroke="#2259a9" stroke-width=".75" stroke-dasharray="3 7"/></g><g opacity=".5"><ellipse v-for="i in 6" :key="i" :cx="geometry.center" :cy="bottom" :rx="i*33" :ry="i*9" fill="none" stroke="#3479ec" stroke-width=".8"/></g>
             <ellipse :cx="geometry.center" :cy="geometry.height*.48" rx="38" :ry="geometry.height*.36" fill="url(#orbita-white-core)" opacity=".8"/><path v-for="(s,i) in strands.slice(0,35)" :key="'blur'+i" :d="s.d" :stroke="s.color" stroke-width="5.5" fill="none" :opacity="s.opacity*.7" filter="url(#orbita-blur)"/>
@@ -211,20 +258,20 @@ const timestamp = value => { const date = new Date(Number(value)); return Number
                 <ellipse :rx="ring.rx" :ry="ring.ry" :stroke="ring.color" stroke-width="8" opacity=".19" fill="none" filter="url(#orbita-bloom)"/>
                 <ellipse :rx="ring.rx" :ry="ring.ry" :stroke="ring.color" stroke-width=".9" opacity=".47" fill="none"/>
                 <ellipse :rx="ring.rx" :ry="ring.ry" stroke="url(#orbita-ring-light)" stroke-width="2.2" stroke-dasharray="100 240 40 170" fill="none" class="stellar-ring-shimmer"/>
-                <g v-if="motionActive" class="stellar-orbit-comet">
+                <g v-if="ambientActive" class="stellar-orbit-comet">
                   <animateMotion :path="'M '+(-ring.rx)+' 0 A '+ring.rx+' '+ring.ry+' 0 1 1 '+ring.rx+' 0 A '+ring.rx+' '+ring.ry+' 0 1 1 '+(-ring.rx)+' 0'" :dur="ring.dur" :begin="ring.offset" repeatCount="indefinite" rotate="auto"/>
                   <ellipse cx="-20" rx="27" ry="3" :fill="ring.color" opacity=".43" filter="url(#orbita-bloom)"/>
                   <ellipse cx="-11" rx="13" ry="1.8" :fill="ring.color" opacity=".8"/>
                   <circle r="8" :fill="ring.color" filter="url(#orbita-blur)"/><circle r="3.3" fill="#fffdf3"/>
                 </g>
               </g>
-              <circle :cx="geometry.center" :cy="geometry.height*.5" r="115" fill="url(#orbita-nucleus)" opacity=".8" class="stellar-nucleus"/>
+              <circle :cx="geometry.center" :cy="geometry.height*.5" r="115" fill="url(#orbita-nucleus)" :opacity="coreStrength" class="stellar-nucleus"/>
               <g :transform="'translate('+geometry.center+' '+geometry.height*.5+')'" opacity=".71">
                 <circle r="36" stroke="#d3faff" stroke-width=".8" stroke-dasharray="2 6" fill="none"/>
                 <circle r="49" stroke="#b48cff" stroke-width="1" stroke-dasharray="18 8 3 8" fill="none" class="stellar-ring-shimmer"/>
                 <path d="M-86 0 H86 M0 -70 V70 M-28 -28 L28 28 M-28 28 L28 -28" stroke="#bce8ff" stroke-width=".55" opacity=".56"/>
               </g>
-              <g v-if="motionActive" data-testid="orbita-stellar-comets">
+              <g v-if="ambientActive" data-testid="orbita-stellar-comets">
                 <g v-for="(co,i) in cometPaths" :key="'comet'+i">
                   <path :d="co.d" :stroke="co.color" opacity=".20" stroke-width=".9" fill="none"/>
                   <g><animateMotion :path="co.d" :dur="co.dur" :begin="co.delay" repeatCount="indefinite" rotate="auto"/>
@@ -233,7 +280,7 @@ const timestamp = value => { const date = new Date(Number(value)); return Number
                 </g>
               </g>
             </g>
-            <g v-if="motionActive" data-testid="orbita-motion" class="orbita-motion" aria-hidden="true" pointer-events="none">
+            <g v-if="ambientActive" data-testid="orbita-motion" class="orbita-motion" aria-hidden="true" pointer-events="none">
               <!-- These particles follow imaginary decorative filaments, not topology edges. -->
               <g v-for="(flow,i) in flowingSparks" :key="'flow'+i" class="orbita-flow-particle">
                 <animateMotion :path="flow.path" :dur="flow.dur" :begin="flow.begin" repeatCount="indefinite" calcMode="linear" :keyPoints="flow.direction" keyTimes="0;1" rotate="auto"/>
@@ -255,15 +302,15 @@ const timestamp = value => { const date = new Date(Number(value)); return Number
             </g>
             <g v-if="!geometry.nodes.some(n => String(n.configKey || '').toLowerCase()==='dumb' || /^dumb api$/i.test(n.processName))"><circle :cx="geometry.center" :cy="geometry.height-44" r="18" fill="#0b2444" stroke="#75dcff" stroke-width="1.5"/><circle :cx="geometry.center" :cy="geometry.height-44" r="23" fill="none" stroke="#2d93ff" opacity=".8" filter="url(#orbita-blur)"/><text :x="geometry.center" :y="geometry.height-40" text-anchor="middle" fill="#e1f4ff" font-size="8" font-weight="700">DUMB</text><text :x="geometry.center" :y="geometry.height-15" text-anchor="middle" fill="#90beff" font-size="10" letter-spacing="2">CORE</text></g>
           </g>
-          <g v-for="edge in visibleEdges" :key="edge.id" class="orbita-edge" :class="{'edge-selected': linked(edge)}" :data-edge-id="edge.id" role="button" tabindex="0" :aria-label="nodeName(edge.source)+' provides to '+nodeName(edge.target)" :aria-pressed="selectedEdge?.id===edge.id" @click="chooseEdge(edge.id)" @keydown.enter.prevent="chooseEdge(edge.id)" @keydown.space.prevent="chooseEdge(edge.id)">
+          <g v-for="edge in visibleEdges" :key="edge.id" class="orbita-edge" :class="['orbita-mode-'+endpointMode(edge),{'edge-selected': linked(edge)}]" :data-state-mode="endpointMode(edge)" :data-edge-id="edge.id" role="button" tabindex="0" :aria-label="nodeName(edge.source)+' provides to '+nodeName(edge.target)" :aria-pressed="selectedEdge?.id===edge.id" @click="chooseEdge(edge.id)" @keydown.enter.prevent="chooseEdge(edge.id)" @keydown.space.prevent="chooseEdge(edge.id)">
             <title>{{ nodeName(edge.source) }} → {{ nodeName(edge.target) }} · {{ edgeLabel(edge) }}</title>
             <path :d="edge.path" stroke="transparent" stroke-width="13" fill="none" class="edge-hit"/>
-            <path :d="edge.path" :stroke="edgeColor(edge)" stroke-width="4" fill="none" class="edge-halo"/><path :d="edge.path" :stroke="edgeColor(edge)" :stroke-width="linked(edge) ? 2 : 1.15" :stroke-dasharray="edge.strength==='soft_linkage'?'5 5':undefined" fill="none" marker-end="url(#orbita-arrow)" class="edge-line" />
+            <path :d="edge.path" :stroke="modeColor(edge)" stroke-width="4" fill="none" class="edge-halo"/><path :d="edge.path" :stroke="modeColor(edge)" :stroke-width="linked(edge) ? 2 : 1.15" :stroke-dasharray="edge.strength==='soft_linkage'?'5 5':undefined" fill="none" marker-end="url(#orbita-arrow)" class="edge-line" />
           </g>
           <g v-if="motionActive" class="orbita-declared-motion" data-testid="orbita-declared-motion" aria-hidden="true" pointer-events="none">
             <!-- Illustrative light along declared relationships; not packet or traffic samples. -->
             <g v-for="(flow,i) in illustratedLinks" :key="'declared-flow-'+flow.edge.id">
-              <g class="orbita-link-particle">
+              <g class="orbita-link-particle" :data-flow-edge="flow.edge.id">
                 <animateMotion :path="flow.edge.path" :dur="flow.dur" :begin="flow.begin" repeatCount="indefinite" rotate="auto"/>
                 <ellipse cx="-15" rx="20" ry="1.8" :fill="flow.color" opacity=".46"/>
                 <ellipse cx="-5" rx="6" ry="2.2" :fill="flow.color" opacity=".8"/>
@@ -272,9 +319,19 @@ const timestamp = value => { const date = new Date(Number(value)); return Number
               </g>
             </g>
           </g>
-          <g v-for="node in filteredNodes" :key="node.id" :transform="'translate('+node.x+' '+node.y+')'" class="orbita-node" role="button" tabindex="0" :aria-label="node.label+', '+stateText(node.state)" :aria-pressed="selectedNode?.id===node.id" :data-node-id="node.id" @click="chooseNode(node.id)" @keydown.enter.prevent="chooseNode(node.id)" @keydown.space.prevent="chooseNode(node.id)">
+          <g v-for="node in filteredNodes" :key="node.id" :transform="'translate('+node.x+' '+node.y+')'" class="orbita-node" :data-observed="observedMotion(node)" :data-service-state="node.state" role="button" tabindex="0" :aria-label="node.label+', '+stateText(node.state)" :aria-pressed="selectedNode?.id===node.id" :data-node-id="node.id" @click="chooseNode(node.id)" @keydown.enter.prevent="chooseNode(node.id)" @keydown.space.prevent="chooseNode(node.id)">
             <title>{{ node.label }} · {{ stateText(node.state) }}</title>
-            <circle r="26" :fill="color(node)" opacity=".2" filter="url(#orbita-blur)"/><circle v-if="motionActive && node.state==='running'" r="19" :stroke="color(node)" fill="none" stroke-width="1" class="orbita-node-pulse" aria-hidden="true"/>
+            <circle r="26" :fill="color(node)" :opacity="observedMotion(node) ? .32 : .10" filter="url(#orbita-blur)"/>
+            <g v-if="motionActive && observedMotion(node) && ['running','starting','unhealthy','degraded'].includes(node.state)" class="orbita-state-aura" :class="'state-'+node.state" aria-hidden="true" pointer-events="none">
+              <circle r="20" :stroke="statusColor(node)" fill="none" stroke-width="1.25" class="orbita-node-pulse"/>
+              <circle r="22.5" :stroke="statusColor(node)" fill="none" stroke-width=".8" stroke-dasharray="3 7" class="orbita-state-orbit"/>
+            </g>
+            <g v-if="motionActive" aria-hidden="true" pointer-events="none">
+              <g v-for="event in recentTransitions.filter(e=>e.name===node.id)" :key="event.id" class="orbita-observed-burst">
+                <circle r="16" stroke="#fff9e6" stroke-width="2.5" fill="none"><animate attributeName="r" from="16" to="46" dur="1.4s" fill="freeze"/><animate attributeName="opacity" values="1;0" dur="1.4s" fill="freeze"/></circle>
+                <circle r="13" :stroke="statusColor(node)" stroke-width="3" fill="none"><animate attributeName="r" from="13" to="36" dur="2.2s" fill="freeze"/><animate attributeName="opacity" values=".9;0" dur="2.2s" fill="freeze"/></circle>
+              </g>
+            </g>
             <circle r="15" class="orbita-node-outline" fill="#071328" :stroke="color(node)" :stroke-width="selectedNode?.id===node.id?3:1.6"/>
             <circle r="5" :fill="color(node)" opacity=".9"/><circle cx="10" cy="10" r="3" :fill="statusColor(node)" stroke="#071328" stroke-width="1"/>
             <text y="29" class="node-label" text-anchor="middle">{{ node.label.length>19?node.label.slice(0,17)+'…':node.label }}</text>
@@ -286,8 +343,8 @@ const timestamp = value => { const date = new Date(Number(value)); return Number
         <section class="orbita-panel"><h3>System telemetry</h3><div class="panel-number">{{ counts.running }}<span> / {{ counts.all }}</span></div><p>Services running · {{ feed || 'Status not reported' }}</p><dl><div><dt>Known states</dt><dd>{{ counts.known }}</dd></div><div><dt>Declared connections</dt><dd>{{ graphAvailable ? geometry.edges.length : '—' }}</dd></div><div><dt>Observed network traffic</dt><dd>Not available</dd></div></dl><p v-if="coverage" data-testid="orbita-coverage">Coverage: {{ coverage.raw }} returned records; {{ coverage.pairs }} directed pairs; {{ coverage.folded }} folded duplicate records; {{ coverage.invalid }} invalid or self-links excluded.</p><p>{{ freshness }}</p></section>
         <section class="orbita-panel orbita-inspector" aria-live="polite">
           <h3>{{ selectedEdge ? 'Connection inspector' : 'Service inspector' }}</h3>
-          <template v-if="selectedNode"><strong>{{ selectedNode.label }}</strong><dl><div><dt>State</dt><dd>{{ stateText(selectedNode.state) }}</dd></div><div><dt>Declared links</dt><dd>{{ selectedLinks.length }}</dd></div><div><dt>Upstream services</dt><dd>{{ trace.ancestors.size }}</dd></div><div><dt>Downstream services</dt><dd>{{ trace.descendants.size }}</dd></div><div><dt>Traced connections</dt><dd>{{ trace.linkIds.size }}</dd></div></dl><p v-if="!selectedNode.configured">Dependency endpoint outside the configured service inventory.</p><button v-if="selectedNode.configured" type="button" @click="emit('open',selectedNode.processName)">Open service controls</button><ul class="orbita-links"><li v-for="e in selectedLinks" :key="e.id"><button type="button" @click="chooseEdge(e.id)">{{ nodeName(e.source) }} → {{ nodeName(e.target) }}</button></li></ul></template>
-          <template v-else-if="selectedEdge"><strong>{{ nodeName(selectedEdge.source) }} → {{ nodeName(selectedEdge.target) }}</strong><p>{{ edgeLabel(selectedEdge) }}</p><p v-if="selectedEdge.signals?.length">Signals: {{ selectedEdge.signals.join(' · ') }}</p><p>Direction: dependency provider → dependent. Link health and measured traffic are not reported.</p><button type="button" @click="chooseNode(selectedEdge.source)">Inspect provider</button></template>
+          <template v-if="selectedNode"><strong>{{ selectedNode.label }}</strong><dl><div><dt>State</dt><dd>{{ stateText(selectedNode.state) }}</dd></div><div><dt>Last status observation</dt><dd>{{ selectedNode.observation ? timestamp(selectedNode.observation) : "Unavailable / stale" }}</dd></div><div><dt>Declared links</dt><dd>{{ selectedLinks.length }}</dd></div><div><dt>Upstream services</dt><dd>{{ trace.ancestors.size }}</dd></div><div><dt>Downstream services</dt><dd>{{ trace.descendants.size }}</dd></div><div><dt>Traced connections</dt><dd>{{ trace.linkIds.size }}</dd></div></dl><p v-if="!selectedNode.configured">Dependency endpoint outside the configured service inventory.</p><button v-if="selectedNode.configured" type="button" @click="emit('open',selectedNode.processName)">Open service controls</button><ul class="orbita-links"><li v-for="e in selectedLinks" :key="e.id"><button type="button" @click="chooseEdge(e.id)">{{ nodeName(e.source) }} → {{ nodeName(e.target) }}</button></li></ul></template>
+          <template v-else-if="selectedEdge"><strong>{{ nodeName(selectedEdge.source) }} → {{ nodeName(selectedEdge.target) }}</strong><p>{{ edgeLabel(selectedEdge) }}</p><p>Endpoint status animation: {{ endpointMode(selectedEdge) }}.</p><p v-if="selectedEdge.signals?.length">Signals: {{ selectedEdge.signals.join(' · ') }}</p><p>Direction: dependency provider → dependent. Link health and measured traffic are not reported.</p><button type="button" @click="chooseNode(selectedEdge.source)">Inspect provider</button></template>
           <p v-else>Choose any service or connection to inspect its actual graph metadata.</p>
         </section>
         <section class="orbita-panel"><h3>Media queue</h3><p>No per-item queue data is provided by this graph.</p></section>
@@ -299,7 +356,7 @@ const timestamp = value => { const date = new Date(Number(value)); return Number
       <ul v-if="filteredEvents.length"><li v-for="(event,index) in filteredEvents" :key="event.id || index"><time>{{ timestamp(event.observed) }}</time> <button v-if="eventNode(event)" type="button" @click="chooseNode(eventNode(event).id)">{{ event.label || event.name }}</button><b v-else>{{ event.label || event.name }}</b> {{ stateText(event.from) }} → {{ stateText(event.to) }}</li></ul>
       <p v-else>{{ events.length ? "No events match this filter." : "No status changes observed in this session." }}</p>
     </div>
-    <p class="orbita-caption">Animated fibres, stars and light pulses are illustrative, including pulses along declared links. All rendered connections are declared relationships returned by DUMB, not measured network traffic.</p>
+    <p class="orbita-caption">Atmosphere and stellar effects are decorative. Link motion follows fresh endpoint service states; transition bursts show newly observed state changes. Neither light speed nor intensity represents network throughput. All connections remain declared relationships, not measured traffic.</p>
   </section>
 </template>
 
@@ -312,6 +369,7 @@ const timestamp = value => { const date = new Date(Number(value)); return Number
 .orbita-body{display:grid;grid-template-columns:minmax(0,1fr) clamp(13rem, 19vw, 18rem);gap:.65rem;padding:.65rem 0}.orbita-graph{background:radial-gradient(ellipse at 50% 60%,#052554 0%,#06142b 30%,#030714 70%);border:1px solid #214668;border-radius:2px;overflow:auto;min-width:0;max-height:76vh;position:relative;scrollbar-color:#345d8b #050b19}.orbita-svg{display:block;min-width:0;height:auto}.node-label{fill:#fff0d6;font-size:11px;font-weight:600;font-family:ui-monospace,Consolas,monospace;paint-order:stroke;stroke:#040914;stroke-width:3px;stroke-linejoin:round}.orbita-edge,.orbita-node{cursor:pointer;outline:none}.edge-halo{opacity:.12;pointer-events:none}.edge-line{opacity:.5;pointer-events:none}.edge-selected .edge-halo{opacity:.36}.edge-selected .edge-line,.orbita-edge:focus .edge-line,.orbita-edge:hover .edge-line{opacity:1;stroke-width:2.6px}.orbita-node:focus>.orbita-node-outline,.orbita-node:hover>.orbita-node-outline{stroke:#fff;stroke-width:3px}.orbita-toolbar :focus-visible,.orbita-inspector button:focus-visible,.orbita-graph:focus-visible{outline:2px solid #fff;outline-offset:2px}
 .decorative-core image{mix-blend-mode:screen}.decorative-core.motion-active image{animation:core-breathe 4s ease-in-out infinite alternate}@keyframes core-breathe{0%{opacity:.45}100%{opacity:.78}}.decorative-core.motion-active .core-spark{animation:core-twinkle 2.8s ease-in-out infinite alternate}.orbita-orbit-trail{animation:orbit-trail 4s linear infinite}.orbita-star{opacity:.34}.motion-active .orbita-star{animation:star-drift 5s ease-in-out infinite alternate}.orbita-node-pulse{transform-box:fill-box;transform-origin:center;animation:node-ripple 3s ease-out infinite;pointer-events:none}@keyframes star-drift{0%{opacity:.18;transform:translate(0,0)}100%{opacity:.8;transform:translate(4px,-7px)}}@keyframes node-ripple{0%{opacity:.85;transform:scale(.9)}100%{opacity:0;transform:scale(1.38)}}@keyframes orbit-trail{to{stroke-dashoffset:-56}}@keyframes core-twinkle{0%{opacity:.3}100%{opacity:1}}
 .orbita-stellar-engine{mix-blend-mode:screen}.stellar-ring-shimmer{opacity:.83}.motion-active .stellar-ring-shimmer{animation:stellar-rings 10s linear infinite}.motion-active .stellar-nucleus{animation:stellar-breathe 5s ease-in-out infinite alternate}@keyframes stellar-rings{to{stroke-dashoffset:-550}}@keyframes stellar-breathe{0%{opacity:.68}100%{opacity:1}}.orbita-node-outline{filter:drop-shadow(0 0 5px #3474b7aa)}.orbita-node:hover .orbita-node-outline,.orbita-node:focus .orbita-node-outline{filter:drop-shadow(0 0 9px #8cd9ff)}.edge-line{opacity:.64}.edge-halo{opacity:.2}.orbita-graph{background:radial-gradient(ellipse at 50% 50%,#111e46 0%,#080d21 45%,#02040e 90%)}@media(prefers-reduced-motion:reduce){.motion-active .stellar-ring-shimmer,.motion-active .stellar-nucleus{animation:none}}
+.orbita-observatory{display:flex;align-items:center;gap:.7rem;flex-wrap:wrap;padding:.55rem .65rem;border-bottom:1px solid #273758;color:#c4d5ef;font-size:.73rem;background:linear-gradient(90deg,#091b35,#12162d 58%,#071024)}.orbita-live-chip{padding:.32rem .55rem;border:1px solid #546079;border-radius:20px}.orbita-live-chip--active{border-color:#42b9c9;color:#b9f4ec;background:#143745}.orbita-legend-state{display:flex;align-items:center;gap:.3rem}.orbita-legend-state i{width:7px;height:7px;border-radius:50%;background:#73809c}.orbita-legend-state .legend-running{background:#75e6cf;box-shadow:0 0 8px #51e4c9}.orbita-legend-state .legend-starting{background:#e8c483}.orbita-legend-state .legend-warning{background:#ff986c;box-shadow:0 0 8px #ff986c}.orbita-legend-note{color:#92abc7;margin-left:auto}.orbita-mode-disabled .edge-line,.orbita-mode-stopped .edge-line,.orbita-mode-unobserved .edge-line{opacity:.42;stroke-dasharray:3 5}.orbita-mode-attention .edge-line{opacity:.89;stroke-width:2}.orbita-mode-running .edge-line{opacity:.78}.orbita-mode-starting .edge-line{opacity:.8;stroke-dasharray:7 3}.orbita-mode-optional .edge-line{opacity:.53}.orbita-mode-disabled.edge-selected .edge-line,.orbita-edge:focus .edge-line,.orbita-edge:hover .edge-line{opacity:1}.orbita-state-aura .orbita-node-pulse{animation-duration:3.8s}.orbita-state-aura.state-starting .orbita-node-pulse{animation-duration:1.75s}.orbita-state-aura.state-degraded .orbita-node-pulse,.orbita-state-aura.state-unhealthy .orbita-node-pulse{animation-duration:2.4s}.orbita-state-orbit{transform-box:fill-box;transform-origin:center;animation:state-orbit 9s linear infinite}.state-starting .orbita-state-orbit{animation-duration:3s}.state-degraded .orbita-state-orbit,.state-unhealthy .orbita-state-orbit{animation-duration:5s}@keyframes state-orbit{to{transform:rotate(360deg)}}.motion-active .stellar-nucleus{animation:stellar-breathe-observed 5s ease-in-out infinite alternate}@keyframes stellar-breathe-observed{0%{opacity:calc(var(--core-strength)*.78)}100%{opacity:var(--core-strength)}}.orbita-graph{align-self:start}@media(prefers-reduced-motion:reduce){.orbita-state-orbit{animation:none}}
 .orbita-telemetry{display:flex;flex-direction:column;gap:.55rem;min-width:0}.orbita-panel{border:1px solid var(--oc-border);background:#080f20;padding:.72rem;border-radius:2px;overflow-wrap:anywhere;min-width:0}.orbita-panel h3{margin-bottom:.55rem;border-bottom:1px solid var(--oc-border);padding-bottom:.42rem}.panel-number{font:700 2.1rem ui-monospace,Consolas,monospace;color:#4db8ff}.panel-number span{font-size:.95rem;color:var(--oc-muted)}.orbita-panel p{font-size:.76rem;line-height:1.45;color:var(--oc-muted);margin:.36rem 0}.orbita-panel dl{margin:.4rem 0}.orbita-panel dl div{display:flex;justify-content:space-between;gap:.4rem;font-size:.72rem;padding:.3rem 0;border-bottom:1px solid #132a44}.orbita-panel dd{margin:0;color:#f1dba9}.orbita-links{padding:0;list-style:none;max-height:11rem;overflow:auto}.orbita-links button{width:100%;text-align:left;margin:.12rem 0;font-size:.72rem}
 .orbita-timeline{border:1px solid var(--oc-border);padding:.5rem .65rem;border-radius:4px;background:#070e1c}.orbita-timeline h3 span{color:var(--oc-muted);letter-spacing:normal;font-size:.65rem;margin-left:.5rem}.event-track{height:1.2rem;margin:.45rem 0;position:relative}.event-track svg{width:100%;height:100%;display:block;filter:drop-shadow(0 0 2px #377dff)}.event-track i{position:absolute;height:.75rem;width:1px;background:#eeb76b;top:15%}.event-track i:before{content:'';position:absolute;top:-2px;left:-2px;width:5px;height:5px;background:#f5bb78;transform:rotate(45deg)}.orbita-timeline ul{margin:.25rem 0;padding:0;list-style:none;display:flex;gap:.8rem;flex-wrap:wrap;font-size:.7rem}.orbita-timeline p,.orbita-caption{font-size:.7rem;color:var(--oc-muted);margin:.38rem 0}.orbita-caption{padding:.1rem .4rem}
 .orbita-toolbar select,.orbita-timeline select,.orbita-timeline button{border:1px solid #416786;color:var(--oc-text);background:#101a30;border-radius:4px;padding:.3rem .4rem;font:inherit}.orbita-toolbar button:disabled{opacity:.5}.orbita-body--expanded{grid-template-columns:minmax(0,1fr)}.orbita-body--expanded .orbita-telemetry{display:grid;grid-template-columns:repeat(auto-fit,minmax(13rem,1fr))}.orbita-timeline label{font-size:.72rem;color:var(--oc-muted)}
