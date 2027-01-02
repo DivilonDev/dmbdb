@@ -26,6 +26,23 @@ const stateFilter = ref('all')
 const familyFilter = ref('all')
 const eventFilter = ref('all')
 const expanded = ref(false)
+// Decorative motion only: pause when hidden, and always honor reduced motion.
+const motionEnabled = ref(true)
+const motionAllowed = ref(false)
+const pageVisible = ref(true)
+let motionQuery
+const syncMotion = () => { motionAllowed.value = !motionQuery?.matches; pageVisible.value = !document.hidden }
+onMounted(() => {
+  motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
+  syncMotion()
+  motionQuery.addEventListener('change', syncMotion)
+  document.addEventListener('visibilitychange', syncMotion)
+})
+onBeforeUnmount(() => {
+  motionQuery?.removeEventListener('change', syncMotion)
+  if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', syncMotion)
+})
+const motionActive = computed(() => motionEnabled.value && motionAllowed.value && pageVisible.value)
 const geometry = computed(() => makeOrbitaTopology(props.nodes, props.edges))
 const collisions = computed(() => props.inventoryNames.filter((name, i, all) => all.indexOf(name) !== i))
 const selectedNode = computed(() => selectionType.value === 'node' ? geometry.value.nodes.find(n => n.id === selected.value) : null)
@@ -82,6 +99,18 @@ const strands = computed(() => Array.from({ length: 76 }, (_, i) => {
   return { d, color: ['#8493ff', '#66c4ff', '#c4a0ff', '#98eaff', '#ffffff'][i % 5], opacity: .29 + (i % 7) * .065 }
 }))
 const sparks = computed(() => Array.from({ length: 24 }, (_, i) => ({ x: geometry.value.center + Math.sin(i * 6.27 + i * .82) * (13 + (i % 6) * 11), y: top + (bottom.value - top) * (.08 + (i * .173 % .84)), r: 1.5 + (i % 4) * .8 })))
+const flowingSparks = computed(() => Array.from({ length: 28 }, (_, i) => ({
+  path: strands.value[(i * 13 + 7) % strands.value.length].d,
+  color: ['#9defff','#f7fbff','#b68aff','#57b5ff'][i % 4],
+  radius: 2.8 + (i % 4) * .75,
+  dur: (3.4 + (i % 7) * .66).toFixed(2) + 's',
+  begin: '-' + (i * .71 % 6.5).toFixed(2) + 's',
+  direction: i % 3 === 0 ? '1;0' : '0;1',
+})))
+const orbitalFlows = computed(() => [0,1,2].map(i => {
+  const x=geometry.value.center, y=geometry.value.height*(.35+i*.15), rx=96+i*33, ry=18+i*5
+  return { path: 'M '+(x-rx)+' '+y+' a '+rx+' '+ry+' 0 1 1 '+(rx*2)+' 0 a '+rx+' '+ry+' 0 1 1 '+(-rx*2)+' 0', dur:(5+i*1.6)+'s', color:['#76eaff','#af9aff','#e9f9ff'][i] }
+}))
 const zoomStep = delta => { zoom.value = Math.max(1, Math.min(2.5, Math.round((zoom.value + delta) * 100) / 100)) }
 const eventLine = computed(() => {
   const count = filteredEvents.value.length
@@ -112,6 +141,7 @@ const timestamp = value => { const date = new Date(Number(value)); return Number
       <button type="button" :disabled="!attentionNodes.length" @click="focusAttention">Needs attention ({{ attentionNodes.length }})</button>
       <button type="button" :aria-pressed="expanded" @click="expanded=!expanded">{{ expanded ? 'Compact view' : 'Expand map' }}</button>
       <button type="button" @click="zoomStep(-.2)" aria-label="Zoom out">−</button><button type="button" @click="zoom=1">Fit all</button><button type="button" @click="zoomStep(.2)" aria-label="Zoom in">+</button>
+      <button type="button" :aria-pressed="motionEnabled && motionAllowed" :disabled="!motionAllowed" @click="motionEnabled=!motionEnabled">{{ motionEnabled && motionAllowed ? 'Motion: on' : 'Motion: off' }}</button>
       <span class="orbita-readout">{{ filteredNodes.length }}/{{ geometry.nodes.length }} nodes · {{ visibleEdges.length }}/{{ geometry.edges.length }} links</span>
     </div>
     <p v-if="collisions.length || geometry.duplicateIds.length" class="orbita-notice" role="alert">Duplicate process identities reported. The inventory may not be complete.</p>
@@ -125,12 +155,32 @@ const timestamp = value => { const date = new Date(Number(value)); return Number
             <filter id="orbita-blur" x="-60%" y="-50%" width="220%" height="200%"><feGaussianBlur stdDeviation="3"/></filter><radialGradient id="orbita-white-core"><stop offset="0" stop-color="#f0fcff" stop-opacity=".8"/><stop offset=".23" stop-color="#90deff" stop-opacity=".46"/><stop offset="1" stop-color="#125fff" stop-opacity="0"/></radialGradient>
             <marker id="orbita-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7Z" fill="#9bd6ff"/></marker>
           </defs>
-          <g aria-hidden="true" class="decorative-core">
+          <g aria-hidden="true" class="decorative-core" :class="{'motion-active':motionActive}">
             <ellipse :cx="geometry.center" :cy="geometry.height*.56" rx="190" :ry="geometry.height*.6" fill="url(#orbita-core-halo)"/>
             <g opacity=".44"><ellipse v-for="i in 3" :key="'orbit'+i" :cx="geometry.center" :cy="geometry.height/2" :rx="190+i*118" :ry="geometry.height*.44-i*24" fill="none" stroke="#2259a9" stroke-width=".75" stroke-dasharray="3 7"/></g><g opacity=".5"><ellipse v-for="i in 6" :key="i" :cx="geometry.center" :cy="bottom" :rx="i*33" :ry="i*9" fill="none" stroke="#3479ec" stroke-width=".8"/></g>
             <ellipse :cx="geometry.center" :cy="geometry.height*.48" rx="38" :ry="geometry.height*.36" fill="url(#orbita-white-core)" opacity=".8"/><path v-for="(s,i) in strands.slice(0,35)" :key="'blur'+i" :d="s.d" :stroke="s.color" stroke-width="5.5" fill="none" :opacity="s.opacity*.7" filter="url(#orbita-blur)"/>
             <path v-for="(s,i) in strands" :key="'strand'+i" :d="s.d" :stroke="s.color" :opacity="s.opacity" stroke-width="1.15" fill="none" stroke-linecap="round"/>
             <image href="/images/orbita-core.png" :x="geometry.center-222" :y="top-17" width="444" :height="geometry.height-44" preserveAspectRatio="none" aria-hidden="true"/><g v-for="(s,i) in sparks" :key="'spark'+i" class="core-spark" :style="{animationDelay: ((i%7)*-.51)+'s'}"><circle :cx="s.x" :cy="s.y" :r="s.r*3" fill="#63bfff" opacity=".8" filter="url(#orbita-blur)"/><circle :cx="s.x" :cy="s.y" :r="s.r" fill="#e1f8ff"/></g>
+            <g v-if="motionActive" data-testid="orbita-motion" class="orbita-motion" aria-hidden="true" pointer-events="none">
+              <!-- These particles follow imaginary decorative filaments, not topology edges. -->
+              <g v-for="(flow,i) in flowingSparks" :key="'flow'+i" class="orbita-flow-particle">
+                <animateMotion :path="flow.path" :dur="flow.dur" :begin="flow.begin" repeatCount="indefinite" calcMode="linear" :keyPoints="flow.direction" keyTimes="0;1" rotate="auto"/>
+                <ellipse cx="-8" cy="0" rx="14" ry="3" :fill="flow.color" opacity=".58"/>
+                <circle :r="flow.radius*2.7" :fill="flow.color" opacity=".55" filter="url(#orbita-blur)"/>
+                <circle :r="flow.radius" :fill="flow.color"/><circle :r="flow.radius*.52" fill="#ffffff"/>
+              </g>
+              <g v-for="(orbit,i) in orbitalFlows" :key="'orbital'+i">
+                <path :d="orbit.path" fill="none" :stroke="orbit.color" stroke-width="1.1" opacity=".5" stroke-dasharray="4 10" class="orbita-orbit-trail"/>
+                <g><animateMotion :path="orbit.path" :dur="orbit.dur" :begin="'-'+i*1.3+'s'" repeatCount="indefinite" rotate="auto"/>
+                  <ellipse cx="-9" rx="15" ry="3" :fill="orbit.color" opacity=".6"/><circle r="8" :fill="orbit.color" filter="url(#orbita-blur)"/><circle r="3.3" fill="#f3fdff"/>
+                </g>
+              </g>
+              <ellipse v-for="i in 4" :key="'wave'+i" :cx="geometry.center" :cy="bottom" rx="20" ry="5" fill="none" stroke="#88ddff" stroke-width="1.6" opacity="0">
+                <animate attributeName="rx" values="20;205" :begin="'-'+i*.75+'s'" dur="3s" repeatCount="indefinite"/>
+                <animate attributeName="ry" values="5;36" :begin="'-'+i*.75+'s'" dur="3s" repeatCount="indefinite"/>
+                <animate attributeName="opacity" values="0;.8;0" keyTimes="0;.15;1" :begin="'-'+i*.75+'s'" dur="3s" repeatCount="indefinite"/>
+              </ellipse>
+            </g>
             <g v-if="!geometry.nodes.some(n => String(n.configKey || '').toLowerCase()==='dumb' || /^dumb api$/i.test(n.processName))"><circle :cx="geometry.center" :cy="geometry.height-44" r="18" fill="#0b2444" stroke="#75dcff" stroke-width="1.5"/><circle :cx="geometry.center" :cy="geometry.height-44" r="23" fill="none" stroke="#2d93ff" opacity=".8" filter="url(#orbita-blur)"/><text :x="geometry.center" :y="geometry.height-40" text-anchor="middle" fill="#e1f4ff" font-size="8" font-weight="700">DUMB</text><text :x="geometry.center" :y="geometry.height-15" text-anchor="middle" fill="#90beff" font-size="10" letter-spacing="2">CORE</text></g>
           </g>
           <g v-for="edge in visibleEdges" :key="edge.id" class="orbita-edge" :class="{'edge-selected': linked(edge)}" :data-edge-id="edge.id" role="button" tabindex="0" :aria-label="nodeName(edge.source)+' provides to '+nodeName(edge.target)" :aria-pressed="selectedEdge?.id===edge.id" @click="chooseEdge(edge.id)" @keydown.enter.prevent="chooseEdge(edge.id)" @keydown.space.prevent="chooseEdge(edge.id)">
@@ -165,7 +215,7 @@ const timestamp = value => { const date = new Date(Number(value)); return Number
       <ul v-if="filteredEvents.length"><li v-for="(event,index) in filteredEvents" :key="event.id || index"><time>{{ timestamp(event.observed) }}</time> <button v-if="eventNode(event)" type="button" @click="chooseNode(eventNode(event).id)">{{ event.label || event.name }}</button><b v-else>{{ event.label || event.name }}</b> {{ stateText(event.from) }} → {{ stateText(event.to) }}</li></ul>
       <p v-else>{{ events.length ? "No events match this filter." : "No status changes observed in this session." }}</p>
     </div>
-    <p class="orbita-caption">Core glow is decorative. All rendered connections are declared relationships returned by DUMB, not measured network traffic.</p>
+    <p class="orbita-caption">Core glow, particles and orbital waves are decorative. All rendered connections are declared relationships returned by DUMB, not measured network traffic.</p>
   </section>
 </template>
 
@@ -176,10 +226,10 @@ const timestamp = value => { const date = new Date(Number(value)); return Number
 .orbita-header h2{font-size:1.2rem;margin:.2rem 0;color:#e9d8b7}.orbita-header h2 span{font-size:.77em;color:#7dc0ff}.top-metrics{display:flex;gap:1.2rem;flex-wrap:wrap}.top-metrics span{display:grid;gap:.2rem}.top-metrics b{color:#f4d396;font-variant-numeric:tabular-nums;font-size:1.1rem}
 .orbita-toolbar{justify-content:flex-start;font-size:.78rem;color:var(--oc-muted)}.orbita-toolbar label{display:flex;align-items:center;gap:.3rem}.orbita-toolbar input[type=search],.orbita-toolbar button,.orbita-inspector button{border:1px solid #416786;color:var(--oc-text);background:#101a30;border-radius:4px;padding:.4rem .55rem;font:inherit}.orbita-toolbar input{max-width:100%}.orbita-toolbar button:hover,.orbita-inspector button:hover{background:#1b3558}.orbita-readout{margin-left:auto;color:#a6c8ef;font-variant-numeric:tabular-nums}.orbita-notice{margin:.5rem;color:#ffe0a6;font-size:.8rem}
 .orbita-body{display:grid;grid-template-columns:minmax(0,1fr) clamp(13rem, 19vw, 18rem);gap:.65rem;padding:.65rem 0}.orbita-graph{background:radial-gradient(ellipse at 50% 60%,#052554 0%,#06142b 30%,#030714 70%);border:1px solid #214668;border-radius:2px;overflow:auto;min-width:0;max-height:76vh;position:relative;scrollbar-color:#345d8b #050b19}.orbita-svg{display:block;min-width:0;height:auto}.node-label{fill:#fff0d6;font-size:11px;font-weight:600;font-family:ui-monospace,Consolas,monospace;paint-order:stroke;stroke:#040914;stroke-width:3px;stroke-linejoin:round}.orbita-edge,.orbita-node{cursor:pointer;outline:none}.edge-line{opacity:.57;pointer-events:none}.edge-selected .edge-line,.orbita-edge:focus .edge-line,.orbita-edge:hover .edge-line{opacity:1;stroke-width:2.6px}.orbita-node:focus>circle:nth-child(2),.orbita-node:hover>circle:nth-child(2){stroke:#fff;stroke-width:3px}.orbita-toolbar :focus-visible,.orbita-inspector button:focus-visible,.orbita-graph:focus-visible{outline:2px solid #fff;outline-offset:2px}
-.decorative-core image{mix-blend-mode:screen;animation:core-breathe 5s ease-in-out infinite alternate}@keyframes core-breathe{0%{opacity:.86}100%{opacity:1}}.core-spark{animation:core-twinkle 2.8s ease-in-out infinite alternate}@keyframes core-twinkle{0%{opacity:.3}100%{opacity:1}}
+.decorative-core image{mix-blend-mode:screen}.decorative-core.motion-active image{animation:core-breathe 4s ease-in-out infinite alternate}@keyframes core-breathe{0%{opacity:.86}100%{opacity:1}}.decorative-core.motion-active .core-spark{animation:core-twinkle 2.8s ease-in-out infinite alternate}.orbita-orbit-trail{animation:orbit-trail 4s linear infinite}@keyframes orbit-trail{to{stroke-dashoffset:-56}}@keyframes core-twinkle{0%{opacity:.3}100%{opacity:1}}
 .orbita-telemetry{display:flex;flex-direction:column;gap:.55rem;min-width:0}.orbita-panel{border:1px solid var(--oc-border);background:#080f20;padding:.72rem;border-radius:2px;overflow-wrap:anywhere;min-width:0}.orbita-panel h3{margin-bottom:.55rem;border-bottom:1px solid var(--oc-border);padding-bottom:.42rem}.panel-number{font:700 2.1rem ui-monospace,Consolas,monospace;color:#4db8ff}.panel-number span{font-size:.95rem;color:var(--oc-muted)}.orbita-panel p{font-size:.76rem;line-height:1.45;color:var(--oc-muted);margin:.36rem 0}.orbita-panel dl{margin:.4rem 0}.orbita-panel dl div{display:flex;justify-content:space-between;gap:.4rem;font-size:.72rem;padding:.3rem 0;border-bottom:1px solid #132a44}.orbita-panel dd{margin:0;color:#f1dba9}.orbita-links{padding:0;list-style:none;max-height:11rem;overflow:auto}.orbita-links button{width:100%;text-align:left;margin:.12rem 0;font-size:.72rem}
 .orbita-timeline{border:1px solid var(--oc-border);padding:.5rem .65rem;border-radius:4px;background:#070e1c}.orbita-timeline h3 span{color:var(--oc-muted);letter-spacing:normal;font-size:.65rem;margin-left:.5rem}.event-track{height:1.2rem;margin:.45rem 0;position:relative}.event-track svg{width:100%;height:100%;display:block;filter:drop-shadow(0 0 2px #377dff)}.event-track i{position:absolute;height:.75rem;width:1px;background:#eeb76b;top:15%}.event-track i:before{content:'';position:absolute;top:-2px;left:-2px;width:5px;height:5px;background:#f5bb78;transform:rotate(45deg)}.orbita-timeline ul{margin:.25rem 0;padding:0;list-style:none;display:flex;gap:.8rem;flex-wrap:wrap;font-size:.7rem}.orbita-timeline p,.orbita-caption{font-size:.7rem;color:var(--oc-muted);margin:.38rem 0}.orbita-caption{padding:.1rem .4rem}
 .orbita-toolbar select,.orbita-timeline select,.orbita-timeline button{border:1px solid #416786;color:var(--oc-text);background:#101a30;border-radius:4px;padding:.3rem .4rem;font:inherit}.orbita-toolbar button:disabled{opacity:.5}.orbita-body--expanded{grid-template-columns:minmax(0,1fr)}.orbita-body--expanded .orbita-telemetry{display:grid;grid-template-columns:repeat(auto-fit,minmax(13rem,1fr))}.orbita-timeline label{font-size:.72rem;color:var(--oc-muted)}
 @media(max-width:850px){.orbita-body{grid-template-columns:minmax(0,1fr)}.orbita-svg{min-width:850px}.orbita-graph{max-height:65vh}.orbita-telemetry{display:grid;grid-template-columns:repeat(auto-fit,minmax(12rem,1fr))}.orbita-readout{margin-left:0}}
-@media(prefers-reduced-motion:reduce){.decorative-core image,.core-spark{animation:none}}
+@media(prefers-reduced-motion:reduce){.decorative-core.motion-active image,.decorative-core.motion-active .core-spark,.orbita-orbit-trail{animation:none}.orbita-motion{display:none}}
 </style>
