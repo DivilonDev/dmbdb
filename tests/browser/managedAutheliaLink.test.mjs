@@ -591,8 +591,11 @@ test('a failed status replacement requires status recovery before interrupted do
     await button('Retry discovery').waitFor()
     assert.equal(await page.getByText(/Loading TPA domains/).count(), 0)
     await button('Retry discovery').click()
-    const rootDomain = page.getByLabel('TPA root FQDN', { exact: true })
-    await rootDomain.waitFor()
+    await expand()
+    const rootDomain = page.locator('details').first().getByRole('combobox', { name: 'TPA root FQDN', exact: true })
+    const selected = rootDomain.locator('option[value="selected"]')
+    await selected.waitFor({ state: 'attached' })
+    assert.equal((await selected.textContent()).trim(), 'example.com (default)')
     assert.equal(await rootDomain.inputValue(), 'selected')
   } finally {
     release.resolve()
