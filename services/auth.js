@@ -2,6 +2,7 @@
  * Authentication service for managing JWT tokens and auth operations
  */
 import axios from 'axios'
+import { observeSharedRefresh } from '../helper/providerContinuity.js'
 
 const TOKEN_KEY = 'dumb_access_token'
 const REFRESH_TOKEN_KEY = 'dumb_refresh_token'
@@ -54,9 +55,10 @@ export const authRepository = () => {
 
     const revision = sessionRevision
     const previousAccess = getAccessToken()
+    const shared = getRememberMe() ? observeSharedRefresh(previousAccess, refreshTokenValue) : null
     const response = await axios.post('/api/auth/refresh', {
       refresh_token: refreshTokenValue
-    })
+    }).finally(() => shared?.stop())
 
     const { access_token, refresh_token } = response.data
 
@@ -68,6 +70,7 @@ export const authRepository = () => {
       && revision === sessionRevision && getAccessToken() === previousAccess
       && getRefreshToken() === refreshTokenValue)
     setTokens(access_token, refresh_token, rememberMe, renewal)
+    if (renewal && rememberMe) shared?.announce(access_token, refresh_token)
 
     return response.data
   }

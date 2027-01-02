@@ -45,8 +45,13 @@ before(async () => {
     app.component('NuxtLink',(_, {slots})=>Vue.h('span',slots.default?.()))
     useProcessesStore().processesList = []
     const auth = useAuthStore()
-    sessionStorage.setItem('dumb_access_token','first')
-    sessionStorage.setItem('dumb_refresh_token','fixture-refresh')
+    const storage = window.rememberedFixture ? localStorage : sessionStorage
+    if (!storage.getItem('dumb_access_token')) {
+      storage.setItem('dumb_access_token','first')
+      storage.setItem('dumb_refresh_token','fixture-refresh')
+      if (window.rememberedFixture) storage.setItem('dumb_remember_me', 'true')
+    }
+    if (window.rememberedFixture) window.loginFixtureAgain = () => authRepository().login('first', 'synthetic', true).then(() => true)
     auth.$patch({user:{username:'first'},authSupported:true,isAuthEnabled:true,hasUsers:false,authMode:'local'})
     installAxios()
     window.renewFixtureSession = () => authRepository().refreshToken().then(() => true)
@@ -297,4 +302,255 @@ test('idle renewal retains an unsaved provider draft but a generic bearer replac
   assert.equal(await mode.inputValue(), 'local')
   assert.equal(await original.evaluate(input => input.isConnected), false)
   assert.deepEqual(writes, [])
+})
+
+// Two separate documents share only a remembered login. The sender uses the
+// actual auth repository, not a fabricated storage event or a username change.
+async function rememberedSettings(t, engine, { insecure = false, noChannel = false } = {}) {
+  const browser = await engine.launch()
+  t.after(() => browser.close())
+  const context = await browser.newContext({ serviceWorkers: 'block' })
+  context.setDefaultTimeout(10000)
+  const site = (insecure ? 'http' : 'https') + '://dashboard.example.org'
+  const issuer = 'https://auth.example.org'
+  const callback = site + '/api/auth/oidc/callback'
+  const release = Promise.withResolvers()
+  const checking = Promise.withResolvers()
+  t.after(() => release.resolve())
+  const state = {
+    access: 'next-access', refresh: 'next-refresh', username: 'first', verifyStatus: 200,
+    writes: [], verifies: 0, renewals: 0, linked: false, failedReadback: false, errors: [],
+  }
+  await context.addInitScript(disabled => {
+    globalThis.defineNuxtPlugin = plugin => plugin
+    window.rememberedFixture = true
+    window.credentialEvents = 0
+    window.invalidPayload = false
+    window.sentAnswers = []
+    window.addEventListener('storage', event => {
+      if (event.isTrusted && ['dumb_access_token', 'dumb_refresh_token'].includes(event.key)) window.credentialEvents++
+    })
+    if (disabled) {
+      Object.defineProperty(window, 'BroadcastChannel', { value: undefined })
+    } else if (window.BroadcastChannel) {
+      const NativeChannel = window.BroadcastChannel
+      window.BroadcastChannel = class extends NativeChannel {
+        postMessage(data) {
+          if (this.name === 'dumb.provider-renewal.v1') {
+            const keys = Object.keys(data).sort().join(',')
+            if (!(data.ask instanceof Uint8Array) || data.ask.length !== 32 ||
+                !['ask', 'answer,ask'].includes(keys)) window.invalidPayload = true
+            if (data.answer) {
+              if (!(data.answer instanceof ArrayBuffer) || data.answer.byteLength !== 32) window.invalidPayload = true
+              window.sentAnswers.push(data.answer)
+            }
+          }
+          return super.postMessage(data)
+        }
+      }
+    }
+  }, noChannel)
+  await context.route('**/*', async route => {
+    const request = route.request()
+    const url = new URL(request.url())
+    if (url.origin !== site) return route.abort()
+    const key = request.method() + ' ' + url.pathname
+    const json = data => route.fulfill({ json: data })
+    if (url.pathname === '/settings') return route.fulfill({
+      contentType: 'text/html', body: '<div id="app"></div><script type="module" src="/fixture.js"></script>',
+    })
+    if (url.pathname === '/fixture.js') return route.fulfill({ contentType: 'text/javascript', body: bundle })
+    if (key === 'GET /api/process/capabilities') return json({
+      auth_oidc: true, auth_hybrid: true, authelia_integration: true,
+    })
+    if (key === 'POST /api/auth/refresh' || key === 'POST /api/auth/login') {
+      if (key === 'POST /api/auth/refresh') state.renewals++
+      return json({ access_token: state.access, refresh_token: state.refresh })
+    }
+    if (key === 'POST /api/auth/verify') {
+      state.verifies++
+      checking.resolve()
+      await release.promise
+      return route.fulfill({ status: state.verifyStatus, json: {
+        valid: url.searchParams.get('token') === state.access, username: state.username,
+      } })
+    }
+    const mode = state.linked ? 'hybrid' : 'local'
+    if (key === 'GET /api/auth/status') return json({
+      enabled: true, has_users: true, mode, local_login_enabled: true, oidc_login_enabled: state.linked,
+    })
+    if (key === 'GET /api/auth/provider') return json({
+      mode, oidc: !state.linked ? { enabled: false } : {
+        enabled: true, source: 'managed', issuer_url: issuer, client_id: 'dumb',
+        client_secret_configured: true, redirect_uri: callback,
+      },
+    })
+    if (key === 'GET /api/integrations/authelia/status') {
+      if (state.failedReadback) return route.fulfill({ status: 502, json: {} })
+      return json({
+        managed: { enabled: true, configured: true, public_url: issuer, cookie_domain: 'example.org',
+          port: 9091, clients: state.linked ? ['dumb'] : [] },
+        tpa: { enabled: false, integration_token_configured: false },
+        dumb_auth: { enabled: true, mode, oidc: { enabled: state.linked, source: state.linked ? 'managed' : null } },
+        dumb_frontend: { enabled: true, port: 3005 }, forward_auth: { configured: false },
+      })
+    }
+    if (request.method() !== 'GET') state.writes.push(key)
+    if (key === 'POST /api/integrations/authelia/link-dumb') {
+      state.linked = state.failedReadback = true
+      return json({ linked: true, source: 'managed', mode: 'hybrid', redirect_uri: callback, local_fallback_enabled: true })
+    }
+    return json({})
+  })
+  const open = async () => {
+    const page = await context.newPage()
+    page.on('pageerror', error => state.errors.push(error.name))
+    await page.goto(site + '/settings#authentication')
+    await page.getByLabel(/^Authentication mode/).waitFor()
+    return page
+  }
+  const sender = await open()
+  const page = await open()
+  const mode = page.getByLabel(/^Authentication mode/)
+  const client = page.getByLabel(/^Client ID/)
+  const secret = page.getByLabel(/Client secret/)
+  const draft = async () => {
+    await mode.selectOption('hybrid')
+    await page.getByLabel(/^Provider preset/).selectOption('external-authelia')
+    await client.fill('unsaved-client')
+    await secret.fill('synthetic-draft')
+  }
+  const renew = async () => {
+    await sender.evaluate(() => window.renewFixtureSession())
+    await page.waitForFunction(() => window.credentialEvents > 0)
+  }
+  const ready = async () => {
+    await mode.waitFor()
+    for (const tab of [page, sender]) {
+      const clean = await tab.evaluate(() => {
+        const storage = JSON.stringify([localStorage, sessionStorage])
+        return !window.invalidPayload && !storage.includes('unsaved-client') && !storage.includes('synthetic-draft')
+      })
+      assert.equal(clean, true)
+    }
+    assert.deepEqual(state.errors, [])
+  }
+  return { state, page, sender, checking, release, mode, client, secret, draft, renew, ready }
+}
+
+for (const engine of [chromium, firefox]) {
+  test(engine.name() + ': another tab renews a remembered session without persisting the provider draft',
+    { timeout: 30000 }, async t => {
+      const ui = await rememberedSettings(t, engine)
+      await ui.draft()
+      assert.equal(await ui.page.getByText(/will reset unsaved provider settings/).count(), 0)
+      await ui.renew()
+      await ui.checking.promise
+      assert.equal(await ui.mode.count(), 0)
+      assert.equal(await ui.secret.count(), 0)
+      ui.release.resolve()
+      await ui.ready()
+      assert.equal(await ui.client.inputValue(), 'unsaved-client')
+      assert.equal(await ui.secret.inputValue(), 'synthetic-draft')
+      assert.equal(ui.state.verifies, 1)
+      assert.equal(ui.state.renewals, 1)
+      assert.deepEqual(ui.state.writes, [])
+    })
+
+  test(engine.name() + ': a failed readback remains recoverable, never resubmitted, across a shared renewal',
+    { timeout: 30000 }, async t => {
+      const ui = await rememberedSettings(t, engine)
+      const { state, page } = ui
+      const retry = page.getByTestId('managed-link-retry')
+      await ui.mode.selectOption('hybrid')
+      await page.getByRole('combobox', { name: 'Route handling', exact: true }).selectOption('manual')
+      await page.getByRole('button', { name: 'Review managed link' }).click()
+      await page.getByRole('button', { name: 'Confirm and link' }).click()
+      await retry.waitFor()
+      await page.getByText(/DUMB sign-in is linked/).waitFor()
+      state.failedReadback = false
+      await ui.renew()
+      await ui.checking.promise
+      assert.equal(await retry.count(), 0)
+      assert.equal(await page.getByTestId('managed-link-feedback').count(), 0)
+      ui.release.resolve()
+      await retry.waitFor()
+      assert.equal(await page.getByRole('button', { name: 'Confirm and link' }).count(), 0)
+      assert.equal(state.verifies, 1)
+      await retry.click()
+      await page.getByText(/Current settings refreshed/).waitFor()
+      assert.equal(state.verifies, 2)
+      assert.deepEqual(state.writes, ['POST /api/integrations/authelia/link-dumb'])
+      await ui.ready()
+    })
+}
+
+for (const unchanged of ['access', 'refresh']) {
+  test('a genuine renewal can change just one shared key: same ' + unchanged, { timeout: 20000 }, async t => {
+    const ui = await rememberedSettings(t, chromium)
+    await ui.draft()
+    ui.state[unchanged] = await ui.sender.evaluate(key => localStorage.getItem('dumb_' + key + '_token'), unchanged)
+    await ui.renew()
+    await ui.checking.promise
+    ui.release.resolve()
+    await ui.ready()
+    assert.equal(await ui.client.inputValue(), 'unsaved-client')
+    assert.equal(await ui.page.evaluate(() => window.credentialEvents), 1)
+    assert.equal(ui.state.verifies, 1)
+  })
+}
+
+for (const scenario of ['insecure', 'noChannel', 'other user', 'failed check', 'logout', 'overtaken']) {
+  test('cross-tab provider continuity fails closed: ' + scenario, { timeout: 25000 }, async t => {
+    const ui = await rememberedSettings(t, chromium, { [scenario]: true })
+    const { state, page, sender } = ui
+    const unsupported = ['insecure', 'noChannel'].includes(scenario)
+    await ui.draft()
+    if (unsupported) await page.getByText(/will reset unsaved provider settings/).waitFor()
+    if (scenario === 'other user') state.username = 'replacement'
+    if (scenario === 'failed check') state.verifyStatus = 401
+    await ui.renew()
+    if (!unsupported) {
+      await ui.checking.promise
+      assert.equal(await ui.secret.count(), 0)
+      if (scenario === 'logout' || scenario === 'overtaken') {
+        await sender.evaluate(clear => {
+          if (clear) localStorage.removeItem('dumb_refresh_token')
+          else localStorage.setItem('dumb_access_token', 'another-login')
+        }, scenario === 'logout')
+        await page.waitForFunction(() => window.credentialEvents >= 3)
+      }
+    }
+    ui.release.resolve()
+    await ui.ready()
+    assert.equal(await ui.mode.inputValue(), 'local')
+    assert.equal(state.verifies, unsupported ? 0 : 1)
+    assert.equal(state.renewals, 1)
+    assert.deepEqual(state.writes, [])
+  })
+}
+
+test('the same username logging in again cannot reuse an earlier proof', { timeout: 25000 }, async t => {
+  const ui = await rememberedSettings(t, chromium)
+  await ui.draft()
+  ui.release.resolve()
+  await ui.renew()
+  await ui.page.waitForFunction(() => window.credentialEvents === 2)
+  await ui.ready()
+  assert.equal(await ui.client.inputValue(), 'unsaved-client')
+  await ui.sender.evaluate(() => {
+    const channel = new BroadcastChannel('dumb.provider-renewal.v1')
+    channel.onmessage = event => {
+      if (event.data.ask) channel.postMessage({ ask: event.data.ask, answer: window.sentAnswers[0] })
+      channel.close()
+    }
+  })
+  ui.state.access = 'same-user-login'
+  ui.state.refresh = 'same-user-refresh'
+  await ui.sender.evaluate(() => window.loginFixtureAgain())
+  await ui.page.waitForFunction(() => window.credentialEvents === 4)
+  await ui.ready()
+  assert.equal(await ui.mode.inputValue(), 'local')
+  assert.equal(ui.state.verifies, 1)
+  assert.deepEqual(ui.state.writes, [])
 })

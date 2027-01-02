@@ -1,5 +1,6 @@
 <template>
-  <div class="dumb-page dumb-panel p-4 sm:p-6">
+  <p v-if="suspended" role="status">Checking your sign-in before showing provider settings…</p>
+  <div v-else class="dumb-page dumb-panel p-4 sm:p-6">
     <div class="dumb-panel-heading mb-4">
       <div class="min-w-0">
         <h3 class="text-lg font-semibold">Sign-in provider</h3>
@@ -36,6 +37,9 @@
       </p>
     </div>
 
+    <p v-if="!canCheckSharedRenewal()" class="mb-3 text-sm text-[var(--app-text-muted)]">
+      A sign-in change in another tab will reset unsaved provider settings.
+    </p>
     <div v-if="loading" class="text-sm text-[var(--app-text-muted)]">Loading provider settings…</div>
     <form v-else class="grid min-w-0 gap-4 lg:grid-cols-2" @submit.prevent="save">
       <fieldset class="contents" :disabled="busy || linkFlow.needsRefresh">
@@ -287,6 +291,7 @@
 </template>
 
 <script setup>
+import { canCheckSharedRenewal } from '~/helper/providerContinuity.js'
 import axios from 'axios'
 import ManagedLinkReview from '~/components/ManagedLinkReview.vue'
 import { useManagedLink } from '~/composables/useManagedLink.js'
@@ -306,6 +311,7 @@ import {
 } from '~/helper/oidcRedirectUri.js'
 
 const props = defineProps({
+  suspended: { type: Boolean, default: false },
   hybridSupported: {
     type: Boolean,
     default: false,
@@ -339,7 +345,7 @@ const displayReads = useDisplayReads({
     displayStatusPending = false
     if (restartDisplay) managedAutheliaStatus.value = null
     loading.value = false
-    if (restartDisplay && canRead && displayMounted && !busy.value) void load({ display: true })
+    if (!props.suspended && restartDisplay && canRead && displayMounted && !busy.value) void load({ display: true })
   },
 })
 const loading = ref(true)
@@ -567,6 +573,7 @@ const load = async ({ display = false } = {}) => {
 }
 
 const test = async () => {
+  if (props.suspended) return
   busy.value = true
   message.value = ''
   try {
@@ -623,7 +630,7 @@ const linkFlow = useManagedLink({
 })
 
 const save = async () => {
-  if (busy.value || linkFlow.needsRefresh) return
+  if (props.suspended || busy.value || linkFlow.needsRefresh) return
   message.value = ''
   if (managedLink.value) return linkFlow.review()
   busy.value = true

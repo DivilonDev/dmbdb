@@ -1,4 +1,7 @@
 <script setup>
+import { onBeforeUnmount } from 'vue'
+import { authRepository as sessionRepository } from '~/services/auth.js'
+import { providerContinuity } from '~/helper/providerContinuity.js'
 import ExternalConnections from '~/components/ExternalConnections.vue'
 import RemoteAgents from '~/components/RemoteAgents.vue'
 import { useStorage } from '@vueuse/core'
@@ -62,12 +65,36 @@ const clearProviderSupport = () => {
   authHybridSupported.value = false
   managedAutheliaSupported.value = false
 }
+const providerSuspended = ref(false)
+const continuity = providerContinuity({
+  eligible: () => displayMounted && authOidcSupported.value && !!authProviderPanel.value,
+  principal: () => authStore.isAuthEnabled && authStore.isAuthenticated ? authStore.user?.username : null,
+  verify: (token, signal) => sessionRepository().verifyToken(token, { signal }),
+  suspend: () => { providerSuspended.value = true },
+})
+async function resumeProvider(serial, canRead) {
+  const valid = canRead && await continuity.confirmed()
+  if (!displayMounted || serial !== displaySessionSerial) return
+  if (!valid || !continuity.stillCurrent()) {
+    clearProviderSupport()
+    await nextTick() // Discard the old component before loading any new account.
+    if (!displayMounted || serial !== displaySessionSerial) return
+  }
+  continuity.release()
+  providerSuspended.value = false
+  if (canRead) void loadAuthCapabilities(null, true)
+}
 const displayReads = useDisplayReads({
+  onStorageChange: continuity.storage,
   onSessionChange: ({ canRead, replayFor, sameAccountRenewal }) => {
     selectedProtectionService.value = null
     const serial = ++displaySessionSerial
     settingsCapabilities.value = null
     authCapabilitiesLoaded.value = false
+    if (providerSuspended.value) {
+      void resumeProvider(serial, canRead)
+      return
+    }
     // A real status replay can finish before the parent's capability reload.
     // Keep only that pending panel instance, hidden and inert, so a remount
     // cannot manufacture another status GET. For all other invalidations,
@@ -126,9 +153,9 @@ const goToOnboarding = async () => {
   }
 }
 
-const loadAuthCapabilities = async (retention = null) => {
+const loadAuthCapabilities = async (retention = null, replacement = false) => {
   const ticket = displayReads.request(
-    { kind: 'capabilities', timeout: 15000 },
+    { replacement, kind: 'capabilities', timeout: 15000 },
     observeAttempt => processService.getCapabilities({ timeout: 15000, observeAttempt }),
   )
   let capabilities = {}
@@ -572,6 +599,7 @@ const handleDisableAuth = async () => {
 
 onMounted(() => {
   displayMounted = true
+  continuity.start()
   initAppearance()
   loadAuthCapabilities()
   loadServiceUiStatus()
@@ -582,6 +610,10 @@ onMounted(() => {
   if (authStore.hasUsers) {
     loadUsers()
   }
+})
+onBeforeUnmount(() => {
+  displayMounted = false
+  continuity.stop()
 })
 </script>
 
@@ -918,6 +950,7 @@ onMounted(() => {
         <AuthProviderSettings
           v-if="authOidcSupported"
           ref="authProviderPanel"
+          :suspended="providerSuspended"
           v-show="authCapabilitiesLoaded"
           :inert="authCapabilitiesLoaded ? undefined : ''"
           :hybrid-supported="authHybridSupported"

@@ -14,7 +14,7 @@ function createContext() {
     const renewal = event?.type === 'dumb:session-change'
       && authRepository().isSessionRenewal?.(event) === true
     const replayFor = pool.invalidate({ allowReplay: renewal })
-    for (const observer of observers) observer(replayFor, renewal)
+    for (const observer of observers) observer(replayFor, renewal, event?.type === 'storage' ? event : null)
   }
   return { pool, observers, invalidate }
 }
@@ -29,14 +29,14 @@ function contextForCurrentDocument() {
     target.addEventListener('dumb:session-change', context.invalidate)
     target.addEventListener('storage', event => {
       if (event.key === null || ['dumb_access_token', 'dumb_refresh_token', 'dumb_remember_me'].includes(event.key)) {
-        context.invalidate()
+        context.invalidate(event)
       }
     })
   }
   return context
 }
 
-export function useDisplayReads({ onSessionChange = () => {} } = {}) {
+export function useDisplayReads({ onStorageChange, onSessionChange = () => {} } = {}) {
   const authStore = useAuthStore()
   const auth = authRepository()
   const context = contextForCurrentDocument()
@@ -84,7 +84,8 @@ export function useDisplayReads({ onSessionChange = () => {} } = {}) {
     return true
   }
 
-  function onInvalidated(replayFor, renewal) {
+  function onInvalidated(replayFor, renewal, storageEvent) {
+    if (storageEvent) onStorageChange?.(storageEvent)
     const nextAccount = readScope().account
     const continuing = Boolean(renewal && nextAccount && nextAccount === activeAccount)
     activeAccount = nextAccount
