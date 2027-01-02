@@ -765,6 +765,8 @@
 import axios from 'axios'
 import ManagedLinkReview from '~/components/ManagedLinkReview.vue'
 import { useManagedLink } from '~/composables/useManagedLink.js'
+import { useDisplayReads } from '~/composables/useDisplayReads.js'
+import { displayReadAxiosConfig } from '~/helper/displayReadAxios.js'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 
 const props = defineProps({
@@ -778,6 +780,43 @@ const props = defineProps({
   },
 })
 
+let displayMounted = false
+let statusLoadPending = false
+let domainsLoadPending = false
+let displayStatusPending = false
+let displayDomainsPending = false
+let postWriteStatus = null
+const displayReads = useDisplayReads({
+  onSessionChange: ({ canRead, sameAccountRenewal }) => {
+    // Only invalidate an outstanding display/load operation here. The managed
+    // link review owns its own identity checks and post-write evidence.
+    if (!statusLoadPending && !domainsLoadPending) return
+    // Preserve only a same-account retry that Axios is already performing.
+    // Each later attempt must still prove its bearer before applying data.
+    if (canRead && sameAccountRenewal && postWriteStatus?.ticket?.renewal?.()) return
+    if (canRead && displayMounted && postWriteStatus && displayReads.restartReadback()) return
+    const discardStatus = postWriteStatus !== null
+    postWriteStatus = null
+    if (discardStatus) message.value = ''
+    const restartDisplay = displayStatusPending || displayDomainsPending
+    statusLoadPending = false
+    domainsLoadPending = false
+    displayStatusPending = false
+    displayDomainsPending = false
+    if (discardStatus || restartDisplay) {
+      status.value = null
+      tpaDomains.value = []
+      tpaRouteApplications.value = []
+      selectedTpaDomainId.value = ''
+      tpaDomainsError.value = ''
+    }
+    tpaDomainsLoading.value = false
+    loading.value = false
+    if (restartDisplay && canRead && displayMounted && !busy.value) {
+      void load({ display: true, replacement: true })
+    }
+  },
+})
 const loading = ref(true)
 const busy = ref(false)
 const status = ref(null)
@@ -1013,25 +1052,48 @@ const applyTpaDomains = (result) => {
   applyTpaRouteSuggestion(false)
 }
 
-const loadTpaDomains = async () => {
+const loadTpaDomains = async ({
+  display = true, owner = null, replacement = false, parentCurrent = () => true,
+} = {}) => {
   if (!status.value?.tpa?.enabled) {
+    displayReads.cancel('tpa-domains')
+    domainsLoadPending = false
+    displayDomainsPending = false
     tpaDomains.value = []
     tpaRouteApplications.value = []
     selectedTpaDomainId.value = ''
+    tpaDomainsLoading.value = false
     return
   }
+  const ticket = displayReads.request(
+    {
+      replacement, kind: 'tpa-domains', timeout: axios.defaults?.timeout ?? 0, fresh: !display, trackRenewal: Boolean(owner),
+    },
+    observeAttempt => axios.get('/api/integrations/authelia/tpa-domains', displayReadAxiosConfig(axios, observeAttempt)).then(response => response.data),
+  )
+  // Status and domain discovery are consecutive phases of the same readback.
+  // Only the active phase can prove an Axios retry for this operation.
+  if (owner) owner.ticket = ticket
+  const isCurrent = () => parentCurrent() && (owner ? owner.ticket === ticket : ticket.isCurrent())
+  domainsLoadPending = true
+  displayDomainsPending = display
   tpaDomainsLoading.value = true
   tpaDomainsError.value = ''
   try {
-    const result = (await axios.get('/api/integrations/authelia/tpa-domains')).data
-    applyTpaDomains(result)
+    const result = await ticket.promise
+    if (isCurrent()) applyTpaDomains(result)
   } catch (error) {
+    if (!isCurrent()) return
     tpaDomains.value = []
     tpaRouteApplications.value = []
     selectedTpaDomainId.value = ''
     tpaDomainsError.value = error.response?.data?.detail || 'Unable to discover TPA domains.'
   } finally {
-    tpaDomainsLoading.value = false
+    if (isCurrent()) {
+      domainsLoadPending = false
+      displayDomainsPending = false
+      tpaDomainsLoading.value = false
+    }
   }
 }
 
@@ -1064,16 +1126,51 @@ const applyStatus = (data) => {
   }
 }
 
-const load = async () => {
+const load = async ({ display = false, replacement = false } = {}) => {
+  displayReads.cancel('tpa-domains')
+  domainsLoadPending = false
+  displayDomainsPending = false
+  if (tpaDomainsLoading.value) {
+    tpaDomainsLoading.value = false
+    tpaDomainsError.value = 'Discovery was interrupted. Retry to reload domains.'
+  }
+  const ticket = displayReads.request(
+    { kind: 'authelia-status', timeout: axios.defaults?.timeout ?? 0, fresh: !display, trackRenewal: !display },
+    observeAttempt => axios.get('/api/integrations/authelia/status', displayReadAxiosConfig(axios, observeAttempt)).then(response => response.data),
+  )
+  const owner = display ? null : { ticket }
+  postWriteStatus = owner
+  const isCurrent = () => owner
+    ? displayMounted && postWriteStatus === owner &&
+      (owner.ticket.isCurrent() || owner.ticket.renewal?.() === 'verified')
+    : ticket.isCurrent()
+  statusLoadPending = true
+  displayStatusPending = display
   loading.value = true
   try {
-    applyStatus((await axios.get('/api/integrations/authelia/status')).data)
-    await loadTpaDomains()
+    const data = await ticket.promise
+    if (!isCurrent()) return
+    applyStatus(data)
+    await loadTpaDomains({ display, owner, replacement, parentCurrent: isCurrent })
   } catch (error) {
+    if (!isCurrent()) return
     messageKind.value = 'error'
     message.value = error.response?.data?.detail || 'Unable to load Authelia integration status.'
   } finally {
-    loading.value = false
+    if (isCurrent() || (owner && postWriteStatus === owner)) {
+      if (!isCurrent()) {
+        status.value = null
+        domainsLoadPending = false
+        displayDomainsPending = false
+        tpaDomainsLoading.value = false
+        messageKind.value = 'error'
+        message.value = 'The session changed. Check the current integration status before continuing.'
+      }
+      postWriteStatus = null
+      statusLoadPending = false
+      displayStatusPending = false
+      loading.value = false
+    }
   }
 }
 
@@ -1088,7 +1185,7 @@ const run = async (action, successMessage) => {
     message.value = typeof successMessage === 'function'
       ? successMessage(result)
       : successMessage
-    await load()
+    await displayReads.readAfterWrite(load)
   } catch (error) {
     messageKind.value = 'error'
     message.value = error.response?.data?.detail || error.message || 'The integration action failed.'
@@ -1221,7 +1318,10 @@ const configureForwardAuth = () => run(
   'ForwardAuth middleware is ready for selected TPA routes.',
 )
 
-onMounted(load)
+onMounted(() => {
+  displayMounted = true
+  void load({ display: true })
+})
 onBeforeUnmount(clearVerificationCode)
 </script>
 

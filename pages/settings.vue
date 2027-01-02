@@ -1,4 +1,7 @@
 <script setup>
+import { onBeforeUnmount } from 'vue'
+import { authRepository as sessionRepository } from '~/services/auth.js'
+import { providerContinuity } from '~/helper/providerContinuity.js'
 import ExternalConnections from '~/components/ExternalConnections.vue'
 import RemoteAgents from '~/components/RemoteAgents.vue'
 import { useStorage } from '@vueuse/core'
@@ -11,6 +14,8 @@ import { useStatusStore } from "~/stores/status.js";
 import { useAuthStore } from "~/stores/auth.js";
 import { useOnboardingStore } from "~/stores/onboarding.js";
 import useService from '~/services/useService.js'
+import { useDisplayReads } from '~/composables/useDisplayReads.js'
+import { nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { useUiStore } from '~/stores/ui.js'
 import { useProjectUpdateNoticesStore } from '~/stores/projectUpdateNotices.js'
@@ -53,6 +58,62 @@ const authStore = useAuthStore()
 const onboardingStore = useOnboardingStore()
 import axios from "axios";
 const { configService, processService } = useService()
+let displayMounted = false
+let displaySessionSerial = 0
+const clearProviderSupport = () => {
+  authOidcSupported.value = false
+  authHybridSupported.value = false
+  managedAutheliaSupported.value = false
+}
+const providerSuspended = ref(false)
+const continuity = providerContinuity({
+  eligible: () => displayMounted && authOidcSupported.value && !!authProviderPanel.value,
+  principal: () => authStore.isAuthEnabled && authStore.isAuthenticated ? authStore.user?.username : null,
+  verify: (token, signal) => sessionRepository().verifyToken(token, { signal }),
+  suspend: () => { providerSuspended.value = true },
+})
+async function resumeProvider(serial, canRead) {
+  const valid = canRead && await continuity.confirmed()
+  if (!displayMounted || serial !== displaySessionSerial) return
+  // A verified renewal can preserve an initialized editor, not the defaults
+  // left by a cancelled or failed first read. Remount those after discovery.
+  if (!valid || !continuity.stillCurrent() || !authProviderPanel.value?.providerInitialized) {
+    clearProviderSupport()
+    await nextTick() // Discard the old component before loading any new account.
+    if (!displayMounted || serial !== displaySessionSerial) return
+  }
+  continuity.release()
+  providerSuspended.value = false
+  if (canRead) void loadAuthCapabilities(null, true)
+}
+const displayReads = useDisplayReads({
+  onStorageChange: continuity.storage,
+  onSessionChange: ({ canRead, replayFor, sameAccountRenewal }) => {
+    selectedProtectionService.value = null
+    const serial = ++displaySessionSerial
+    settingsCapabilities.value = null
+    authCapabilitiesLoaded.value = false
+    if (providerSuspended.value) {
+      void resumeProvider(serial, canRead)
+      return
+    }
+    // A real status replay can finish before the parent's capability reload.
+    // Keep only that pending panel instance, hidden and inert, so a remount
+    // cannot manufacture another status GET. For all other invalidations,
+    // discard it; a failed/obsolete proof never makes its old UI actionable.
+    const replay = canRead && authOidcSupported.value && authProviderPanel.value?.canRetainDisplayStatus?.()
+      ? replayFor?.({ kind: 'authelia-status', timeout: axios.defaults?.timeout ?? 0 })
+      : null
+    const retention = replay ? replay.then(async confirmed => {
+      if (!confirmed && serial === displaySessionSerial) {
+        clearProviderSupport()
+        await nextTick()
+      }
+    }) : null
+    if (!(canRead && sameAccountRenewal) && !retention) clearProviderSupport()
+    if (canRead && displayMounted) void loadAuthCapabilities(retention)
+  },
+})
 const uiStore = useUiStore()
 const projectUpdateNoticesStore = useProjectUpdateNoticesStore()
 const { availableNotices: projectAvailableNotices } = storeToRefs(projectUpdateNoticesStore)
@@ -72,12 +133,14 @@ const utilityGlobalConfig = ref({})
 const selectedProtectionService = ref(null)
 const openSettingsUtility = (tool) => {
   if (tool?.id === 'library-protection') {
+    if (!authCapabilitiesLoaded.value || settingsCapabilities.value?.media_library_protection !== true) return
     selectedProtectionService.value = tool
     return
   }
   const destination = settingsUtilityHref(tool)
   if (destination) router.push(destination)
 }
+const authProviderPanel = ref(null)
 const authCapabilitiesLoaded = ref(false)
 const authOidcSupported = ref(false)
 const authHybridSupported = ref(false)
@@ -92,13 +155,20 @@ const goToOnboarding = async () => {
   }
 }
 
-const loadAuthCapabilities = async () => {
+const loadAuthCapabilities = async (retention = null, replacement = false) => {
+  const ticket = displayReads.request(
+    { replacement, kind: 'capabilities', timeout: 15000 },
+    observeAttempt => processService.getCapabilities({ timeout: 15000, observeAttempt }),
+  )
   let capabilities = {}
   try {
-    capabilities = await processService.getCapabilities()
+    capabilities = await ticket.promise
   } catch (error) {
+    if (!ticket.isCurrent()) return
     console.warn('Authentication capability detection failed:', error)
   }
+  if (retention) await retention
+  if (!ticket.isCurrent()) return
   settingsCapabilities.value = capabilities
   const support = authCapabilitySupport(capabilities)
   authOidcSupported.value = support.oidc
@@ -530,6 +600,8 @@ const handleDisableAuth = async () => {
 }
 
 onMounted(() => {
+  displayMounted = true
+  continuity.start()
   initAppearance()
   loadAuthCapabilities()
   loadServiceUiStatus()
@@ -541,17 +613,21 @@ onMounted(() => {
     loadUsers()
   }
 })
+onBeforeUnmount(() => {
+  displayMounted = false
+  continuity.stop()
+})
 </script>
 
 <template>
   <main class="dumb-page settings-page relative min-h-full flex flex-col gap-7 px-4 py-4 md:px-8 pb-16">
     <InfoBar />
     <MediaProtectionPanel
-      v-if="selectedProtectionService"
+      v-if="selectedProtectionService && authCapabilitiesLoaded && settingsCapabilities?.media_library_protection === true"
       :key="selectedProtectionService.processName"
       :process-name="selectedProtectionService.processName"
       :service-key="selectedProtectionService.serviceKey"
-      :plex-settings-supported="settingsCapabilities.plex_library_settings === true"
+      :plex-settings-supported="settingsCapabilities?.plex_library_settings === true"
       @close="selectedProtectionService = null"
     />
 
@@ -875,11 +951,15 @@ onMounted(() => {
 
         <AuthProviderSettings
           v-if="authOidcSupported"
+          ref="authProviderPanel"
+          :suspended="providerSuspended"
+          v-show="authCapabilitiesLoaded"
+          :inert="authCapabilitiesLoaded ? undefined : ''"
           :hybrid-supported="authHybridSupported"
           :managed-authelia-supported="managedAutheliaSupported"
         />
         <div
-          v-else-if="authCapabilitiesLoaded"
+          v-if="authCapabilitiesLoaded && !authOidcSupported"
           class="rounded-lg border border-slate-700 bg-slate-800 p-4 text-sm text-slate-300 dumb-panel"
         >
           <p class="font-semibold text-slate-100">Single sign-on is unavailable on this DUMB backend</p>
@@ -890,7 +970,7 @@ onMounted(() => {
           </p>
         </div>
         <div
-          v-else
+          v-else-if="!authCapabilitiesLoaded"
           class="rounded-lg border border-slate-700 bg-slate-800 p-4 text-sm text-slate-400 dumb-panel"
         >
           Checking single sign-on support…
