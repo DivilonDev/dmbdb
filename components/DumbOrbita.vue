@@ -93,6 +93,19 @@ const starfield = computed(() => Array.from({length:46},(_,i)=>({
   color:['#54c8ff','#b68aff','#ecf6ff','#79ffd7'][i%4],
   delay:'-'+(i*.43%7)+'s',
 })))
+const celestialRings = computed(() => {
+  const x = geometry.value.center, y = geometry.value.height * .50
+  return Array.from({length:5}, (_,i) => ({
+    x,y,rx:149+i*33,ry:29+i*13,tilt:[-28,28,-7,43,-43][i],
+    color:['#7eeaff','#c39aff','#ffcb86','#66e4ff','#a2b3ff'][i],
+    dur:(8+i*2.7)+'s', offset:'-'+(i*1.77)+'s'
+  }))
+})
+const cometPaths = computed(() => Array.from({length:9},(_,i) => {
+  const x=geometry.value.center, h=geometry.value.height, y=h*.5
+  const side=i%2===0?1:-1, dx=160+i*23
+  return {d: 'M '+(x-side*dx)+' '+(y-h*.31+i*10)+' C '+(x-side*310)+' '+(y-h*.06)+' '+(x+side*290)+' '+(y+h*.12)+' '+(x+side*dx)+' '+(y+h*.30-i*9), color:['#7ddcff','#d8b7ff','#f9ca8d'][i%3], dur:(6+i*.63)+'s',delay:'-'+(i*.89)+'s'}
+}))
 const edgeLabel = e => e.strength === 'soft_linkage' ? 'Documented / optional' : e.strength === 'hard_configured' ? 'Configured dependency' : 'Runtime dependency'
 const counts = computed(() => ({ all: geometry.value.nodes.length, running: geometry.value.nodes.filter(n => n.state === 'running').length, disabled: geometry.value.nodes.filter(n => n.enabled === false).length, known: geometry.value.nodes.filter(n => n.state !== 'unknown').length }))
 const top = 36
@@ -170,8 +183,19 @@ const timestamp = value => { const date = new Date(Number(value)); return Number
           <defs>
             <radialGradient id="orbita-core-halo"><stop offset="0" stop-color="#1184ff" stop-opacity=".55"/><stop offset="1" stop-color="#0036bd" stop-opacity="0"/></radialGradient>
             <filter id="orbita-blur" x="-60%" y="-50%" width="220%" height="200%"><feGaussianBlur stdDeviation="3"/></filter><radialGradient id="orbita-white-core"><stop offset="0" stop-color="#f0fcff" stop-opacity=".8"/><stop offset=".23" stop-color="#90deff" stop-opacity=".46"/><stop offset="1" stop-color="#125fff" stop-opacity="0"/></radialGradient>
+            <radialGradient id="orbita-nebula-violet"><stop stop-color="#5423a8" stop-opacity=".36"/><stop offset=".48" stop-color="#251461" stop-opacity=".22"/><stop offset="1" stop-color="#120829" stop-opacity="0"/></radialGradient>
+            <radialGradient id="orbita-nebula-cyan"><stop stop-color="#077fac" stop-opacity=".30"/><stop offset=".55" stop-color="#065d84" stop-opacity=".12"/><stop offset="1" stop-color="#04182c" stop-opacity="0"/></radialGradient>
+            <radialGradient id="orbita-nucleus"><stop stop-color="#ffffff"/><stop offset=".13" stop-color="#d8fbff"/><stop offset=".27" stop-color="#88d8ff"/><stop offset=".43" stop-color="#546aff" stop-opacity=".8"/><stop offset=".67" stop-color="#7439a9" stop-opacity=".32"/><stop offset="1" stop-color="#291769" stop-opacity="0"/></radialGradient>
+            <linearGradient id="orbita-ring-light"><stop stop-color="#4577c6" stop-opacity=".08"/><stop offset=".30" stop-color="#8bddff" stop-opacity=".65"/><stop offset=".56" stop-color="#fff5df"/><stop offset=".83" stop-color="#ba7dff" stop-opacity=".85"/><stop offset="1" stop-color="#404f9f" stop-opacity=".08"/></linearGradient>
+            <filter id="orbita-bloom" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="7"/></filter>
             <marker id="orbita-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7Z" fill="#9bd6ff"/></marker>
           </defs>
+          <g aria-hidden="true" pointer-events="none">
+            <ellipse :cx="geometry.center*.72" :cy="geometry.height*.32" rx="480" :ry="geometry.height*.56" fill="url(#orbita-nebula-violet)" transform="rotate(-13 460 180)"/>
+            <ellipse :cx="geometry.center*1.32" :cy="geometry.height*.68" rx="490" :ry="geometry.height*.46" fill="url(#orbita-nebula-cyan)" transform="rotate(-18 850 420)"/>
+            <ellipse :cx="geometry.center" :cy="geometry.height*.50" rx="570" :ry="geometry.height*.48" fill="none" stroke="#6884c9" stroke-width=".6" opacity=".23"/>
+            <ellipse :cx="geometry.center" :cy="geometry.height*.50" rx="610" :ry="geometry.height*.45" fill="none" stroke="#9e70dc" stroke-width=".6" opacity=".24" stroke-dasharray="2 12"/>
+          </g>
           <g aria-hidden="true" pointer-events="none" class="orbita-starfield">
             <circle v-for="(star,i) in starfield" :key="'star'+i" :cx="star.x" :cy="star.y" :r="star.r" :fill="star.color" :style="{animationDelay:star.delay}" class="orbita-star"/>
           </g>
@@ -181,6 +205,34 @@ const timestamp = value => { const date = new Date(Number(value)); return Number
             <ellipse :cx="geometry.center" :cy="geometry.height*.48" rx="38" :ry="geometry.height*.36" fill="url(#orbita-white-core)" opacity=".8"/><path v-for="(s,i) in strands.slice(0,35)" :key="'blur'+i" :d="s.d" :stroke="s.color" stroke-width="5.5" fill="none" :opacity="s.opacity*.7" filter="url(#orbita-blur)"/>
             <path v-for="(s,i) in strands" :key="'strand'+i" :d="s.d" :stroke="s.color" :opacity="s.opacity" stroke-width="1.15" fill="none" stroke-linecap="round"/>
             <image href="/images/orbita-core.png" :x="geometry.center-222" :y="top-17" width="444" :height="geometry.height-44" preserveAspectRatio="none" opacity=".66" aria-hidden="true"/><g v-for="(s,i) in sparks" :key="'spark'+i" class="core-spark" :style="{animationDelay: ((i%7)*-.51)+'s'}"><circle :cx="s.x" :cy="s.y" :r="s.r*3" fill="#63bfff" opacity=".8" filter="url(#orbita-blur)"/><circle :cx="s.x" :cy="s.y" :r="s.r" fill="#e1f8ff"/></g>
+            <!-- A visual, non-telemetry 3D-inspired stellar engine. All geometry is decorative. -->
+            <g class="orbita-stellar-engine" pointer-events="none">
+              <g v-for="(ring,i) in celestialRings" :key="'stellar-ring'+i" :transform="'translate('+ring.x+' '+ring.y+') rotate('+ring.tilt+')'">
+                <ellipse :rx="ring.rx" :ry="ring.ry" :stroke="ring.color" stroke-width="8" opacity=".19" fill="none" filter="url(#orbita-bloom)"/>
+                <ellipse :rx="ring.rx" :ry="ring.ry" :stroke="ring.color" stroke-width=".9" opacity=".47" fill="none"/>
+                <ellipse :rx="ring.rx" :ry="ring.ry" stroke="url(#orbita-ring-light)" stroke-width="2.2" stroke-dasharray="100 240 40 170" fill="none" class="stellar-ring-shimmer"/>
+                <g v-if="motionActive" class="stellar-orbit-comet">
+                  <animateMotion :path="'M '+(-ring.rx)+' 0 A '+ring.rx+' '+ring.ry+' 0 1 1 '+ring.rx+' 0 A '+ring.rx+' '+ring.ry+' 0 1 1 '+(-ring.rx)+' 0'" :dur="ring.dur" :begin="ring.offset" repeatCount="indefinite" rotate="auto"/>
+                  <ellipse cx="-20" rx="27" ry="3" :fill="ring.color" opacity=".43" filter="url(#orbita-bloom)"/>
+                  <ellipse cx="-11" rx="13" ry="1.8" :fill="ring.color" opacity=".8"/>
+                  <circle r="8" :fill="ring.color" filter="url(#orbita-blur)"/><circle r="3.3" fill="#fffdf3"/>
+                </g>
+              </g>
+              <circle :cx="geometry.center" :cy="geometry.height*.5" r="115" fill="url(#orbita-nucleus)" opacity=".8" class="stellar-nucleus"/>
+              <g :transform="'translate('+geometry.center+' '+geometry.height*.5+')'" opacity=".71">
+                <circle r="36" stroke="#d3faff" stroke-width=".8" stroke-dasharray="2 6" fill="none"/>
+                <circle r="49" stroke="#b48cff" stroke-width="1" stroke-dasharray="18 8 3 8" fill="none" class="stellar-ring-shimmer"/>
+                <path d="M-86 0 H86 M0 -70 V70 M-28 -28 L28 28 M-28 28 L28 -28" stroke="#bce8ff" stroke-width=".55" opacity=".56"/>
+              </g>
+              <g v-if="motionActive" data-testid="orbita-stellar-comets">
+                <g v-for="(co,i) in cometPaths" :key="'comet'+i">
+                  <path :d="co.d" :stroke="co.color" opacity=".20" stroke-width=".9" fill="none"/>
+                  <g><animateMotion :path="co.d" :dur="co.dur" :begin="co.delay" repeatCount="indefinite" rotate="auto"/>
+                  <ellipse cx="-32" rx="40" ry="2.1" :fill="co.color" opacity=".4" filter="url(#orbita-bloom)"/>
+                  <ellipse cx="-16" rx="19" ry="1.2" :fill="co.color" opacity=".84"/><circle r="3" fill="#ffffff"/></g>
+                </g>
+              </g>
+            </g>
             <g v-if="motionActive" data-testid="orbita-motion" class="orbita-motion" aria-hidden="true" pointer-events="none">
               <!-- These particles follow imaginary decorative filaments, not topology edges. -->
               <g v-for="(flow,i) in flowingSparks" :key="'flow'+i" class="orbita-flow-particle">
@@ -259,6 +311,7 @@ const timestamp = value => { const date = new Date(Number(value)); return Number
 .orbita-toolbar{justify-content:flex-start;font-size:.78rem;color:var(--oc-muted)}.orbita-toolbar label{display:flex;align-items:center;gap:.3rem}.orbita-toolbar input[type=search],.orbita-toolbar button,.orbita-inspector button{border:1px solid #416786;color:var(--oc-text);background:#101a30;border-radius:4px;padding:.4rem .55rem;font:inherit}.orbita-toolbar input{max-width:100%}.orbita-toolbar button:hover,.orbita-inspector button:hover{background:#1b3558}.orbita-readout{margin-left:auto;color:#a6c8ef;font-variant-numeric:tabular-nums}.orbita-notice{margin:.5rem;color:#ffe0a6;font-size:.8rem}
 .orbita-body{display:grid;grid-template-columns:minmax(0,1fr) clamp(13rem, 19vw, 18rem);gap:.65rem;padding:.65rem 0}.orbita-graph{background:radial-gradient(ellipse at 50% 60%,#052554 0%,#06142b 30%,#030714 70%);border:1px solid #214668;border-radius:2px;overflow:auto;min-width:0;max-height:76vh;position:relative;scrollbar-color:#345d8b #050b19}.orbita-svg{display:block;min-width:0;height:auto}.node-label{fill:#fff0d6;font-size:11px;font-weight:600;font-family:ui-monospace,Consolas,monospace;paint-order:stroke;stroke:#040914;stroke-width:3px;stroke-linejoin:round}.orbita-edge,.orbita-node{cursor:pointer;outline:none}.edge-halo{opacity:.12;pointer-events:none}.edge-line{opacity:.5;pointer-events:none}.edge-selected .edge-halo{opacity:.36}.edge-selected .edge-line,.orbita-edge:focus .edge-line,.orbita-edge:hover .edge-line{opacity:1;stroke-width:2.6px}.orbita-node:focus>.orbita-node-outline,.orbita-node:hover>.orbita-node-outline{stroke:#fff;stroke-width:3px}.orbita-toolbar :focus-visible,.orbita-inspector button:focus-visible,.orbita-graph:focus-visible{outline:2px solid #fff;outline-offset:2px}
 .decorative-core image{mix-blend-mode:screen}.decorative-core.motion-active image{animation:core-breathe 4s ease-in-out infinite alternate}@keyframes core-breathe{0%{opacity:.45}100%{opacity:.78}}.decorative-core.motion-active .core-spark{animation:core-twinkle 2.8s ease-in-out infinite alternate}.orbita-orbit-trail{animation:orbit-trail 4s linear infinite}.orbita-star{opacity:.34}.motion-active .orbita-star{animation:star-drift 5s ease-in-out infinite alternate}.orbita-node-pulse{transform-box:fill-box;transform-origin:center;animation:node-ripple 3s ease-out infinite;pointer-events:none}@keyframes star-drift{0%{opacity:.18;transform:translate(0,0)}100%{opacity:.8;transform:translate(4px,-7px)}}@keyframes node-ripple{0%{opacity:.85;transform:scale(.9)}100%{opacity:0;transform:scale(1.38)}}@keyframes orbit-trail{to{stroke-dashoffset:-56}}@keyframes core-twinkle{0%{opacity:.3}100%{opacity:1}}
+.orbita-stellar-engine{mix-blend-mode:screen}.stellar-ring-shimmer{opacity:.83}.motion-active .stellar-ring-shimmer{animation:stellar-rings 10s linear infinite}.motion-active .stellar-nucleus{animation:stellar-breathe 5s ease-in-out infinite alternate}@keyframes stellar-rings{to{stroke-dashoffset:-550}}@keyframes stellar-breathe{0%{opacity:.68}100%{opacity:1}}.orbita-node-outline{filter:drop-shadow(0 0 5px #3474b7aa)}.orbita-node:hover .orbita-node-outline,.orbita-node:focus .orbita-node-outline{filter:drop-shadow(0 0 9px #8cd9ff)}.edge-line{opacity:.64}.edge-halo{opacity:.2}.orbita-graph{background:radial-gradient(ellipse at 50% 50%,#111e46 0%,#080d21 45%,#02040e 90%)}@media(prefers-reduced-motion:reduce){.motion-active .stellar-ring-shimmer,.motion-active .stellar-nucleus{animation:none}}
 .orbita-telemetry{display:flex;flex-direction:column;gap:.55rem;min-width:0}.orbita-panel{border:1px solid var(--oc-border);background:#080f20;padding:.72rem;border-radius:2px;overflow-wrap:anywhere;min-width:0}.orbita-panel h3{margin-bottom:.55rem;border-bottom:1px solid var(--oc-border);padding-bottom:.42rem}.panel-number{font:700 2.1rem ui-monospace,Consolas,monospace;color:#4db8ff}.panel-number span{font-size:.95rem;color:var(--oc-muted)}.orbita-panel p{font-size:.76rem;line-height:1.45;color:var(--oc-muted);margin:.36rem 0}.orbita-panel dl{margin:.4rem 0}.orbita-panel dl div{display:flex;justify-content:space-between;gap:.4rem;font-size:.72rem;padding:.3rem 0;border-bottom:1px solid #132a44}.orbita-panel dd{margin:0;color:#f1dba9}.orbita-links{padding:0;list-style:none;max-height:11rem;overflow:auto}.orbita-links button{width:100%;text-align:left;margin:.12rem 0;font-size:.72rem}
 .orbita-timeline{border:1px solid var(--oc-border);padding:.5rem .65rem;border-radius:4px;background:#070e1c}.orbita-timeline h3 span{color:var(--oc-muted);letter-spacing:normal;font-size:.65rem;margin-left:.5rem}.event-track{height:1.2rem;margin:.45rem 0;position:relative}.event-track svg{width:100%;height:100%;display:block;filter:drop-shadow(0 0 2px #377dff)}.event-track i{position:absolute;height:.75rem;width:1px;background:#eeb76b;top:15%}.event-track i:before{content:'';position:absolute;top:-2px;left:-2px;width:5px;height:5px;background:#f5bb78;transform:rotate(45deg)}.orbita-timeline ul{margin:.25rem 0;padding:0;list-style:none;display:flex;gap:.8rem;flex-wrap:wrap;font-size:.7rem}.orbita-timeline p,.orbita-caption{font-size:.7rem;color:var(--oc-muted);margin:.38rem 0}.orbita-caption{padding:.1rem .4rem}
 .orbita-toolbar select,.orbita-timeline select,.orbita-timeline button{border:1px solid #416786;color:var(--oc-text);background:#101a30;border-radius:4px;padding:.3rem .4rem;font:inherit}.orbita-toolbar button:disabled{opacity:.5}.orbita-body--expanded{grid-template-columns:minmax(0,1fr)}.orbita-body--expanded .orbita-telemetry{display:grid;grid-template-columns:repeat(auto-fit,minmax(13rem,1fr))}.orbita-timeline label{font-size:.72rem;color:var(--oc-muted)}
