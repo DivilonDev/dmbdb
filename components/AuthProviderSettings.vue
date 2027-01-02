@@ -1,5 +1,6 @@
 <template>
-  <div class="dumb-page dumb-panel p-4 sm:p-6">
+  <p v-if="suspended" role="status">Checking your sign-in before showing provider settings…</p>
+  <div v-else class="dumb-page dumb-panel p-4 sm:p-6">
     <div class="dumb-panel-heading mb-4">
       <div class="min-w-0">
         <h3 class="text-lg font-semibold">Sign-in provider</h3>
@@ -36,7 +37,16 @@
       </p>
     </div>
 
+    <p v-if="!canCheckSharedRenewal()" class="mb-3 text-sm text-[var(--app-text-muted)]">
+      A sign-in change in another tab will reset unsaved provider settings.
+    </p>
     <div v-if="loading" class="text-sm text-[var(--app-text-muted)]">Loading provider settings…</div>
+    <div v-else-if="!providerReady" class="space-y-2 text-sm">
+      <p role="alert">Could not load the saved sign-in provider. Reload its settings before making changes.</p>
+      <button type="button" class="dumb-button" :disabled="busy" @click="load({ display: true })">
+        Retry loading provider settings
+      </button>
+    </div>
     <form v-else class="grid min-w-0 gap-4 lg:grid-cols-2" @submit.prevent="save">
       <fieldset class="contents" :disabled="busy || linkFlow.needsRefresh">
         <label class="field">
@@ -287,11 +297,13 @@
 </template>
 
 <script setup>
-import { autheliaIntegrationRepository } from '~/services/autheliaIntegration.js'
-import { createUniqueRequestKey } from '~/helper/uniqueRequestKey.js'
+import { canCheckSharedRenewal } from '~/helper/providerContinuity.js'
+import axios from 'axios'
 import ManagedLinkReview from '~/components/ManagedLinkReview.vue'
 import { useManagedLink } from '~/composables/useManagedLink.js'
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { useDisplayReads } from '~/composables/useDisplayReads.js'
+import { displayReadAxiosConfig } from '~/helper/displayReadAxios.js'
 import { authRepository } from '@/services/auth'
 import { useAuthStore } from '@/stores/auth'
 import {
@@ -305,6 +317,7 @@ import {
 } from '~/helper/oidcRedirectUri.js'
 
 const props = defineProps({
+  suspended: { type: Boolean, default: false },
   hybridSupported: {
     type: Boolean,
     default: false,
@@ -317,7 +330,32 @@ const props = defineProps({
 
 const auth = authRepository()
 const authStore = useAuthStore()
+let displayMounted = false
+let displayLoadSerial = 0
+let loadPending = false
+let displayLoadPending = false
+let displayStatusPending = false
+let savedStatus = null
+const displayReads = useDisplayReads({
+  onSessionChange: ({ canRead, sameAccountRenewal }) => {
+    // Managed linking has its own identity/readback guard. Never start or
+    // replace its settled evidence because an unrelated display session changed.
+    if (!loadPending) return
+    if (canRead && sameAccountRenewal && savedStatus?.renewal?.()) return
+    if (canRead && displayMounted && !displayLoadPending && displayReads.restartReadback()) return
+    savedStatus = null
+    const restartDisplay = displayLoadPending
+    displayLoadSerial += 1
+    loadPending = false
+    displayLoadPending = false
+    displayStatusPending = false
+    if (restartDisplay) managedAutheliaStatus.value = null
+    loading.value = false
+    if (!props.suspended && restartDisplay && canRead && displayMounted && !busy.value) void load({ display: true })
+  },
+})
 const loading = ref(true)
+const providerReady = ref(false)
 const busy = ref(false)
 const message = ref('')
 const messageKind = ref('info')
@@ -452,20 +490,29 @@ const applySelectedPreset = () => {
   applyPreset(selectedPresetId.value)
 }
 
-let loadGeneration = 0
-
-const loadManagedAuthelia = async ({ fresh = false, bypassPending = false, bypassKey = null, generation = loadGeneration } = {}) => {
-  if (generation !== loadGeneration) return
+const loadManagedAuthelia = async ({ display, ticketCurrent }) => {
   managedAutheliaStatus.value = null
-  if (!props.managedAutheliaSupported) return
+  displayStatusPending = false
+  if (!props.managedAutheliaSupported) return ticketCurrent
+  const ticket = displayReads.request(
+    {
+      kind: 'authelia-status', timeout: axios.defaults?.timeout ?? 0, fresh: !display, trackRenewal: !display,
+    },
+    observeAttempt => axios.get('/api/integrations/authelia/status', displayReadAxiosConfig(axios, observeAttempt)).then(response => response.data),
+  )
+  savedStatus = display ? null : ticket
+  const isCurrent = () => ticketCurrent() && (ticket.isCurrent() ||
+    (displayMounted && savedStatus === ticket && ticket.renewal?.() === 'verified'))
+  displayStatusPending = display
   try {
-    const loadedStatus = await autheliaIntegrationRepository.getStatus({ fresh, bypassPending, bypassKey })
-    if (generation === loadGeneration) managedAutheliaStatus.value = loadedStatus
+    const data = await ticket.promise
+    if (isCurrent()) managedAutheliaStatus.value = data
   } catch (error) {
-    if (generation === loadGeneration) {
-      console.warn('Managed Authelia status is unavailable:', error)
-    }
+    if (isCurrent()) console.warn('Managed Authelia status is unavailable:', error)
+  } finally {
+    if (isCurrent()) displayStatusPending = false
   }
+  return isCurrent
 }
 
 const applyProvider = (result) => {
@@ -506,31 +553,42 @@ const applyProvider = (result) => {
   }
 }
 
-const load = async ({ fresh = false, bypassPending = false, bypassKey = null } = {}) => {
-  const generation = ++loadGeneration
-  const effectiveBypassKey = bypassKey ?? createUniqueRequestKey('auth-provider')
+const load = async ({ display = false } = {}) => {
+  const serial = ++displayLoadSerial
+  const ticketCurrent = () => serial === displayLoadSerial
+  let isCurrent = ticketCurrent
+  loadPending = true
+  displayLoadPending = display
   loading.value = true
+  providerReady.value = false
+  if (display) message.value = ''
   try {
-    await loadManagedAuthelia({
-      fresh,
-      bypassPending,
-      bypassKey: effectiveBypassKey,
-      generation,
-    })
-    if (generation !== loadGeneration) return
-    const result = await auth.getAuthProvider()
-    if (generation !== loadGeneration) return
-    applyProvider(result)
+    isCurrent = await loadManagedAuthelia({ display, ticketCurrent })
+    if (!isCurrent()) return
+    const provider = await auth.getAuthProvider()
+    if (!isCurrent()) return
+    if (!['local', 'hybrid', 'oidc'].includes(provider?.mode) ||
+        !provider.oidc || typeof provider.oidc !== 'object' || Array.isArray(provider.oidc)) {
+      throw new Error('Invalid sign-in provider response.')
+    }
+    applyProvider(provider)
+    providerReady.value = true
   } catch (error) {
-    if (generation !== loadGeneration) return
+    if (!isCurrent()) return
     messageKind.value = 'error'
     message.value = error.response?.data?.detail || 'Unable to load provider settings.'
   } finally {
-    if (generation === loadGeneration) loading.value = false
+    if (ticketCurrent()) {
+      savedStatus = null
+      loadPending = false
+      displayLoadPending = false
+      loading.value = false
+    }
   }
 }
 
 const test = async () => {
+  if (!providerReady.value || props.suspended) return
   busy.value = true
   message.value = ''
   try {
@@ -587,7 +645,7 @@ const linkFlow = useManagedLink({
 })
 
 const save = async () => {
-  if (busy.value || linkFlow.needsRefresh) return
+  if (!providerReady.value || props.suspended || busy.value || linkFlow.needsRefresh) return
   message.value = ''
   if (managedLink.value) return linkFlow.review()
   busy.value = true
@@ -598,9 +656,10 @@ const save = async () => {
       ? 'Local authentication mode saved.'
       : 'Authentication provider saved. Test sign-in before ending the current session.'
     await authStore.checkAuthStatus()
+    if (!displayMounted) return
     messageKind.value = 'success'
     form.client_secret = ''
-    await load({ fresh: true, bypassPending: true })
+    await displayReads.readAfterWrite(load)
   } catch (error) {
     messageKind.value = 'error'
     message.value = error.response?.data?.detail || error.message || 'Unable to save provider.'
@@ -609,7 +668,19 @@ const save = async () => {
   }
 }
 
-onMounted(load)
+// The parent may preserve this hidden instance only for its own pending
+// display status read, never an active save, linking plan or stale receipt.
+defineExpose({
+  providerInitialized: providerReady,
+  canRetainDisplayStatus: () => displayStatusPending && loadPending && displayLoadPending
+  && loading.value && !busy.value && !linkFlow.plan && !linkFlow.needsRefresh,
+})
+
+onMounted(() => {
+  displayMounted = true
+  void load({ display: true })
+})
+onBeforeUnmount(() => { displayLoadSerial += 1 })
 </script>
 
 <style scoped>

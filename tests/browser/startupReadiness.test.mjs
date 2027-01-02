@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { before, after, test } from 'node:test'
 import { chromium, firefox } from 'playwright'
 import { compileStyle, parse } from 'vue/compiler-sfc'
+import { appearanceThemes } from '../../helper/appearanceThemes.js'
 import { buildVueComponentHarness } from '../support/vueComponentHarness.mjs'
 import { createSetupRecoveryFixture } from '../support/setupRecoveryFixture.mjs'
 
@@ -31,12 +32,14 @@ before(async () => {
   const source = await readFile(new URL('../../components/StartupStatusBanner.vue', import.meta.url), 'utf8')
   const { descriptor } = parse(source)
   let css = descriptor.styles.map(style => compileStyle({ source: style.content, id: 'data-v-startup-fixture', scoped: style.scoped }).code).join('\n')
-  if (process.env.DUMB_STARTUP_SCREENSHOT_DIR) {
-    // A visual review uses the existing packaged utility CSS plus the exact
-    // current component styles; ordinary CI does not require a prior build.
+  if (process.env.DUMB_TEST_BUILT === '1' || process.env.DUMB_STARTUP_SCREENSHOT_DIR) {
     const directory = new URL('../../.output/public/_nuxt/', import.meta.url)
     for (const name of (await readdir(directory)).filter(name => name.endsWith('.css'))) css += '\n' + await readFile(new URL(name, directory), 'utf8')
+  } else {
+    // The theme variables and shared panel/button styles are plain CSS.
+    css += '\n' + await readFile(new URL('../../assets/css/main.css', import.meta.url), 'utf8')
   }
+  css += '\n[data-startup-status] * { transition: none !important; }'
   const server = http.createServer((request, response) => {
     if (request.url === '/fixture.js') {
       response.setHeader('content-type', 'text/javascript')
@@ -126,24 +129,55 @@ const open = async (type, origin, input, { expectBanner = true, lateProofClock =
 const update = (page, value) => page.evaluate(next => window.startupFixture.update(next), value)
 const capture = async (page, browser, scene) => {
   const directory = process.env.DUMB_STARTUP_SCREENSHOT_DIR
-  if (directory) await mkdir(directory, { recursive: true })
-  for (const mode of ['light', 'dark']) {
-    await page.setViewportSize({ width: 430, height: 850 })
-    await page.emulateMedia({ colorScheme: mode })
-    await page.evaluate(dark => document.documentElement.classList.toggle('dark', dark), mode === 'dark')
-    const colors = await page.locator('[data-startup-status]').evaluate(element => ({ background: getComputedStyle(element).backgroundColor, color: getComputedStyle(element).color }))
-    const expected = mode === 'light'
-      ? scene.startsWith('recovered')
-        ? { background: 'rgb(239, 246, 255)', color: 'rgb(23, 37, 84)' }
-        : { background: 'rgb(255, 241, 242)', color: 'rgb(76, 5, 25)' }
-      : !scene.startsWith('recovered')
-        ? { background: 'rgb(76, 5, 25)', color: 'rgb(255, 228, 230)' } : null
-    if (expected) assert.deepEqual(colors, expected, `${mode} ${scene} must use the component's real foreground and background colors`)
-    if (directory) await page.locator('[data-startup-status]').screenshot({ path: join(directory, `${browser}-${scene}-${mode}-430.png`) })
+  await page.setViewportSize({ width: 430, height: 850 })
+  const banner = page.locator('[data-startup-status]')
+  const failures = await banner.evaluate((panel, themes) => {
+    // Canvas resolves both rgb() and the color(srgb ...) produced by color-mix().
+    const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
+    const linear = x => x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4
+    const luminance = color => {
+      ctx.clearRect(0, 0, 1, 1)
+      ctx.fillStyle = color
+      ctx.fillRect(0, 0, 1, 1)
+      const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data
+      if (a !== 255) throw new Error('Expected an opaque startup color: ' + color)
+      return 0.2126 * linear(r / 255) + 0.7152 * linear(g / 255) + 0.0722 * linear(b / 255)
+    }
+    const root = document.documentElement
+    const failures = []
+    for (const { id, mode } of themes) {
+      // Match useAppearance: System resolves to light or dark, never an html.dark class.
+      root.dataset.appearanceTheme = id
+      root.dataset.appearanceMode = mode
+      const surface = getComputedStyle(panel)
+      if (!surface.getPropertyValue('--app-surface')) throw new Error('Missing application theme CSS')
+      if (getComputedStyle(root).backgroundColor !== 'rgba(0, 0, 0, 0)') failures.push([id, 'banner styles leaked to html'])
+      const background = luminance(surface.backgroundColor)
+      for (const el of panel.querySelectorAll('h2, p, li, strong, span, button')) {
+        const style = getComputedStyle(el)
+        const fg = luminance(style.color)
+        const bg = el.matches('button') ? luminance(style.backgroundColor) : background
+        const ratio = (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05)
+        if (ratio < (el.matches('.startup-status-icon') ? 3 : 4.5)) failures.push([id, el.tagName, ratio.toFixed(2)])
+      }
+    }
+    return failures
+  }, appearanceThemes.filter(theme => theme.mode !== 'system'))
+  assert.deepEqual(failures, [], scene + ' theme contrast failures')
+  if (directory) {
+    await mkdir(directory, { recursive: true })
+    for (const mode of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme: mode })
+      await page.evaluate(mode => { Object.assign(document.documentElement.dataset, { appearanceTheme: mode, appearanceMode: mode }) }, mode)
+      await banner.screenshot({ path: join(directory, `${browser}-${scene}-${mode}-430.png`) })
+    }
   }
   await page.setViewportSize({ width: 1100, height: 850 })
   await page.emulateMedia({ colorScheme: null })
-  await page.evaluate(() => document.documentElement.classList.remove('dark'))
+  await page.evaluate(() => {
+    delete document.documentElement.dataset.appearanceTheme
+    delete document.documentElement.dataset.appearanceMode
+  })
 }
 
 for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
@@ -387,7 +421,7 @@ for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
 }
 
 for (const [name, type] of [['chromium', chromium], ['firefox', firefox]]) {
-  test(name + ': actual scoped startup controls remain legible in both mobile themes', { timeout: 30000 }, async () => {
+  test(name + ': scoped startup controls remain legible in every mobile theme', { timeout: 30000 }, async () => {
     const { browser, page } = await open(type, component.origin, controlledStartup())
     try {
       await update(page, { canRecheck: true, canDismiss: true })

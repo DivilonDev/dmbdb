@@ -1,4 +1,5 @@
 import axios from "axios";
+import { displayReadAxiosConfig } from '../helper/displayReadAxios.js'
 import { extractRestartInfo } from "../helper/restartInfo.js";
 import { exclusiveAction } from '../helper/serviceActionGuard.js'
 import { capabilitiesRepository } from './capabilities.js'
@@ -180,8 +181,12 @@ export const processRepository = ({ capabilities = capabilitiesRepository } = {}
     )
     return data
   },
-  async getCapabilities({ timeout = 15000 } = {}) {
-    return capabilities.getCapabilities(timeout)
+  async getCapabilities({ timeout = 15000, observeAttempt } = {}) {
+    // The session-bound display pool must observe its own Axios dispatch and replay.
+    // Keep legacy fork coalescing for non-display callers without mixing them into that scope.
+    if (!observeAttempt) return capabilities.getCapabilities(timeout)
+    const { data } = await axios.get('/api/process/capabilities', displayReadAxiosConfig(axios, observeAttempt, { timeout }))
+    return data
   },
   async getStartupStatus({ signal } = {}) {
     const { data } = await axios.get('/api/process/startup-status', { timeout: 15000, signal })
