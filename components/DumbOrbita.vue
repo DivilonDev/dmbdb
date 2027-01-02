@@ -22,6 +22,58 @@ const initial = props.nodes.find(n => String(n.configKey || '').toLowerCase() ==
 const selected = ref(initial?.id || initial?.processName || null)
 const selectionType = ref('node')
 const zoom = ref(1)
+const fitMode=ref(false)
+const miniMapEnabled=ref(true)
+const graphPanel=ref(null)
+const graphSvg=ref(null)
+const viewport=ref({x:0,y:0,width:0,height:0,overflow:false})
+let viewObserver=null,viewFrame=null
+const clampRange=(value,min,max)=>Math.max(min,Math.min(max,value))
+const updateViewport=()=>{
+  viewFrame=null
+  const panel=graphPanel.value,svg=graphSvg.value
+  if(!panel||!svg)return
+  const box=panel.getBoundingClientRect(), art=svg.getBoundingClientRect(), g=geometry.value
+  if(!art.width||!art.height)return
+  const left=clampRange((box.left+panel.clientLeft-art.left)*g.width/art.width,0,g.width)
+  const top=clampRange((box.top+panel.clientTop-art.top)*g.height/art.height,0,g.height)
+  viewport.value={x:left,y:top,width:clampRange(panel.clientWidth*g.width/art.width,0,g.width-left),height:clampRange(panel.clientHeight*g.height/art.height,0,g.height-top),overflow:panel.scrollWidth>panel.clientWidth+3||panel.scrollHeight>panel.clientHeight+3}
+}
+const queueViewport=()=>{if(viewFrame===null&&typeof window!=='undefined')viewFrame=window.requestAnimationFrame(updateViewport)}
+const centerOn=(x,y)=>{
+  const panel=graphPanel.value, svg=graphSvg.value
+  if(!panel||!svg)return
+  const box=panel.getBoundingClientRect(),art=svg.getBoundingClientRect(),g=geometry.value
+  panel.scrollTo({left:panel.scrollLeft+art.left-box.left+x*art.width/g.width-panel.clientWidth/2,top:panel.scrollTop+art.top-box.top+y*art.height/g.height-panel.clientHeight/2,behavior:'auto'})
+  queueViewport()
+}
+const miniMapNavigate=event=>{
+  const svg=event.currentTarget,rect=svg.getBoundingClientRect(),g=geometry.value
+  if(!rect.width||!rect.height)return
+  // preserveAspectRatio="none" makes this direct mapping exact.
+  centerOn(clampRange((event.clientX-rect.left)/rect.width,0,1)*g.width,clampRange((event.clientY-rect.top)/rect.height,0,1)*g.height)
+}
+const miniMapKey=event=>{
+  const panel=graphPanel.value;if(!panel)return
+  const dirs={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}
+  if(!dirs[event.key])return
+  event.preventDefault()
+  const [x,y]=dirs[event.key]
+  panel.scrollBy({left:x*panel.clientWidth*.55,top:y*panel.clientHeight*.55,behavior:'auto'})
+  queueViewport()
+}
+const fitAll=async()=>{fitMode.value=true;zoom.value=1;await nextTick();graphPanel.value?.scrollTo({left:0,top:0,behavior:'auto'});queueViewport()}
+const centerSelection=()=>{
+ const g=geometry.value,selected=selectedNode.value
+ if(selected){centerOn(selected.x,selected.y);return}
+ const edge=selectedEdge.value
+ if(edge){const a=nodeById.value.get(edge.source),b=nodeById.value.get(edge.target);if(a&&b)centerOn((a.x+b.x)/2,(a.y+b.y)/2)}
+}
+onMounted(()=>{
+  if(typeof ResizeObserver!=='undefined'){viewObserver=new ResizeObserver(queueViewport);if(graphPanel.value)viewObserver.observe(graphPanel.value);if(graphSvg.value)viewObserver.observe(graphSvg.value)}
+  queueViewport()
+})
+onBeforeUnmount(()=>{viewObserver?.disconnect();if(viewFrame!==null)window.cancelAnimationFrame(viewFrame);viewFrame=null})
 const query = ref('')
 const hideDisabled = ref(false)
 const isolate = ref(false)
@@ -81,7 +133,7 @@ const setLayout = mode => {
   const edge=selectedEdge.value
   layoutMode.value=mode
   hoverItem.value=null
-  zoom.value=1
+  zoom.value=1;fitMode.value=false;queueViewport()
   if(edge){
     const same=geometry.value.edges.find(e=>e.source===edge.source&&e.target===edge.target&&e.strength===edge.strength)
     if(same)chooseEdge(same.id)
@@ -269,7 +321,8 @@ const orbitalFlows = computed(() => [0,1,2].map(i => {
   const x=geometry.value.center, y=geometry.value.height*(.35+i*.15), rx=96+i*33, ry=18+i*5
   return { path: 'M '+(x-rx)+' '+y+' a '+rx+' '+ry+' 0 1 1 '+(rx*2)+' 0 a '+rx+' '+ry+' 0 1 1 '+(-rx*2)+' 0', dur:(5+i*1.6)+'s', color:['#76eaff','#af9aff','#e9f9ff'][i] }
 }))
-const zoomStep = delta => { zoom.value = Math.max(1, Math.min(2.5, Math.round((zoom.value + delta) * 100) / 100)) }
+const zoomStep = delta => { fitMode.value=false;zoom.value = Math.max(1, Math.min(2.5, Math.round((zoom.value + delta) * 100) / 100));nextTick(queueViewport) }
+watch([zoom,fitMode,expanded,cinema,layoutMode,()=>geometry.value.width,()=>geometry.value.height],()=>nextTick(queueViewport))
 const eventLine = computed(() => {
   const count = filteredEvents.value.length
   if (!count) return 'M0 24 H1000'
@@ -300,7 +353,9 @@ const timestamp = value => { const date = new Date(Number(value)); return Number
       <label>Composition <select :value="layoutMode" aria-label="Orbital composition" @change="setLayout($event.target.value)"><option value="fibres">Cosmic fibre</option><option value="horizon">Event horizon</option><option value="galaxy">Galactic atlas</option><option value="constellation">Stellar constellation</option></select></label>
       <button ref="cinemaButton" type="button" :aria-pressed="cinema" @click="toggleCinema">{{ cinema ? "Exit cinema" : "Cinema view" }}</button>
       <button type="button" :aria-pressed="expanded" @click="expanded=!expanded">{{ expanded ? 'Compact view' : 'Expand map' }}</button>
-      <button type="button" @click="zoomStep(-.2)" aria-label="Zoom out">−</button><button type="button" @click="zoom=1">Fit all</button><button type="button" @click="zoomStep(.2)" aria-label="Zoom in">+</button>
+      <button type="button" @click="zoomStep(-.2)" aria-label="Zoom out">−</button><button type="button" @click="fitAll">Fit all</button><button type="button" @click="zoomStep(.2)" aria-label="Zoom in">+</button>
+      <button type="button" :disabled="!selectedNode&&!selectedEdge" @click="centerSelection">Centre selection</button>
+      <button type="button" :aria-pressed="miniMapEnabled" @click="miniMapEnabled=!miniMapEnabled">{{ miniMapEnabled?'Overview: on':'Overview: off' }}</button>
       <button type="button" :aria-pressed="motionEnabled && motionAllowed" :disabled="!motionAllowed" @click="motionEnabled=!motionEnabled">{{ motionEnabled && motionAllowed ? 'Motion: on' : 'Motion: off' }}</button>
       <button type="button" :aria-pressed="ambientEnabled" :disabled="!motionActive" @click="ambientEnabled=!ambientEnabled">{{ ambientEnabled ? 'Atmosphere: on' : 'Atmosphere: off' }}</button>
       <span class="orbita-readout">{{ filteredNodes.length }}/{{ geometry.nodes.length }} nodes · {{ visibleEdges.length }}/{{ geometry.edges.length }} links</span>
@@ -317,13 +372,13 @@ const timestamp = value => { const date = new Date(Number(value)); return Number
     <p v-if="graphError" class="orbita-notice" role="status">{{ graphError }}</p>
     <p v-if="loading || !graphAvailable" class="orbita-notice" role="status">{{ loading ? 'Resolving declared relationships…' : 'Relationship data unavailable; only the inventory is shown.' }}</p>
     <div class="orbita-body" :class="{'orbita-body--expanded':expanded}">
-      <div class="orbita-graph"  :class="{'orbita-constellation':layoutMode==='constellation','orbita-galaxy':['galaxy','horizon'].includes(layoutMode),'orbita-horizon':layoutMode==='horizon'}" role="region" aria-label="All declared service connections" tabindex="0" @keydown.esc="clearHover()">
+      <div class="orbita-graph-shell"><div ref="graphPanel" class="orbita-graph" @scroll.passive="queueViewport"  :class="{'orbita-constellation':layoutMode==='constellation','orbita-galaxy':['galaxy','horizon'].includes(layoutMode),'orbita-horizon':layoutMode==='horizon','orbita-fit':fitMode}" role="region" aria-label="All declared service connections" tabindex="0" @keydown.esc="clearHover()">
         <div v-if="hoverDescription" class="orbita-preview" data-testid="orbita-preview" aria-hidden="true">
           <small>{{ hoverDescription.kind }}</small><strong>{{ hoverDescription.title }}</strong><span>{{ hoverDescription.detail }}</span><span v-if="hoverDescription.extra">{{ hoverDescription.extra }}</span>
         </div>
         <div class="orbita-scene">
         <OrbitaAtmosphere v-if="layoutMode==='horizon' && ambientEnabled" :active="motionActive" :strength="coreStrength" :attention="observationCounts.attention/Math.max(1,observationCounts.observed)" mode="horizon" />
-        <svg :viewBox="'0 0 '+ geometry.width +' '+ geometry.height" :style="{width:['galaxy','horizon'].includes(layoutMode) && zoom===1 ? 'min(100%, calc((100vh - 13rem) * '+(geometry.width/geometry.height)+'))' : (zoom*100)+'%'}"  class="orbita-svg" :class="{'motion-active':ambientActive}" role="group" aria-label="Service topology">
+        <svg ref="graphSvg" :viewBox="'0 0 '+ geometry.width +' '+ geometry.height" :style="{width:fitMode ? 'max(180px, min(100%, calc(min(65vh, 100vh - 15rem) * '+(geometry.width/geometry.height)+')))' : (['galaxy','horizon'].includes(layoutMode) && zoom===1 ? 'min(100%, calc((100vh - 13rem) * '+(geometry.width/geometry.height)+'))' : (zoom*100)+'%')}"  class="orbita-svg" :class="{'motion-active':ambientActive}" role="group" aria-label="Service topology">
           <defs>
             <radialGradient v-for="tone in planetColors" :key="tone" :id="gradientId(tone)" cx=".28" cy=".24" r=".92">
               <stop offset="0" stop-color="#f8ffff" stop-opacity=".94"/><stop offset=".20" :stop-color="tone" stop-opacity=".88"/><stop offset=".52" :stop-color="tone" stop-opacity=".46"/><stop offset=".82" stop-color="#070d24"/><stop offset="1" :stop-color="tone" stop-opacity=".44"/>
@@ -494,6 +549,15 @@ const timestamp = value => { const date = new Date(Number(value)); return Number
         </svg>
         </div>
       </div>
+        <div v-if="miniMapEnabled && viewport.overflow" class="orbita-minimap" data-testid="orbita-minimap">
+          <div class="orbita-minimap-head"><span>MAP OVERVIEW</span><small>{{ geometry.nodes.length }} services</small></div>
+          <svg :viewBox="'0 0 '+geometry.width+' '+geometry.height" preserveAspectRatio="none" role="region" aria-label="Map overview, click or use arrow keys to navigate" tabindex="0" @click="miniMapNavigate" @keydown="miniMapKey">
+            <path v-for="edge in visibleEdges" :key="edge.id" :d="edge.path" :stroke="modeColor(edge)" opacity=".42" stroke-width="1" vector-effect="non-scaling-stroke" fill="none" aria-hidden="true"/>
+            <g v-for="node in filteredNodes" :key="node.id" aria-hidden="true"><circle :cx="node.x" :cy="node.y" :r="Math.max(3,geometry.width/240)" :fill="color(node)"/></g>
+            <rect :x="viewport.x" :y="viewport.y" :width="viewport.width" :height="viewport.height" fill="#6eacdc" fill-opacity=".08" stroke="#c5eaff" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
+          </svg>
+        </div>
+      </div>
       <aside class="orbita-telemetry" aria-label="Órbita service and link details">
         <section class="orbita-panel"><h3>System telemetry</h3><div class="panel-number">{{ counts.running }}<span> / {{ counts.all }}</span></div><p>Services running · {{ feed || 'Status not reported' }}</p><dl><div><dt>Known states</dt><dd>{{ counts.known }}</dd></div><div><dt>Declared connections</dt><dd>{{ graphAvailable ? geometry.edges.length : '—' }}</dd></div><div><dt>Observed network traffic</dt><dd>Not available</dd></div></dl><p v-if="coverage" data-testid="orbita-coverage">Coverage: {{ coverage.raw }} returned records; {{ coverage.pairs }} directed pairs; {{ coverage.folded }} folded duplicate records; {{ coverage.invalid }} invalid or self-links excluded.</p><p>{{ freshness }}</p></section>
         <section class="orbita-panel orbita-inspector" aria-live="polite">
@@ -566,6 +630,6 @@ const timestamp = value => { const date = new Date(Number(value)); return Number
 .orbita-toolbar{background:#070d20;padding:.72rem .8rem;gap:.52rem .7rem;border-color:#26395a}.orbita-toolbar button,.orbita-toolbar input[type=search],.orbita-toolbar select{border-radius:6px;border-color:#344c73;background:linear-gradient(#14243c,#0c142a);color:#e4edff;min-height:1.8rem;box-shadow:inset 0 1px 0 #d9eaff09}.orbita-toolbar button[aria-pressed=true]{border-color:#72addf;background:linear-gradient(#1d4160,#122841);color:#e2f6ff}.orbita-toolbar select{padding:.35rem .5rem}.orbita-toolbar input[type=checkbox]{accent-color:#7bbcf0}.orbita-search input{min-width:11rem}
 .orbita-observatory{background:linear-gradient(100deg,#0b2238,#141b35 46%,#0a1427);border:1px solid #293d5d;border-top:0;border-radius:0 0 8px 8px;padding:.55rem .8rem;box-shadow:inset 0 0 12px #16364940}
 .orbita-live-chip{font-weight:650}.orbita-legend-note{font-size:.66rem}
-.orbita-body{gap:.8rem}.orbita-graph{border-radius:10px;border:1px solid #3b5277;background:radial-gradient(ellipse at 50% 49%,#101d44 0%,#070d25 38%,#02040e 78%);box-shadow:0 0 24px #204a8b2a,inset 0 0 24px #05112838;overflow:auto;isolation:isolate}.orbita-scene{position:relative;min-width:0}.orbita-svg{position:relative;z-index:1}.orbita-horizon .orbita-scene{background:#040716}.orbita-horizon .orbita-edge:not(.edge-selected) .edge-line{stroke-width:1.55}.orbita-horizon .orbita-mode-running .edge-line{opacity:.9}.orbita-horizon .orbita-mode-unobserved .edge-line,.orbita-horizon .orbita-mode-disabled .edge-line{opacity:.45}.orbita-horizon .orbita-node[data-node-id="DUMB API"] .orbita-node-outline{stroke-width:3;filter:drop-shadow(0 0 10px #ffd5a1)}.orbita-node .node-label{fill:#fff6e3;font-weight:680;letter-spacing:.01em}.orbita-node-outline{filter:drop-shadow(0 0 6px #b3c9f052)}.orbita-node:focus .orbita-node-outline,.orbita-node:hover .orbita-node-outline{filter:drop-shadow(0 0 12px #ace1ff)}.edge-line{stroke-linecap:round}.orbita-panel{border-radius:9px;background:linear-gradient(155deg,#111e35,#080f22 65%);border:1px solid #2c4264;padding:.8rem;box-shadow:inset 0 1px 0 #b5caff0a}.orbita-panel h3{color:#a9c5eb;font-size:.67rem;letter-spacing:.15em;border-color:#2b3c5a}.orbita-panel p{color:#b5c9e6}.orbita-panel dl div{border-color:#243652;padding:.38rem 0}.orbita-panel dd{color:#eef2ff;font-weight:600}.panel-number{color:#8ed8ff;text-shadow:0 0 15px #319edc4d;font-size:2.3rem}.orbita-preview{border-radius:9px;background:linear-gradient(135deg,#10233ced,#080e20f2);border-color:#638bb6}.orbita-timeline{border-radius:9px;background:linear-gradient(120deg,#0f1b32,#080f22);border-color:#2c4264}.orbita-caption{color:#aabedb}.orbita--cinema .orbita-header{background:linear-gradient(110deg,#101d39,#090f23)}.orbita--cinema .orbita-header h2{font-size:1.6rem}
+.orbita-body{gap:.8rem}.orbita-graph{border-radius:10px;border:1px solid #3b5277;background:radial-gradient(ellipse at 50% 49%,#101d44 0%,#070d25 38%,#02040e 78%);box-shadow:0 0 24px #204a8b2a,inset 0 0 24px #05112838;overflow:auto;isolation:isolate}.orbita-scene{position:relative;min-width:0}.orbita-svg{position:relative;z-index:1}.orbita-graph-shell{position:relative;min-width:0;align-self:start}.orbita-fit .orbita-svg{min-width:0!important}.orbita-minimap{position:absolute;right:.7rem;bottom:.7rem;z-index:3;width:clamp(7.5rem,15vw,12rem);padding:.38rem;border:1px solid #5780aa;border-radius:8px;background:#071328ef;box-shadow:0 6px 21px #0108179c}.orbita-minimap-head{display:flex;justify-content:space-between;align-items:center;font-size:.57rem;letter-spacing:.07em;color:#b5cbed;margin-bottom:.3rem}.orbita-minimap-head small{letter-spacing:normal;color:#a6bfe0;font-size:.55rem}.orbita-minimap svg{width:100%;height:auto;max-height:6.7rem;display:block;cursor:crosshair;background:#030a18;border-radius:5px;border:1px solid #263c5c}.orbita-minimap svg:focus-visible{outline:2px solid #fff;outline-offset:2px}.orbita-horizon .orbita-scene{background:#040716}.orbita-horizon .orbita-edge:not(.edge-selected) .edge-line{stroke-width:1.55}.orbita-horizon .orbita-mode-running .edge-line{opacity:.9}.orbita-horizon .orbita-mode-unobserved .edge-line,.orbita-horizon .orbita-mode-disabled .edge-line{opacity:.45}.orbita-horizon .orbita-node[data-node-id="DUMB API"] .orbita-node-outline{stroke-width:3;filter:drop-shadow(0 0 10px #ffd5a1)}.orbita-node .node-label{fill:#fff6e3;font-weight:680;letter-spacing:.01em}.orbita-node-outline{filter:drop-shadow(0 0 6px #b3c9f052)}.orbita-node:focus .orbita-node-outline,.orbita-node:hover .orbita-node-outline{filter:drop-shadow(0 0 12px #ace1ff)}.edge-line{stroke-linecap:round}.orbita-panel{border-radius:9px;background:linear-gradient(155deg,#111e35,#080f22 65%);border:1px solid #2c4264;padding:.8rem;box-shadow:inset 0 1px 0 #b5caff0a}.orbita-panel h3{color:#a9c5eb;font-size:.67rem;letter-spacing:.15em;border-color:#2b3c5a}.orbita-panel p{color:#b5c9e6}.orbita-panel dl div{border-color:#243652;padding:.38rem 0}.orbita-panel dd{color:#eef2ff;font-weight:600}.panel-number{color:#8ed8ff;text-shadow:0 0 15px #319edc4d;font-size:2.3rem}.orbita-preview{border-radius:9px;background:linear-gradient(135deg,#10233ced,#080e20f2);border-color:#638bb6}.orbita-timeline{border-radius:9px;background:linear-gradient(120deg,#0f1b32,#080f22);border-color:#2c4264}.orbita-caption{color:#aabedb}.orbita--cinema .orbita-header{background:linear-gradient(110deg,#101d39,#090f23)}.orbita--cinema .orbita-header h2{font-size:1.6rem}
 @media(max-width:850px){.orbita-header{padding:.63rem}.orbita-brand-icon{width:37px;height:37px}.orbita-brand-icon i{top:12px}.orbita-brand-icon b{left:24px;top:9px}.orbita-brand .eyebrow{font-size:.54rem}.orbita-header h2 span{white-space:normal}.top-metrics{gap:.35rem}.top-metrics span{min-width:5.2rem;padding:.35rem .5rem}.top-metrics b{font-size:1.1rem}.orbita-subtitle{font-size:.66rem}}
 </style>
