@@ -1,6 +1,8 @@
 <script setup>
 import { makeOrbitaTopology, traceOrbitaLinks } from '~/helper/orbitaTopology.js'
 import { makeOrbitaConstellation } from '~/helper/orbitaConstellation.js'
+import { makeOrbitaDiagnostics } from '~/helper/orbitaDiagnostics.js'
+import { makeOrbitaGalaxy } from '~/helper/orbitaGalaxy.js'
 
 const props = defineProps({
   nodes: { type: Array, default: () => [] },
@@ -72,7 +74,7 @@ const ambientActive = computed(() => motionActive.value && ambientEnabled.value)
 const layoutMode=ref('fibres')
 const geometry = computed(() => layoutMode.value==='constellation'
   ? makeOrbitaConstellation(props.nodes,props.edges)
-  : makeOrbitaTopology(props.nodes,props.edges))
+  : layoutMode.value==="galaxy"?makeOrbitaGalaxy(props.nodes,props.edges):makeOrbitaTopology(props.nodes,props.edges))
 const setLayout = mode => {
   if(layoutMode.value===mode)return
   const edge=selectedEdge.value
@@ -89,6 +91,26 @@ const planeColor = family => ({violet:'#b183ee',amber:'#e9be68',green:'#56d7bd',
 const collisions = computed(() => props.inventoryNames.filter((name, i, all) => all.indexOf(name) !== i))
 const selectedNode = computed(() => selectionType.value === 'node' ? geometry.value.nodes.find(n => n.id === selected.value) : null)
 const selectedEdge = computed(() => selectionType.value === 'edge' ? geometry.value.edges.find(e => e.id === selected.value) : null)
+const diagnostics = computed(()=>props.graphAvailable?makeOrbitaDiagnostics(props.nodes,props.edges):null)
+const diagnosticFocus=ref('')
+const routeTarget=ref('')
+const routeIndex=ref(0)
+const impact=computed(()=>selectedNode.value&&diagnostics.value?.available?diagnostics.value.impactFrom(selectedNode.value.id):null)
+const routes=computed(()=>selectedNode.value&&routeTarget.value&&selectedNode.value.id!==routeTarget.value&&diagnostics.value?.available
+  ?diagnostics.value.alternativeRoutes(selectedNode.value.id,routeTarget.value,{maxPaths:4,maxHops:32,maxDeviationAttempts:32}):null)
+const pairKey=e=>JSON.stringify([e.source,e.target])
+const diagnosticMark=computed(()=>{
+  const d=diagnostics.value
+  if(!d?.available||!diagnosticFocus.value)return {nodes:new Set(),edges:new Set()}
+  if(diagnosticFocus.value==='isolated')return {nodes:new Set(d.isolated),edges:new Set()}
+  const pairs=diagnosticFocus.value==='cycles'?d.cycles.flatMap(c=>c.edgePairs)
+    :diagnosticFocus.value==='reciprocal'?d.bidirectional.flatMap(r=>[r.forward,r.reverse])
+    :diagnosticFocus.value==='impact'?impact.value?.edgePairs||[]
+    :diagnosticFocus.value==='route'?routes.value?.routes?.[routeIndex.value]?.edgePairs||[]:[]
+  return {nodes:new Set(pairs.flatMap(e=>[e.source,e.target])),edges:new Set(pairs.map(pairKey))}
+})
+const toggleDiagnostic=mode=>{diagnosticFocus.value=diagnosticFocus.value===mode?'':mode}
+watch([selected,routeTarget],()=>{routeIndex.value=0;if(!selectedNode.value||!routeTarget.value||selectedNode.value.id===routeTarget.value){if(diagnosticFocus.value==='route')diagnosticFocus.value=''}})
 const selectedLinks = computed(() => geometry.value.edges.filter(e => selectedNode.value && (e.source === selectedNode.value.id || e.target === selectedNode.value.id)))
 const trace = computed(() => traceOrbitaLinks(geometry.value.edges, selectedNode.value?.id || ''))
 const traceNodes = computed(() => new Set([selectedNode.value?.id, ...trace.value.ancestors, ...trace.value.descendants]))
@@ -265,7 +287,7 @@ const timestamp = value => { const date = new Date(Number(value)); return Number
       <label>State <select v-model="stateFilter" aria-label="Filter by state"><option value="all">All</option><option v-for="state in states" :key="state" :value="state">{{ stateText(state) }}</option></select></label>
       <label>Family <select v-model="familyFilter" aria-label="Filter by family"><option value="all">All</option><option v-for="family in families" :key="family" :value="family">{{ family }}</option></select></label>
       <button type="button" :disabled="!attentionNodes.length" @click="focusAttention">Needs attention ({{ attentionNodes.length }})</button>
-      <label>Composition <select :value="layoutMode" aria-label="Orbital composition" @change="setLayout($event.target.value)"><option value="fibres">Cosmic fibre</option><option value="constellation">Stellar constellation</option></select></label>
+      <label>Composition <select :value="layoutMode" aria-label="Orbital composition" @change="setLayout($event.target.value)"><option value="fibres">Cosmic fibre</option><option value="galaxy">Galactic atlas</option><option value="constellation">Stellar constellation</option></select></label>
       <button ref="cinemaButton" type="button" :aria-pressed="cinema" @click="toggleCinema">{{ cinema ? "Exit cinema" : "Cinema view" }}</button>
       <button type="button" :aria-pressed="expanded" @click="expanded=!expanded">{{ expanded ? 'Compact view' : 'Expand map' }}</button>
       <button type="button" @click="zoomStep(-.2)" aria-label="Zoom out">−</button><button type="button" @click="zoom=1">Fit all</button><button type="button" @click="zoomStep(.2)" aria-label="Zoom in">+</button>
@@ -285,11 +307,11 @@ const timestamp = value => { const date = new Date(Number(value)); return Number
     <p v-if="graphError" class="orbita-notice" role="status">{{ graphError }}</p>
     <p v-if="loading || !graphAvailable" class="orbita-notice" role="status">{{ loading ? 'Resolving declared relationships…' : 'Relationship data unavailable; only the inventory is shown.' }}</p>
     <div class="orbita-body" :class="{'orbita-body--expanded':expanded}">
-      <div class="orbita-graph" :class="{'orbita-constellation':layoutMode==='constellation'}" role="region" aria-label="All declared service connections" tabindex="0" @keydown.esc="clearHover">
+      <div class="orbita-graph"  :class="{'orbita-constellation':layoutMode==='constellation','orbita-galaxy':layoutMode==='galaxy'}" role="region" aria-label="All declared service connections" tabindex="0" @keydown.esc="clearHover">
         <div v-if="hoverDescription" class="orbita-preview" data-testid="orbita-preview" aria-hidden="true">
           <small>{{ hoverDescription.kind }}</small><strong>{{ hoverDescription.title }}</strong><span>{{ hoverDescription.detail }}</span><span v-if="hoverDescription.extra">{{ hoverDescription.extra }}</span>
         </div>
-        <svg :viewBox="'0 0 '+ geometry.width +' '+ geometry.height" :style="{width:(zoom*100)+'%'}" class="orbita-svg" :class="{'motion-active':ambientActive}" role="group" aria-label="Service topology">
+        <svg :viewBox="'0 0 '+ geometry.width +' '+ geometry.height" :style="{width:layoutMode==='galaxy' && zoom===1 ? 'min(100%, calc((100vh - 13rem) * '+(geometry.width/geometry.height)+'))' : (zoom*100)+'%'}"  class="orbita-svg" :class="{'motion-active':ambientActive}" role="group" aria-label="Service topology">
           <defs>
             <radialGradient id="orbita-core-halo"><stop offset="0" stop-color="#1184ff" stop-opacity=".55"/><stop offset="1" stop-color="#0036bd" stop-opacity="0"/></radialGradient>
             <filter id="orbita-blur" x="-60%" y="-50%" width="220%" height="200%"><feGaussianBlur stdDeviation="3"/></filter><radialGradient id="orbita-white-core"><stop offset="0" stop-color="#f0fcff" stop-opacity=".8"/><stop offset=".23" stop-color="#90deff" stop-opacity=".46"/><stop offset="1" stop-color="#125fff" stop-opacity="0"/></radialGradient>
@@ -298,6 +320,8 @@ const timestamp = value => { const date = new Date(Number(value)); return Number
             <radialGradient id="orbita-nucleus"><stop stop-color="#ffffff"/><stop offset=".13" stop-color="#d8fbff"/><stop offset=".27" stop-color="#88d8ff"/><stop offset=".43" stop-color="#546aff" stop-opacity=".8"/><stop offset=".67" stop-color="#7439a9" stop-opacity=".32"/><stop offset="1" stop-color="#291769" stop-opacity="0"/></radialGradient>
             <linearGradient id="orbita-ring-light"><stop stop-color="#4577c6" stop-opacity=".08"/><stop offset=".30" stop-color="#8bddff" stop-opacity=".65"/><stop offset=".56" stop-color="#fff5df"/><stop offset=".83" stop-color="#ba7dff" stop-opacity=".85"/><stop offset="1" stop-color="#404f9f" stop-opacity=".08"/></linearGradient>
             <filter id="orbita-bloom" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="7"/></filter>
+            <radialGradient id="atlas-planet"><stop stop-color="#f8ffff" stop-opacity=".96"/><stop offset=".18" stop-color="#77cbff" stop-opacity=".95"/><stop offset=".45" stop-color="#344b9a" stop-opacity=".94"/><stop offset=".73" stop-color="#140d3a" stop-opacity=".95"/><stop offset=".89" stop-color="#181b4d"/><stop offset=".94" stop-color="#b3a5ff"/><stop offset="1" stop-color="#4c81ff" stop-opacity="0"/></radialGradient>
+            <radialGradient id="atlas-outer-halo"><stop stop-color="#2162c5" stop-opacity=".22"/><stop offset=".42" stop-color="#4d30a5" stop-opacity=".24"/><stop offset="1" stop-color="#01020b" stop-opacity="0"/></radialGradient>
             <linearGradient id="orbita-plane"><stop stop-color="#11365a" stop-opacity=".35"/><stop offset=".45" stop-color="#10173b" stop-opacity=".64"/><stop offset="1" stop-color="#081328" stop-opacity=".15"/></linearGradient>
             <marker id="orbita-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7Z" fill="#9bd6ff"/></marker>
           </defs>
@@ -319,7 +343,35 @@ const timestamp = value => { const date = new Date(Number(value)); return Number
               <text :x="plane.x+4" :y="plane.y-3" :fill="planeColor(plane.family)" letter-spacing="3" font-size="12" font-weight="700">{{ plane.family.toUpperCase() }} · CONSTELLATION</text>
             </g>
           </g>
-          <g aria-hidden="true" class="decorative-core" :class="{'motion-active':ambientActive}" :style="{'--core-strength':coreStrength}">
+          <g v-if="layoutMode==='galaxy'" aria-hidden="true" pointer-events="none" data-testid="orbita-galaxy-field">
+            <ellipse :cx="geometry.center" :cy="geometry.middle" :rx="geometry.width*.49" :ry="geometry.height*.48" fill="url(#atlas-outer-halo)"/>
+            <g v-for="(ring,i) in geometry.rings" :key="ring.id" :transform="'translate('+ring.cx+' '+ring.cy+')'">
+              <ellipse :rx="ring.rx" :ry="ring.ry" fill="none" :stroke="['#a3b6ff','#62caff','#b483fb','#d5aa6f'][i%4]" stroke-width="7" filter="url(#orbita-bloom)" opacity=".15"/>
+              <ellipse :rx="ring.rx" :ry="ring.ry" fill="none" :stroke="['#838dbf','#3e86b9','#79569d','#9c7951'][i%4]" stroke-width="1" opacity=".58" stroke-dasharray="2 8"/>
+              <path :d="'M '+(-ring.rx)+' 0 A '+ring.rx+' '+ring.ry+' 0 0 0 '+ring.rx+' 0'" stroke="url(#orbita-ring-light)" stroke-width="1.5" opacity=".54" fill="none"/>
+              <g v-if="ambientActive" v-for="j in 3" :key="j" class="atlas-comet">
+                <animateMotion :path="'M '+(-ring.rx)+' 0 A '+ring.rx+' '+ring.ry+' 0 1 1 '+ring.rx+' 0 A '+ring.rx+' '+ring.ry+' 0 1 1 '+(-ring.rx)+' 0'" :dur="(12+i*4)+'s'" :begin="'-'+j*2.7+'s'" repeatCount="indefinite" rotate="auto"/>
+                <ellipse cx="-21" rx="29" ry="3" fill="#91d6ff" filter="url(#orbita-bloom)" opacity=".7"/><ellipse cx="-13" rx="15" ry="1.3" fill="#b9ddff" opacity=".65"/><circle r="2" fill="#fffdf3"/>
+              </g>
+            </g>
+            <g :transform="'translate('+geometry.center+' '+geometry.middle+')'" :style="{'--core-strength':coreStrength}">
+              <circle r="180" fill="url(#atlas-outer-halo)"/>
+              <g transform="rotate(-22)"><ellipse rx="176" ry="34" fill="none" stroke="#90cfff" stroke-width="9" filter="url(#orbita-bloom)" opacity=".34"/><ellipse rx="176" ry="34" fill="none" stroke="url(#orbita-ring-light)" stroke-width="2.6"/></g>
+              <circle r="100" fill="url(#atlas-planet)" class="atlas-reactor" :opacity="coreStrength"/>
+              <g opacity=".45">
+                <ellipse v-for="i in 6" :key="i" :rx="22+i*12" ry="93" fill="none" stroke="#9bcbff" stroke-width=".8"/>
+                <ellipse v-for="i in 5" :key="'lat'+i" :rx="Math.sqrt(10000-(i*28-84)**2)" ry="14" :cy="i*28-84" fill="none" stroke="#c7a8ff" stroke-width=".65"/>
+              </g>
+              <circle r="87" fill="none" stroke="#acd1ff" stroke-width="1.6" stroke-dasharray="4 11" class="stellar-ring-shimmer"/>
+              <g transform="rotate(31)"><path d="M -145 0 A 145 32 0 0 0 145 0" fill="none" stroke="url(#orbita-ring-light)" stroke-width="3.3"/><path d="M -145 0 A 145 32 0 0 0 145 0" fill="none" stroke="#b48cff" stroke-width="8" opacity=".28" filter="url(#orbita-bloom)"/></g>
+              <g v-if="ambientActive" data-testid="orbita-atlas-motion">
+                <g v-for="i in 4" :key="i" :transform="'rotate('+i*43+')'">
+                  <g><animateMotion path="M -132 0 A 132 28 0 1 1 132 0 A 132 28 0 1 1 -132 0" :dur="(5+i*1.6)+'s'" :begin="'-'+i*1.2+'s'" repeatCount="indefinite" rotate="auto"/><ellipse cx="-19" rx="24" ry="3" fill="#82c7ff" opacity=".75"/><circle r="8" fill="#b1d6ff" filter="url(#orbita-blur)"/><circle r="3" fill="#fff"/></g>
+                </g>
+              </g>
+            </g>
+          </g>
+          <g v-else aria-hidden="true" class="decorative-core" :class="{'motion-active':ambientActive}" :style="{'--core-strength':coreStrength}">
             <ellipse :cx="geometry.center" :cy="geometry.height*.56" rx="248" :ry="geometry.height*.6" fill="url(#orbita-core-halo)"/>
             <g opacity=".44"><ellipse v-for="i in 3" :key="'orbit'+i" :cx="geometry.center" :cy="geometry.height/2" :rx="190+i*118" :ry="geometry.height*.44-i*24" fill="none" stroke="#2259a9" stroke-width=".75" stroke-dasharray="3 7"/></g><g opacity=".5"><ellipse v-for="i in 6" :key="i" :cx="geometry.center" :cy="bottom" :rx="i*33" :ry="i*9" fill="none" stroke="#3479ec" stroke-width=".8"/></g>
             <ellipse :cx="geometry.center" :cy="geometry.height*.48" rx="38" :ry="geometry.height*.36" fill="url(#orbita-white-core)" opacity=".8"/><path v-for="(s,i) in strands.slice(0,35)" :key="'blur'+i" :d="s.d" :stroke="s.color" stroke-width="5.5" fill="none" :opacity="s.opacity*.7" filter="url(#orbita-blur)"/>
@@ -375,7 +427,7 @@ const timestamp = value => { const date = new Date(Number(value)); return Number
             </g>
             <g v-if="!geometry.nodes.some(n => String(n.configKey || '').toLowerCase()==='dumb' || /^dumb api$/i.test(n.processName))"><circle :cx="geometry.center" :cy="geometry.height-44" r="18" fill="#0b2444" stroke="#75dcff" stroke-width="1.5"/><circle :cx="geometry.center" :cy="geometry.height-44" r="23" fill="none" stroke="#2d93ff" opacity=".8" filter="url(#orbita-blur)"/><text :x="geometry.center" :y="geometry.height-40" text-anchor="middle" fill="#e1f4ff" font-size="8" font-weight="700">DUMB</text><text :x="geometry.center" :y="geometry.height-15" text-anchor="middle" fill="#90beff" font-size="10" letter-spacing="2">CORE</text></g>
           </g>
-          <g v-for="edge in visibleEdges" :key="edge.id" class="orbita-edge" :class="['orbita-mode-'+endpointMode(edge),{'edge-selected': linked(edge),'edge-dimmed':!matchEdgeFocus(edge),'edge-transition':motionActive&&adjacentTransition(edge)}]" :data-state-mode="endpointMode(edge)" :data-edge-id="edge.id" role="button" tabindex="0" :aria-label="nodeName(edge.source)+' provides to '+nodeName(edge.target)" :aria-pressed="selectedEdge?.id===edge.id" @pointerenter="setHover('edge',edge.id)" @pointerleave="clearHover" @focus="setHover('edge',edge.id)" @blur="clearHover" @click="chooseEdge(edge.id)" @keydown.enter.prevent="chooseEdge(edge.id)" @keydown.space.prevent="chooseEdge(edge.id)">
+          <g v-for="edge in visibleEdges" :key="edge.id" class="orbita-edge" :class="['orbita-mode-'+endpointMode(edge),{'edge-selected': linked(edge),'edge-dimmed':!matchEdgeFocus(edge),'edge-transition':motionActive&&adjacentTransition(edge),'diagnostic-edge':diagnosticMark.edges.has(pairKey(edge))}]" :data-state-mode="endpointMode(edge)" :data-edge-id="edge.id" role="button" tabindex="0" :aria-label="nodeName(edge.source)+' provides to '+nodeName(edge.target)" :aria-pressed="selectedEdge?.id===edge.id" @pointerenter="setHover('edge',edge.id)" @pointerleave="clearHover" @focus="setHover('edge',edge.id)" @blur="clearHover" @click="chooseEdge(edge.id)" @keydown.enter.prevent="chooseEdge(edge.id)" @keydown.space.prevent="chooseEdge(edge.id)">
             <title>{{ nodeName(edge.source) }} → {{ nodeName(edge.target) }} · {{ edgeLabel(edge) }}</title>
             <path :d="edge.path" stroke="transparent" stroke-width="13" fill="none" class="edge-hit"/>
             <path :d="edge.path" :stroke="modeColor(edge)" stroke-width="4" fill="none" class="edge-halo"/><path :d="edge.path" :stroke="modeColor(edge)" :stroke-width="linked(edge) ? 2 : 1.15" :stroke-dasharray="edge.strength==='soft_linkage'?'5 5':undefined" fill="none" marker-end="url(#orbita-arrow)" class="edge-line" />
@@ -392,7 +444,7 @@ const timestamp = value => { const date = new Date(Number(value)); return Number
               </g>
             </g>
           </g>
-          <g v-for="node in filteredNodes" :key="node.id" :transform="'translate('+node.x+' '+node.y+')'" class="orbita-node" :data-observed="observedMotion(node)" :data-service-state="node.state" role="button" tabindex="0" :aria-label="node.label+', '+stateText(node.state)" :aria-pressed="selectedNode?.id===node.id" :data-node-id="node.id" @pointerenter="setHover('node',node.id)" @pointerleave="clearHover" @focus="setHover('node',node.id)" @blur="clearHover" @click="chooseNode(node.id)" @keydown.enter.prevent="chooseNode(node.id)" @keydown.space.prevent="chooseNode(node.id)">
+          <g v-for="node in filteredNodes" :key="node.id" :transform="'translate('+node.x+' '+node.y+')'" class="orbita-node" :class="{'diagnostic-node':diagnosticMark.nodes.has(node.id)}" :data-observed="observedMotion(node)" :data-service-state="node.state" role="button" tabindex="0" :aria-label="node.label+', '+stateText(node.state)" :aria-pressed="selectedNode?.id===node.id" :data-node-id="node.id" @pointerenter="setHover('node',node.id)" @pointerleave="clearHover" @focus="setHover('node',node.id)" @blur="clearHover" @click="chooseNode(node.id)" @keydown.enter.prevent="chooseNode(node.id)" @keydown.space.prevent="chooseNode(node.id)">
             <title>{{ node.label }} · {{ stateText(node.state) }}</title>
             <circle r="26" :fill="color(node)" :opacity="observedMotion(node) ? .32 : .10" filter="url(#orbita-blur)"/>
             <g v-if="motionActive && observedMotion(node) && ['running','starting','unhealthy','degraded'].includes(node.state)" class="orbita-state-aura" :class="'state-'+node.state" aria-hidden="true" pointer-events="none">
@@ -426,6 +478,28 @@ const timestamp = value => { const date = new Date(Number(value)); return Number
           <template v-else-if="selectedEdge"><strong>{{ nodeName(selectedEdge.source) }} → {{ nodeName(selectedEdge.target) }}</strong><p>{{ edgeLabel(selectedEdge) }}</p><p>Endpoint status animation: {{ endpointMode(selectedEdge) }}.</p><p v-if="selectedEdge.signals?.length">Signals: {{ selectedEdge.signals.join(' · ') }}</p><p>Direction: dependency provider → dependent. Link health and measured traffic are not reported.</p><button type="button" @click="chooseNode(selectedEdge.source)">Inspect provider</button></template>
           <p v-else>Choose any service or connection to inspect its actual graph metadata.</p>
         </section>
+        <section class="orbita-panel orbita-diagnostics-panel" data-testid="orbita-diagnostics">
+          <h3>Topology intelligence</h3>
+          <p v-if="!diagnostics?.available">Diagnostics are unavailable until a complete bounded graph is supplied.</p>
+          <template v-else>
+            <p v-if="!diagnostics.complete">Partial topology: review coverage and warnings.</p>
+            <div class="orbita-diagnostic-buttons">
+              <button type="button" :aria-pressed="diagnosticFocus==='cycles'" @click="toggleDiagnostic('cycles')">{{ diagnostics.cycles.length }} cycle groups</button>
+              <button type="button" :aria-pressed="diagnosticFocus==='reciprocal'" @click="toggleDiagnostic('reciprocal')">{{ diagnostics.bidirectional.length }} reciprocal pairs</button>
+              <button type="button" :aria-pressed="diagnosticFocus==='isolated'" @click="toggleDiagnostic('isolated')">{{ diagnostics.isolated.length }} isolated services</button>
+              <button v-if="impact?.available" type="button" :aria-pressed="diagnosticFocus==='impact'" @click="toggleDiagnostic('impact')">{{ impact.downstream.length }} reachable downstream</button>
+            </div>
+            <p>These are reported topology findings, not failure causation or traffic.</p>
+            <label v-if="selectedNode">Routes from {{ selectedNode.label }} <select v-model="routeTarget" aria-label="Alternative route destination"><option value="">Choose service</option><option v-for="node in geometry.nodes.filter(n=>n.id!==selectedNode.id)" :value="node.id" :key="node.id">{{ node.label }}</option></select></label>
+            <template v-if="routes?.available">
+              <p>{{ routes.routes.length }} bounded routes; not proof of failover.</p>
+              <label v-if="routes.routes.length">Route <select v-model.number="routeIndex" aria-label="Inspect route"><option v-for="(r,i) in routes.routes" :key="i" :value="i">{{ i+1 }} · {{ r.hops }} hops</option></select></label>
+              <button v-if="routes.routes.length" type="button" :aria-pressed="diagnosticFocus==='route'" @click="toggleDiagnostic('route')">Highlight route</button>
+              <p v-if="routes.routes[routeIndex]" class="orbita-route-label">{{ routes.routes[routeIndex].nodeIds.map(nodeName).join(' → ') }}</p>
+            </template>
+            <ul v-if="diagnostics.warnings.length" class="orbita-diagnostic-warnings"><li v-for="w in diagnostics.warnings" :key="w.code">{{ w.message }}</li></ul>
+          </template>
+        </section>
         <section class="orbita-panel"><h3>Media queue</h3><p>No per-item queue data is provided by this graph.</p></section>
       </aside>
     </div>
@@ -450,7 +524,7 @@ const timestamp = value => { const date = new Date(Number(value)); return Number
 .orbita-stellar-engine{mix-blend-mode:screen}.stellar-ring-shimmer{opacity:.83}.motion-active .stellar-ring-shimmer{animation:stellar-rings 10s linear infinite}.motion-active .stellar-nucleus{animation:stellar-breathe 5s ease-in-out infinite alternate}@keyframes stellar-rings{to{stroke-dashoffset:-550}}@keyframes stellar-breathe{0%{opacity:.68}100%{opacity:1}}.orbita-node-outline{filter:drop-shadow(0 0 5px #3474b7aa)}.orbita-node:hover .orbita-node-outline,.orbita-node:focus .orbita-node-outline{filter:drop-shadow(0 0 9px #8cd9ff)}.edge-line{opacity:.64}.edge-halo{opacity:.2}.orbita-graph{background:radial-gradient(ellipse at 50% 50%,#111e46 0%,#080d21 45%,#02040e 90%)}@media(prefers-reduced-motion:reduce){.motion-active .stellar-ring-shimmer,.motion-active .stellar-nucleus{animation:none}}
 .orbita-observatory{display:flex;align-items:center;gap:.7rem;flex-wrap:wrap;padding:.55rem .65rem;border-bottom:1px solid #273758;color:#c4d5ef;font-size:.73rem;background:linear-gradient(90deg,#091b35,#12162d 58%,#071024)}.orbita-live-chip{padding:.32rem .55rem;border:1px solid #546079;border-radius:20px}.orbita-live-chip--active{border-color:#42b9c9;color:#b9f4ec;background:#143745}.orbita-legend-state{display:flex;align-items:center;gap:.3rem}.orbita-legend-state i{width:7px;height:7px;border-radius:50%;background:#73809c}.orbita-legend-state .legend-running{background:#75e6cf;box-shadow:0 0 8px #51e4c9}.orbita-legend-state .legend-starting{background:#e8c483}.orbita-legend-state .legend-warning{background:#ff986c;box-shadow:0 0 8px #ff986c}.orbita-legend-note{color:#92abc7;margin-left:auto}.orbita-mode-disabled .edge-line,.orbita-mode-stopped .edge-line,.orbita-mode-unobserved .edge-line{opacity:.42;stroke-dasharray:3 5}.orbita-mode-attention .edge-line{opacity:.89;stroke-width:2}.orbita-mode-running .edge-line{opacity:.78}.orbita-mode-starting .edge-line{opacity:.8;stroke-dasharray:7 3}.orbita-mode-optional .edge-line{opacity:.53}.orbita-mode-disabled.edge-selected .edge-line,.orbita-edge:focus .edge-line,.orbita-edge:hover .edge-line{opacity:1}.orbita-state-aura .orbita-node-pulse{animation-duration:3.8s}.orbita-state-aura.state-starting .orbita-node-pulse{animation-duration:1.75s}.orbita-state-aura.state-degraded .orbita-node-pulse,.orbita-state-aura.state-unhealthy .orbita-node-pulse{animation-duration:2.4s}.orbita-state-orbit{transform-box:fill-box;transform-origin:center;animation:state-orbit 9s linear infinite}.state-starting .orbita-state-orbit{animation-duration:3s}.state-degraded .orbita-state-orbit,.state-unhealthy .orbita-state-orbit{animation-duration:5s}@keyframes state-orbit{to{transform:rotate(360deg)}}.motion-active .stellar-nucleus{animation:stellar-breathe-observed 5s ease-in-out infinite alternate}@keyframes stellar-breathe-observed{0%{opacity:calc(var(--core-strength)*.78)}100%{opacity:var(--core-strength)}}.orbita-graph{align-self:start}@media(prefers-reduced-motion:reduce){.orbita-state-orbit{animation:none}}
 .orbita-observatory button{background:#0d1832;border:1px solid #2e4162;color:#c4d5ef;padding:.32rem .5rem;border-radius:20px;font:inherit;cursor:pointer}.orbita-observatory button[aria-pressed=true]{border-color:#a6eaff;background:#24516d;color:#fff;box-shadow:0 0 11px #69c6ff55}.orbita-observatory button:focus-visible{outline:2px solid #fff}.edge-dimmed .edge-line{opacity:.17}.edge-dimmed .edge-halo{opacity:.045}.edge-dimmed:hover .edge-line,.edge-dimmed:focus .edge-line{opacity:1}.edge-transition .edge-line{animation:transition-edge 1.8s ease-out 1}@keyframes transition-edge{0%{stroke:#fff;opacity:1;stroke-width:3.4px}100%{opacity:.75}}.orbita-preview{position:absolute;right:.7rem;top:.7rem;z-index:2;width:min(17rem,45%);display:flex;flex-direction:column;gap:.22rem;pointer-events:none;padding:.55rem .7rem;border:1px solid #5b86b5;border-radius:5px;background:#071022ed;box-shadow:0 6px 24px #020714b0;overflow-wrap:anywhere}.orbita-preview small{color:#8fbbef;text-transform:uppercase;font-size:.62rem;letter-spacing:.11em}.orbita-preview strong{font-size:.84rem;color:#fff4d9}.orbita-preview span{color:#c1d9f3;font-size:.69rem}.orbita--cinema:fullscreen{width:100%;height:100%;padding:.85rem 1.2rem;overflow:auto;background:radial-gradient(ellipse at 50% 45%,#102045,#05091a 72%)}.orbita--cinema .orbita-body{grid-template-columns:minmax(0,1fr) clamp(13rem,17vw,17rem);align-items:start}.orbita--cinema .orbita-graph{max-height:calc(100vh - 11.5rem);border-color:#5279a9;box-shadow:0 0 33px #1e6bd849}.orbita--cinema .orbita-header h2{font-size:1.55rem}.orbita--cinema .orbita-header,.orbita--cinema .orbita-toolbar{border-color:#3a5478}.orbita-graph .orbita-svg{isolation:isolate}@media(max-width:850px){.orbita--cinema .orbita-body{grid-template-columns:minmax(0,1fr)}}@media(prefers-reduced-motion:reduce){.edge-transition .edge-line{animation:none}}
-.orbita-constellation .edge-line{stroke-width:1.55}.orbita-constellation .orbita-node-outline{stroke-width:2.1}.orbita-constellation .edge-halo{opacity:.17}.orbita-constellation .orbita-mode-running .edge-line{opacity:.82}.orbita-constellation .orbita-mode-disabled .edge-line,.orbita-constellation .orbita-mode-unobserved .edge-line{opacity:.42}.orbita-constellation .edge-selected .edge-line{stroke-width:2.5}.orbita-constellation .orbita-node .node-label{stroke-width:3.3}.orbita-telemetry{display:flex;flex-direction:column;gap:.55rem;min-width:0}.orbita-panel{border:1px solid var(--oc-border);background:#080f20;padding:.72rem;border-radius:2px;overflow-wrap:anywhere;min-width:0}.orbita-panel h3{margin-bottom:.55rem;border-bottom:1px solid var(--oc-border);padding-bottom:.42rem}.panel-number{font:700 2.1rem ui-monospace,Consolas,monospace;color:#4db8ff}.panel-number span{font-size:.95rem;color:var(--oc-muted)}.orbita-panel p{font-size:.76rem;line-height:1.45;color:var(--oc-muted);margin:.36rem 0}.orbita-panel dl{margin:.4rem 0}.orbita-panel dl div{display:flex;justify-content:space-between;gap:.4rem;font-size:.72rem;padding:.3rem 0;border-bottom:1px solid #132a44}.orbita-panel dd{margin:0;color:#f1dba9}.orbita-links{padding:0;list-style:none;max-height:11rem;overflow:auto}.orbita-links button{width:100%;text-align:left;margin:.12rem 0;font-size:.72rem}
+.orbita-constellation .edge-line{stroke-width:1.55}.orbita-constellation .orbita-node-outline{stroke-width:2.1}.orbita-constellation .edge-halo{opacity:.17}.orbita-constellation .orbita-mode-running .edge-line{opacity:.82}.orbita-constellation .orbita-mode-disabled .edge-line,.orbita-constellation .orbita-mode-unobserved .edge-line{opacity:.42}.orbita-constellation .edge-selected .edge-line{stroke-width:2.5}.orbita-constellation .orbita-node .node-label{stroke-width:3.3}.diagnostic-edge .edge-line{stroke:#f6de94;opacity:1;stroke-width:2.6px}.diagnostic-edge .edge-halo{stroke:#e6c470;opacity:.5}.diagnostic-node .orbita-node-outline{stroke:#fff1b1;stroke-width:3px;filter:drop-shadow(0 0 8px #f4cb66)}.orbita-diagnostic-buttons{display:flex;flex-direction:column;gap:.3rem}.orbita-diagnostics-panel button,.orbita-diagnostics-panel select{border:1px solid #416786;color:var(--oc-text);background:#101a30;border-radius:4px;padding:.38rem .5rem;font:inherit;font-size:.73rem;max-width:100%}.orbita-diagnostics-panel button[aria-pressed=true]{border-color:#f5dc9a;background:#3e3426;color:#ffefb5}.orbita-diagnostics-panel label{display:grid;gap:.25rem;font-size:.74rem;line-height:1.35;color:#bfd6ee}.orbita-diagnostic-warnings{font-size:.68rem;color:#ffe0a6;padding-left:1rem}.orbita-route-label{overflow-wrap:anywhere;line-height:1.5}.orbita-galaxy .orbita-svg{margin:auto}.orbita-galaxy .orbita-node-outline{stroke-width:2}.orbita-galaxy .orbita-node .node-label{font-size:12px;stroke-width:3}.orbita-galaxy .orbita-edge:not(.edge-selected) .edge-line{stroke-width:1.55}.motion-active .atlas-reactor{animation:stellar-breathe-observed 5s ease-in-out infinite alternate}.orbita-galaxy .orbita-mode-unobserved .edge-line,.orbita-galaxy .orbita-mode-disabled .edge-line{opacity:.42}.orbita-galaxy .orbita-node[data-node-id="DUMB API"] .orbita-node-outline{filter:drop-shadow(0 0 10px #95d5ff)}.orbita-telemetry{display:flex;flex-direction:column;gap:.55rem;min-width:0}.orbita-panel{border:1px solid var(--oc-border);background:#080f20;padding:.72rem;border-radius:2px;overflow-wrap:anywhere;min-width:0}.orbita-panel h3{margin-bottom:.55rem;border-bottom:1px solid var(--oc-border);padding-bottom:.42rem}.panel-number{font:700 2.1rem ui-monospace,Consolas,monospace;color:#4db8ff}.panel-number span{font-size:.95rem;color:var(--oc-muted)}.orbita-panel p{font-size:.76rem;line-height:1.45;color:var(--oc-muted);margin:.36rem 0}.orbita-panel dl{margin:.4rem 0}.orbita-panel dl div{display:flex;justify-content:space-between;gap:.4rem;font-size:.72rem;padding:.3rem 0;border-bottom:1px solid #132a44}.orbita-panel dd{margin:0;color:#f1dba9}.orbita-links{padding:0;list-style:none;max-height:11rem;overflow:auto}.orbita-links button{width:100%;text-align:left;margin:.12rem 0;font-size:.72rem}
 .orbita-timeline{border:1px solid var(--oc-border);padding:.5rem .65rem;border-radius:4px;background:#070e1c}.orbita-timeline h3 span{color:var(--oc-muted);letter-spacing:normal;font-size:.65rem;margin-left:.5rem}.event-track{height:1.2rem;margin:.45rem 0;position:relative}.event-track svg{width:100%;height:100%;display:block;filter:drop-shadow(0 0 2px #377dff)}.event-track i{position:absolute;height:.75rem;width:1px;background:#eeb76b;top:15%}.event-track i:before{content:'';position:absolute;top:-2px;left:-2px;width:5px;height:5px;background:#f5bb78;transform:rotate(45deg)}.orbita-timeline ul{margin:.25rem 0;padding:0;list-style:none;display:flex;gap:.8rem;flex-wrap:wrap;font-size:.7rem}.orbita-timeline p,.orbita-caption{font-size:.7rem;color:var(--oc-muted);margin:.38rem 0}.orbita-caption{padding:.1rem .4rem}
 .orbita-toolbar select,.orbita-timeline select,.orbita-timeline button{border:1px solid #416786;color:var(--oc-text);background:#101a30;border-radius:4px;padding:.3rem .4rem;font:inherit}.orbita-toolbar button:disabled{opacity:.5}.orbita-body--expanded{grid-template-columns:minmax(0,1fr)}.orbita-body--expanded .orbita-telemetry{display:grid;grid-template-columns:repeat(auto-fit,minmax(13rem,1fr))}.orbita-timeline label{font-size:.72rem;color:var(--oc-muted)}
 @media(max-width:850px){.orbita-body{grid-template-columns:minmax(0,1fr)}.orbita-svg{min-width:850px}.orbita-graph{max-height:65vh}.orbita-telemetry{display:grid;grid-template-columns:repeat(auto-fit,minmax(12rem,1fr))}.orbita-readout{margin-left:0}}
