@@ -20,10 +20,14 @@ async function scopedStyles(path, id) {
 const componentScope = 'process-map-fixture'
 const graphScope = 'service-graph-fixture'
 const orbitaScope = 'orbita-fixture'
+const atmosphereScope = 'atmosphere-fixture'
+const historyScope = 'history-fixture'
 const styles = [
   await scopedStyles('../../pages/process-map.vue', componentScope),
   await scopedStyles('../../components/ServiceGraph.vue', graphScope),
   await scopedStyles('../../components/DumbOrbita.vue', orbitaScope),
+  await scopedStyles('../../components/OrbitaAtmosphere.vue', atmosphereScope),
+  await scopedStyles('../../components/OrbitaFlightRecorder.vue', historyScope),
 ].join('\n')
 const targetNames = ['Seerr Main', 'Plex Media Server', 'Archive']
 const defaultServices = [
@@ -36,6 +40,8 @@ const bundle = await buildVueComponentHarness(`
   import ProcessMap from '~/pages/process-map.vue'
   import ServiceGraph from '~/components/ServiceGraph.vue'
   import DumbOrbita from '~/components/DumbOrbita.vue'
+  import OrbitaAtmosphere from '~/components/OrbitaAtmosphere.vue'
+  import OrbitaFlightRecorder from '~/components/OrbitaFlightRecorder.vue'
   Object.assign(globalThis, { ref, computed, watch, onMounted, onBeforeUnmount, nextTick, useId })
   globalThis.requests = []
   globalThis.aggregateRequests = []
@@ -46,6 +52,8 @@ const bundle = await buildVueComponentHarness(`
   ProcessMap.__scopeId = 'data-v-${componentScope}'
   ServiceGraph.__scopeId = 'data-v-${graphScope}'
   DumbOrbita.__scopeId = 'data-v-${orbitaScope}'
+  OrbitaAtmosphere.__scopeId = 'data-v-${atmosphereScope}'
+  OrbitaFlightRecorder.__scopeId = 'data-v-${historyScope}'
   const app = createApp(ProcessMap)
   app.component('ServiceGraph', ServiceGraph)
   app.mount('#app')
@@ -55,9 +63,12 @@ const bundle = await buildVueComponentHarness(`
     getProcesses: async () => {},
     getProcessesList: globalThis.mapServices || ${JSON.stringify(defaultServices)},
   })`,
-  '~/stores/status.js': `export const useStatusStore = () => ({
-    status: 'connected', statusByName: new Map(), statusForService: service => ({ status: service.enabled ? 'running' : 'stopped' }),
-  })`,
+  '~/stores/status.js': `export const useStatusStore = () => {
+    const services = globalThis.mapServices || ${JSON.stringify(defaultServices)}
+    const statusByName = globalThis.ref(new Map(services.map(service=>[service.process_name,{status:service.enabled?'running':'stopped',observed:Date.now()}]))).value
+    globalThis.fixtureStatus = statusByName
+    return { status:'connected', statusByName, statusForService:service=>statusByName.get(service.process_name) || {status: 'unknown'} }
+  }`,
   '~/services/useService.js': `export default () => ({ processService: {
     getDependencyGraph: (name, scope, { signal } = {}) => new Promise((resolve, reject) => {
       const request = { name, scope, signal, resolve, reject }
@@ -770,6 +781,129 @@ test('Órbita displays every declared connection and preserves normal-map state'
   await orbit.waitFor()
   assert.equal(await orbit.locator('[data-node-id]').count(),43)
   assert.equal(await orbit.locator('[data-edge-id]').count(),pairs)
+  assert.equal(await orbit.getByTestId('orbita-motion').count(),0, 'reduced motion is respected')
+  const spectrum=orbit.getByTestId('orbita-spectrum')
+  const disabledSpectrum=spectrum.getByRole('button',{name:/Disabled.*16/})
+  await disabledSpectrum.click()
+  assert.equal(await disabledSpectrum.getAttribute('aria-pressed'),'true')
+  assert.equal(await orbit.locator('[data-node-id]').count(),16)
+  await disabledSpectrum.click()
+  assert.equal(await orbit.locator('[data-node-id]').count(),43)
+  await orbit.locator('[data-node-id="DUMB API"]').press('Enter')
+  await orbit.getByRole('button',{name:'Pin service',exact:true}).click()
+  await orbit.locator('[data-node-id="Plex"]').press('Enter')
+  await orbit.getByRole('button',{name:'Pin service',exact:true}).click()
+  const watchDeck=orbit.getByTestId('orbita-pinned')
+  assert.equal(await watchDeck.locator('.orbita-pinned-card').count(),2)
+  await watchDeck.getByRole('button',{name:/DUMB API.*Running/}).click()
+  assert.equal(await orbit.locator('.orbita-inspector strong').innerText(),'DUMB API')
+  await watchDeck.getByRole('button',{name:'Remove Plex from watch deck'}).click()
+  assert.equal(await watchDeck.locator('.orbita-pinned-card').count(),1)
+  await page.evaluate(()=>window.dispatchEvent(new Event('dumb:session-change')))
+  assert.equal(await watchDeck.count(),0,'watch deck clears on session change')
+
+  const graphPanel=orbit.locator('.orbita-graph')
+  await orbit.getByRole('button',{name:'Zoom in'}).click()
+  await orbit.getByRole('button',{name:'Zoom in'}).click()
+  const overview=orbit.getByTestId('orbita-minimap').getByRole('region')
+  await overview.waitFor()
+  await overview.focus()
+  await overview.press('ArrowRight')
+  assert.ok(await graphPanel.evaluate(el=>el.scrollLeft>0),'overview keyboard moves actual viewport')
+  await orbit.locator('[data-node-id="DUMB API"]').press('Enter')
+  await orbit.getByRole('button',{name:'Centre selection'}).click()
+  assert.match(await orbit.locator('.orbita-inspector strong').innerText(),/DUMB API/)
+  await orbit.getByRole('button',{name:'Overview: on'}).click()
+  assert.equal(await orbit.getByTestId('orbita-minimap').count(),0)
+  await orbit.getByRole('button',{name:'Overview: off'}).click()
+  await orbit.getByRole('button',{name:'Fit all'}).click()
+  await page.waitForFunction(()=>{const el=document.querySelector('.orbita-graph');return el.scrollWidth<=el.clientWidth+3&&el.scrollHeight<=el.clientHeight+3})
+  assert.equal(await orbit.locator('[data-edge-id]').count(),pairs)
+
+  const diagnostic=orbit.getByTestId('orbita-diagnostics')
+  await orbit.locator('[data-node-id="'+edges[0].source+'"]').press('Enter')
+  await diagnostic.getByRole('combobox',{name:'Alternative route destination'}).selectOption(edges[0].target)
+  assert.match(await diagnostic.innerText(),/bounded routes/)
+  await diagnostic.getByRole('button',{name:'Highlight route'}).click()
+  assert.ok(await orbit.locator('.diagnostic-edge').count()>0)
+  assert.equal(await orbit.locator('[data-edge-id]').count(),pairs)
+  await diagnostic.getByRole('button',{name:'Highlight route'}).click()
+  await diagnostic.getByRole('button',{name:/reachable downstream/}).click()
+  assert.ok(await orbit.locator('.diagnostic-node').count()>0)
+  await diagnostic.getByRole('button',{name:/reachable downstream/}).click()
+  assert.match(await diagnostic.innerText(),/not failure causation or traffic/)
+
+  const legend=orbit.getByRole('button',{name:/running endpoint pairs/})
+  await legend.click()
+  assert.equal(await legend.getAttribute('aria-pressed'),'true')
+  assert.ok(await orbit.locator('.edge-dimmed').count()>0)
+  assert.equal(await orbit.locator('[data-edge-id]').count(),pairs,'legend emphasizes but does not hide connections')
+  await legend.click()
+  assert.equal(await orbit.locator('.edge-dimmed').count(),0)
+  await orbit.locator('[data-node-id="DUMB API"]').focus()
+  assert.match(await orbit.getByTestId('orbita-preview').innerText(),/DUMB API.*Running/s)
+  await orbit.locator('[data-edge-id]').first().focus()
+  assert.match(await orbit.getByTestId('orbita-preview').innerText(),/Declared relationship/i)
+  await orbit.locator('[data-edge-id]').first().press('Escape')
+  assert.equal(await orbit.getByTestId('orbita-preview').count(),0)
+
+  assert.equal(await orbit.getByTestId('orbita-stellar-comets').count(),0)
+  await page.emulateMedia({reducedMotion:'no-preference'})
+  await orbit.getByTestId('orbita-motion').waitFor()
+  const runningPairs=edges.slice(0,pairs).filter(e=>e.strength!=='soft_linkage'&&names.indexOf(e.source)<27&&names.indexOf(e.target)<27).length
+  assert.ok(runningPairs>0 && runningPairs<pairs)
+  assert.equal(await orbit.getByTestId('orbita-declared-motion').locator('.orbita-link-particle').count(),runningPairs)
+  assert.equal(await orbit.locator('[data-state-mode="disabled"] .orbita-link-particle').count(),0)
+  assert.equal(await orbit.locator('[data-observed="true"]').count(),27)
+  assert.equal(await orbit.locator('[data-state-mode="running"]').count(),runningPairs)
+  const runningLink=edges.find(e=>e.strength!=='soft_linkage'&&names.indexOf(e.source)<27&&names.indexOf(e.target)<27)
+  await page.evaluate(name=>window.fixtureStatus.set(name,{status:'running',health_status:'degraded',observed:Date.now()}),runningLink.source)
+  await orbit.locator('.orbita-observed-burst').first().waitFor()
+  const recorder=orbit.getByTestId('orbita-flight-recorder')
+  await recorder.getByRole('combobox',{name:'History severity'}).selectOption('warning')
+  assert.match(await recorder.locator('.flight-events').innerText(),/running → degraded/)
+  await recorder.locator('.flight-events button').first().click()
+  assert.match(await orbit.locator('.orbita-inspector strong').innerText(),new RegExp(runningLink.source))
+  await recorder.getByRole('combobox',{name:'History severity'}).selectOption('all')
+
+  assert.ok(await orbit.locator('[data-state-mode="attention"]').count()>0)
+  assert.ok(await orbit.getByTestId('orbita-declared-motion').locator('.orbita-link-particle').count()<runningPairs)
+  await page.evaluate(name=>window.fixtureStatus.set(name,{status:'unknown',stale:true}),runningLink.source)
+  await orbit.locator('[data-node-id="'+runningLink.source+'"][data-observed="false"]').waitFor()
+  assert.ok(await orbit.locator('[data-state-mode="unobserved"]').count()>0)
+  await page.evaluate(name=>window.fixtureStatus.set(name,{status:'running',observed:Date.now()}),runningLink.source)
+  await orbit.locator('[data-node-id="'+runningLink.source+'"][data-observed="true"]').waitFor()
+  assert.equal(await orbit.locator('.stellar-orbit-comet').count(),5)
+  assert.equal(await orbit.getByTestId('orbita-stellar-comets').locator('animateMotion').count(),9)
+  const stellar=orbit.locator('.stellar-orbit-comet').first()
+  const stellarPosition=()=>stellar.evaluate(e=>{const m=e.getCTM();return [m.e,m.f]})
+  const stellarStart=await stellarPosition()
+  await orbit.locator('.orbita-graph').scrollIntoViewIfNeeded()
+  await page.waitForFunction(start=>{const el=document.querySelector('.stellar-orbit-comet'); const m=el?.getCTM();return m&&Math.hypot(m.e-start[0],m.f-start[1])>.1},stellarStart)
+  assert.notDeepEqual(await stellarPosition(), stellarStart, 'stellar orbit actually moves')
+  const particle=orbit.locator('.orbita-flow-particle').first()
+  const position=()=>particle.evaluate(e=>{const m=e.getCTM();return [m.e,m.f]})
+  const startPosition=await position()
+  await page.waitForFunction(start=>{const el=document.querySelector('.orbita-flow-particle');const m=el?.getCTM();return m&&Math.hypot(m.e-start[0],m.f-start[1])>.1},startPosition)
+  assert.notDeepEqual(await position(), startPosition, 'decorative particle actually moves')
+  const linkParticle=orbit.locator('.orbita-link-particle').first()
+  const linkPosition=()=>linkParticle.evaluate(e=>{const m=e.getCTM();return [m.e,m.f]})
+  const linkStart=await linkPosition()
+  await page.waitForFunction(start=>{const el=document.querySelector('.orbita-link-particle');const m=el?.getCTM();return m&&Math.hypot(m.e-start[0],m.f-start[1])>.1},linkStart)
+  assert.notDeepEqual(await linkPosition(), linkStart,'illustrative light travels along a declared link')
+  await orbit.getByRole('button',{name:'Atmosphere: on'}).click()
+  assert.equal(await orbit.getByTestId('orbita-motion').count(),0,'atmospheric motion can be disabled independently')
+  assert.ok(await orbit.getByTestId('orbita-declared-motion').locator('.orbita-link-particle').count()>0)
+  await orbit.getByRole('button',{name:'Atmosphere: off'}).click()
+  await orbit.getByRole('button',{name:'Motion: on'}).click()
+  assert.equal(await orbit.getByTestId('orbita-motion').count(),0,'motion toggle stops particles')
+  assert.equal(await orbit.getByTestId('orbita-declared-motion').count(),0)
+  assert.equal(await orbit.getByTestId('orbita-stellar-comets').count(),0)
+  assert.equal(await orbit.locator('.stellar-orbit-comet').count(),0)
+  await orbit.getByRole('button',{name:'Motion: off'}).click()
+  await orbit.getByTestId('orbita-motion').waitFor()
+  await page.emulateMedia({reducedMotion:'reduce'})
+  await orbit.getByTestId('orbita-motion').waitFor({state:'detached'})
   assert.equal(await page.evaluate(()=>window.aggregateRequests.length),before.requests)
   assert.equal(await page.evaluate(()=>window.startupRequests),before.startup)
   assert.match(await orbit.getByTestId('orbita-coverage').innerText(),/44 returned records; 43 directed pairs; 1 folded/)
@@ -781,12 +915,61 @@ test('Órbita displays every declared connection and preserves normal-map state'
   await orbit.getByRole('combobox',{name:'Filter by state'}).selectOption('all')
   await orbit.getByRole('button',{name:'Expand map'}).click()
   assert.equal(await orbit.locator('.orbita-body--expanded').count(),1)
+  const fullscreenSupported=await page.evaluate(()=>document.fullscreenEnabled)
+  await orbit.getByRole('button',{name:'Cinema view'}).click()
+  if(fullscreenSupported){
+    await orbit.getByRole('button',{name:'Exit cinema'}).waitFor()
+    await page.waitForFunction(()=>Boolean(document.fullscreenElement))
+    await orbit.getByRole('button',{name:'Exit cinema'}).click()
+    await page.waitForFunction(()=>!document.fullscreenElement)
+    await orbit.getByRole('button',{name:'Cinema view'}).waitFor()
+    assert.equal(await orbit.getByRole('button',{name:'Cinema view'}).getAttribute('aria-pressed'),'false')
+  }else{
+    assert.equal(await orbit.locator('.orbita-body--expanded').count(),1)
+  }
+  assert.equal(await orbit.locator('[data-edge-id]').count(),pairs)
+
   await orbit.getByRole('button',{name:'Compact view'}).click()
   await orbit.locator('[data-node-id]').first().press('Enter')
   assert.match(await orbit.locator('.orbita-inspector').innerText(),/Upstream services/)
   await orbit.locator('[data-edge-id]').last().press('Enter')
   assert.match(await orbit.locator('.orbita-inspector').innerText(),/documented|optional/i)
   assert.equal(await orbit.locator('[data-edge-id]').count(),pairs, 'selection must not silently filter connections')
+  const selectedDetails=await orbit.locator('.orbita-inspector strong').innerText()
+  await orbit.getByRole('combobox',{name:'Orbital composition'}).selectOption('horizon')
+  assert.equal(await orbit.locator('[data-node-id]').count(),43)
+  assert.equal(await orbit.locator('[data-edge-id]').count(),pairs)
+  assert.equal(await orbit.getByTestId('orbita-horizon-field').count(),1)
+  await orbit.locator('canvas[data-decoration="ambient-only"]').waitFor()
+  const atmosphere=orbit.locator('canvas[data-decoration="ambient-only"]')
+  await page.waitForFunction(()=>{const c=document.querySelector('canvas[data-decoration="ambient-only"]');return c?.width>300&&c?.height>150})
+  assert.equal(await atmosphere.evaluate(el=>getComputedStyle(el).pointerEvents),'none')
+  assert.equal(await atmosphere.evaluate(el=>getComputedStyle(el).position),'absolute')
+  await page.emulateMedia({reducedMotion:'no-preference'})
+  const canvasSample=()=>atmosphere.evaluate(c=>{const ctx=c.getContext('2d');const x=Math.max(0,Math.floor(c.width/2)-32),y=Math.max(0,Math.floor(c.height/2)-32);return Array.from(ctx.getImageData(x,y,64,64).data).reduce((a,v,i)=>(a+v*(i%13+1))%2147483647,0)})
+  const sample=await canvasSample()
+  await page.waitForFunction(first=>{const c=document.querySelector('canvas[data-decoration="ambient-only"]'),ctx=c?.getContext('2d');if(!ctx)return false;const x=Math.max(0,Math.floor(c.width/2)-32),y=Math.max(0,Math.floor(c.height/2)-32);return Array.from(ctx.getImageData(x,y,64,64).data).reduce((a,v,i)=>(a+v*(i%13+1))%2147483647,0)!==first},sample)
+  await orbit.getByRole('button',{name:'Atmosphere: on'}).click()
+  assert.equal(await atmosphere.count(),0)
+  assert.equal(await orbit.locator('[data-edge-id]').count(),pairs)
+  await orbit.getByRole('button',{name:'Atmosphere: off'}).click()
+  await page.emulateMedia({reducedMotion:'reduce'})
+
+  assert.equal(await orbit.locator('.orbita-inspector strong').innerText(),selectedDetails)
+  await orbit.getByRole('combobox',{name:'Orbital composition'}).selectOption('galaxy')
+  assert.equal(await orbit.locator('[data-node-id]').count(),43)
+  assert.equal(await orbit.locator('[data-edge-id]').count(),pairs)
+  assert.equal(await orbit.getByTestId('orbita-galaxy-field').count(),1)
+  assert.equal(await orbit.locator('.orbita-inspector strong').innerText(),selectedDetails)
+  await orbit.getByRole('combobox',{name:'Orbital composition'}).selectOption('constellation')
+  assert.equal(await orbit.locator('[data-node-id]').count(),43)
+  assert.equal(await orbit.locator('[data-edge-id]').count(),pairs)
+  assert.ok(await orbit.getByTestId('orbita-constellation-planes').locator('polygon').count()>0)
+  assert.equal(await orbit.locator('.orbita-inspector strong').innerText(),selectedDetails)
+  await orbit.getByRole('combobox',{name:'Orbital composition'}).selectOption('fibres')
+  assert.equal(await orbit.locator('[data-edge-id]').count(),pairs)
+  assert.equal(await orbit.locator('.orbita-inspector strong').innerText(),selectedDetails)
+
   if (process.env.DUMB_MAP_SCREENSHOT_DIR) {
     await mkdir(process.env.DUMB_MAP_SCREENSHOT_DIR,{recursive:true})
     await orbit.screenshot({path:join(process.env.DUMB_MAP_SCREENSHOT_DIR,'orbita-43-desktop.png'),animations:'disabled'})

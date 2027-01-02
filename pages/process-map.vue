@@ -432,7 +432,16 @@ const graphScope = computed(() => mapView.value === 'orbita' ? 'all' : scope.val
 const graphServices = computed(() => mapView.value === 'orbita' || showDisabled.value ? services.value : services.value.filter(isServiceEnabled))
 const graphKey = computed(() => JSON.stringify([graphScope.value, graphServices.value.map(s => s.process_name || s.name)]))
 const graphAnchor = () => selectedProcessName.value || (mapView.value === 'orbita' ? (graphServices.value[0]?.process_name || graphServices.value[0]?.name || '') : '')
-const orbitaNodes = computed(() => buildProcessMapNodes(services.value, snapshots.value, graph.value).map(node => ({ ...node, family: familyForNode(node).id })))
+const orbitaNodes = computed(() => buildProcessMapNodes(services.value, snapshots.value, graph.value).map(node => {
+  const snapshot = snapshots.value.get(node.id)
+  // The graph can describe a relationship even when its service status is stale.
+  // Never animate a graph-derived fallback as a newly observed status.
+  const observed = Number(snapshot?.observed)
+  const hasStatus = ['running','idle','starting','stopped','degraded','unhealthy'].includes(String(snapshot?.status || '').toLowerCase()) || ['starting','degraded','unhealthy'].includes(String(snapshot?.health_status || '').toLowerCase())
+  const observation = hasStatus && !statusStore.installationPaused && !snapshot?.stale && Number.isFinite(observed) && observed > 0
+    ? observed : null
+  return { ...node, family: familyForNode(node).id, observation }
+}))
 const graphCacheIsFresh = (snapshot) => {
   const age = Date.now() - Number(snapshot?.fetched_at)
   return Number.isFinite(age) && age >= 0 && age < PROCESS_MAP_GRAPH_CACHE_TTL_MS
@@ -787,7 +796,7 @@ watch(() => [...statusStore.statusByName.entries()].map(([name, snapshot]) => ({
   previousObservedStates = current
   activityEvents.value.sort((left, right) => right.observed - left.observed)
   activityEvents.value = activityEvents.value.slice(0, 8)
-}, { flush: 'post' })
+}, { flush: 'post', immediate: true })
 
 onMounted(async () => {
   try {
@@ -952,6 +961,11 @@ onBeforeUnmount(() => {
           :graph-error="graphError"
           :freshness="graphFreshness.label"
           :feed="liveFeedLabel"
+          :graph-observation="{
+            timestamp:graph?.fetched_at,
+            fresh:graphFreshness.state==='fresh',
+            complete:graphScope==='all' && graph?.progress?.completed===graph?.progress?.total && graph?.progress?.failed===0 && graph?.coverage?.invalid===0,
+          }"
           @open="name => { selectService(name); openSelectedService() }"
         />
         <ServiceGraph
