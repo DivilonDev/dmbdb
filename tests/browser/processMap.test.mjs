@@ -19,9 +19,11 @@ async function scopedStyles(path, id) {
 }
 const componentScope = 'process-map-fixture'
 const graphScope = 'service-graph-fixture'
+const orbitaScope = 'orbita-fixture'
 const styles = [
   await scopedStyles('../../pages/process-map.vue', componentScope),
   await scopedStyles('../../components/ServiceGraph.vue', graphScope),
+  await scopedStyles('../../components/DumbOrbita.vue', orbitaScope),
 ].join('\n')
 const targetNames = ['Seerr Main', 'Plex Media Server', 'Archive']
 const defaultServices = [
@@ -33,6 +35,7 @@ const bundle = await buildVueComponentHarness(`
   import { createApp, ref, computed, watch, onMounted, onBeforeUnmount, nextTick, useId } from 'vue'
   import ProcessMap from '~/pages/process-map.vue'
   import ServiceGraph from '~/components/ServiceGraph.vue'
+  import DumbOrbita from '~/components/DumbOrbita.vue'
   Object.assign(globalThis, { ref, computed, watch, onMounted, onBeforeUnmount, nextTick, useId })
   globalThis.requests = []
   globalThis.aggregateRequests = []
@@ -42,6 +45,7 @@ const bundle = await buildVueComponentHarness(`
   // Apply the fixture's scoped styles to dynamic elements, including the tooltip.
   ProcessMap.__scopeId = 'data-v-${componentScope}'
   ServiceGraph.__scopeId = 'data-v-${graphScope}'
+  DumbOrbita.__scopeId = 'data-v-${orbitaScope}'
   const app = createApp(ProcessMap)
   app.component('ServiceGraph', ServiceGraph)
   app.mount('#app')
@@ -123,7 +127,7 @@ async function openMap(t, mobile = false, options = {}) {
   page.setDefaultTimeout(5000)
   await page.route('**/*', async route => {
     const pathname = new URL(route.request().url()).pathname
-    if (/^\/images\/(?:dumb-logo\.png|service-logos\/[a-z0-9._-]+\.(?:png|svg))$/i.test(pathname)) {
+    if (/^\/images\/(?:dumb-logo\.png|orbita-core\.png|service-logos\/[a-z0-9._-]+\.(?:png|svg))$/i.test(pathname)) {
       try {
         const body = await readFile(new URL(`../../public${decodeURIComponent(pathname)}`, import.meta.url))
         const contentType = pathname.toLowerCase().endsWith('.svg') ? 'image/svg+xml' : 'image/png'
@@ -741,4 +745,61 @@ test('manual relationship loading works in minimal mode and focus does not resum
   await page.waitForTimeout(100)
   assert.equal(await page.evaluate(() => window.requests.length), loadedRequestCount)
   assert.equal(await page.locator('.mobile-service-list').isVisible(), true)
+})
+
+test('Órbita displays every declared connection and preserves normal-map state', async t => {
+  const names = ['DUMB API','DUMB Frontend','Plex','Jellyfin','Sonarr','Radarr','AIOStreams','Prowlarr','Seerr','Zilean','Rclone','Zurg','Lidarr','Bazarr','Whisparr','Readarr','Chaptarr','Riven','Decypharr','InfiniDysk','AltMount','Cli Debrid','Slio Server','Tautulli','Navidrome','Kavita','Audiobookshelf','Jackett','FlareSolverr','Maintainerr','Kometa','Profilarr','NeutArr','Cleanuparr','SABnzbd','qBittorrent','StremThru','TorBox','RealDebrid','Emby','Sonarr Anime','Radarr 4K','Prowlarr Secondary']
+  const services = names.map((process_name,i)=>({process_name,config_key:i===0?'dumb':i===1?'dumb_frontend':process_name.toLowerCase().replace(/ /g,'_'),enabled:i<27}))
+  const nodes = services.map(service => ({ id: service.process_name, process_name: service.process_name }))
+  const edges=[]
+  const seen=new Set()
+  for(let i=0;edges.length<42;i++){
+    const source=nodes[(i*7+3)%43].id,target=nodes[(i*11+9)%43].id,key=source+'\0'+target
+    if(source===target||seen.has(key))continue
+    seen.add(key);edges.push({source,target,strength:i%4===0?'hard_configured':'hard_runtime',signals:['fixture']})
+  }
+  edges.push({source:nodes[9].id,target:nodes[18].id,strength:'soft_linkage',signals:['documented']})
+  const pairs=edges.length
+  edges.push({...edges[0],signals:['duplicate reason']})
+  const page = await openMap(t, false, { aggregateSupported: true, services, aggregateGraph: {nodes,edges} })
+  const before = await page.evaluate(() => ({ requests:window.aggregateRequests.length, startup:window.startupRequests, normal:localStorage.getItem('dashboard.defaultMapView') }))
+  const normalFilter = page.getByRole('searchbox', { name: 'Filter services' })
+  await normalFilter.fill('Sonarr')
+  await page.getByRole('button', {name:'Órbita',exact:true}).click()
+  const orbit=page.getByTestId('orbita-view')
+  await orbit.waitFor()
+  assert.equal(await orbit.locator('[data-node-id]').count(),43)
+  assert.equal(await orbit.locator('[data-edge-id]').count(),pairs)
+  assert.equal(await page.evaluate(()=>window.aggregateRequests.length),before.requests)
+  assert.equal(await page.evaluate(()=>window.startupRequests),before.startup)
+  assert.match(await orbit.getByTestId('orbita-coverage').innerText(),/44 returned records; 43 directed pairs; 1 folded/)
+  await orbit.getByRole('checkbox',{name:'Hide disabled'}).check()
+  assert.equal(await orbit.locator('[data-node-id]').count(),27)
+  await orbit.getByRole('checkbox',{name:'Hide disabled'}).uncheck()
+  await orbit.getByRole('combobox',{name:'Filter by state'}).selectOption('disabled')
+  assert.equal(await orbit.locator('[data-node-id]').count(),16)
+  await orbit.getByRole('combobox',{name:'Filter by state'}).selectOption('all')
+  await orbit.getByRole('button',{name:'Expand map'}).click()
+  assert.equal(await orbit.locator('.orbita-body--expanded').count(),1)
+  await orbit.getByRole('button',{name:'Compact view'}).click()
+  await orbit.locator('[data-node-id]').first().press('Enter')
+  assert.match(await orbit.locator('.orbita-inspector').innerText(),/Upstream services/)
+  await orbit.locator('[data-edge-id]').last().press('Enter')
+  assert.match(await orbit.locator('.orbita-inspector').innerText(),/documented|optional/i)
+  assert.equal(await orbit.locator('[data-edge-id]').count(),pairs, 'selection must not silently filter connections')
+  if (process.env.DUMB_MAP_SCREENSHOT_DIR) {
+    await mkdir(process.env.DUMB_MAP_SCREENSHOT_DIR,{recursive:true})
+    await orbit.screenshot({path:join(process.env.DUMB_MAP_SCREENSHOT_DIR,'orbita-43-desktop.png'),animations:'disabled'})
+  }
+  await page.getByRole('button',{name:'Live topology',exact:true}).click()
+  assert.equal(await normalFilter.inputValue(),'Sonarr')
+  assert.equal(await page.evaluate(()=>window.aggregateRequests.length),before.requests)
+  assert.equal(await page.evaluate(()=>window.startupRequests),before.startup)
+  await page.setViewportSize({width:430,height:900})
+  await page.getByRole('button',{name:'Órbita',exact:true}).click()
+  await orbit.waitFor()
+  assert.equal(await orbit.locator('[data-node-id]').count(),43)
+  assert.equal(await orbit.locator('[data-edge-id]').count(),pairs)
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
+  if (process.env.DUMB_MAP_SCREENSHOT_DIR) await orbit.screenshot({path:join(process.env.DUMB_MAP_SCREENSHOT_DIR,'orbita-43-mobile.png'),animations:'disabled'})
 })
