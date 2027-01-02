@@ -9,7 +9,9 @@ const props = defineProps({
   active: { type:Boolean, default:true },
   strength: { type:Number, default:.6 },
   attention: { type:Number, default:0 },
-  mode: { type:String, default:'fiber' }
+  mode: { type:String, default:'fiber' },
+  parallaxX: { type:Number, default:0 },
+  parallaxY: { type:Number, default:0 }
 })
 const surface = ref(null)
 const model = createAtmosphereModel()
@@ -17,6 +19,8 @@ const TAU=Math.PI*2
 let observer=null, frameLoop=null, media=null, context=null, backdrop=null
 let cssW=0,cssH=0,dpr=1,camera=null,phase=0,ready=false,visible=false
 let glow=clamp01(props.strength),warm=clamp01(props.attention)
+let driftX=0,driftY=0
+const safeAxis=v=>Number.isFinite(v)?Math.max(-1,Math.min(1,v)):0
 
 function ellipseGlow(ctx,x,y,rx,ry,colors,tilt=0){
   if(rx<=0||ry<=0)return
@@ -108,14 +112,21 @@ function drawJets(ctx){
       const p=projectJet(c,f.side,t,angle,f.spread)
       if(!i)ctx.moveTo(p.x,p.y);else ctx.lineTo(p.x,p.y)
     }
-    ctx.save();ctx.globalAlpha=intensity*.26;ctx.lineWidth=7+f.seed*6;ctx.shadowBlur=15;ctx.shadowColor='#7ccaff';ctx.stroke();ctx.restore();ctx.stroke()
+    // Multiple translucent strokes approximate bloom without rebuilding a
+    // shadow convolution for every filament on every frame.
+    ctx.save();ctx.globalAlpha=intensity*.13;ctx.lineWidth=10+f.seed*5;ctx.stroke()
+    ctx.globalAlpha=intensity*.27;ctx.lineWidth=4+f.seed*2;ctx.stroke()
+    ctx.restore();ctx.stroke()
   }
   for(const p of model.jets){
     const t=(p.phase+phase*p.rate)%1
     const q=projectJet(c,p.side,t,p.offset+phase*.06,p.radius)
     ctx.globalAlpha=q.fade*(.45+.50*glow)
     ctx.fillStyle=q.depth<0?'#aaa0ff':'#8defff'
-    ctx.shadowBlur=9;ctx.shadowColor=ctx.fillStyle;ctx.beginPath();ctx.arc(q.x,q.y,p.size*q.scale*1.35,0,TAU);ctx.fill();ctx.shadowBlur=0
+    const radius=p.size*q.scale*1.35, alpha=ctx.globalAlpha
+    ctx.globalAlpha=alpha*.16;ctx.beginPath();ctx.arc(q.x,q.y,radius*3.1,0,TAU);ctx.fill()
+    ctx.globalAlpha=alpha*.42;ctx.beginPath();ctx.arc(q.x,q.y,radius*1.8,0,TAU);ctx.fill()
+    ctx.globalAlpha=alpha;ctx.beginPath();ctx.arc(q.x,q.y,radius,0,TAU);ctx.fill()
   }
 }
 function drawReactor(ctx){
@@ -147,8 +158,10 @@ function drawReactor(ctx){
     const radius=.24+i*.055
     drawArc(ctx,radius,.03,Math.PI-.03,phase+i*.17,colors[(i+2)%colors.length],i<4?1.55:.8,.17+.23*glow-(i*.006))
   }
-  ctx.save();ctx.shadowBlur=18;ctx.shadowColor='#ffd0a0';drawArc(ctx,.29,-.17,Math.PI+.17,phase*.85,'#ffe0a6',3.3,.32+.44*glow+tint);ctx.restore()
-  ctx.save();ctx.shadowBlur=11;ctx.shadowColor='#9edfff';drawArc(ctx,.35,.15,Math.PI-.10,phase*.6,'#adf7ff',2.2,.38+.39*glow);ctx.restore()
+  drawArc(ctx,.29,-.17,Math.PI+.17,phase*.85,'#ffd0a0',9,.11+.09*glow)
+  drawArc(ctx,.29,-.17,Math.PI+.17,phase*.85,'#ffe0a6',3.3,.32+.44*glow+tint)
+  drawArc(ctx,.35,.15,Math.PI-.10,phase*.6,'#9edfff',6,.11+.08*glow)
+  drawArc(ctx,.35,.15,Math.PI-.10,phase*.6,'#adf7ff',2.2,.38+.39*glow)
   // Particles follow continuous orbits; front/back depth changes brightness,
   // not service activity or any measured traffic.
   for(const p of model.disk){
@@ -176,6 +189,14 @@ function render(dt=0){
   const lerp=dt?Math.min(1,dt*1.4):1
   glow+=(clamp01(props.strength)-glow)*lerp
   warm+=(clamp01(props.attention)-warm)*lerp
+  // Only decorative camera parallax follows the pointer, never service
+  // coordinates, state, link paths or measured traffic.
+  const allowDrift=props.active&&!media?.matches&&visible
+  const px=allowDrift?safeAxis(props.parallaxX)*Math.min(cssW*.022,25):0
+  const py=allowDrift?safeAxis(props.parallaxY)*Math.min(cssH*.032,22):0
+  const driftBlend=dt?Math.min(1,dt*4):1
+  driftX+=(px-driftX)*driftBlend;driftY+=(py-driftY)*driftBlend
+  camera.x=cssW*.5+driftX;camera.y=cssH*(camera.mode==='constellation'?.51:.50)+driftY
   const ctx=context
   ctx.setTransform(dpr,0,0,dpr,0,0)
   ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over'
