@@ -60,7 +60,7 @@ export function useManagedLink({ input, busy, refresh }) {
 
   const sessionChanged = () => invalidate(true, !auth.getAccessToken())
   const storageChanged = event => {
-    if (event.key && event.key !== 'dumb_access_token') return
+    if (event.key && event.key !== 'dumb_access_token' && event.key !== 'dumb_refresh_token') return
     // Another tab can replace the token before this tab knows the account.
     // Hide the receipt until a read verifies who is reconciling it.
     if (flow.plan || current || flow.needsRefresh) verifyAccount = true
