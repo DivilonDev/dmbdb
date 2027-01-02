@@ -75,7 +75,9 @@ const continuity = providerContinuity({
 async function resumeProvider(serial, canRead) {
   const valid = canRead && await continuity.confirmed()
   if (!displayMounted || serial !== displaySessionSerial) return
-  if (!valid || !continuity.stillCurrent()) {
+  // A verified renewal can preserve an initialized editor, not the defaults
+  // left by a cancelled or failed first read. Remount those after discovery.
+  if (!valid || !continuity.stillCurrent() || !authProviderPanel.value?.providerInitialized) {
     clearProviderSupport()
     await nextTick() // Discard the old component before loading any new account.
     if (!displayMounted || serial !== displaySessionSerial) return

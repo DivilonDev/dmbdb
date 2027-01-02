@@ -306,7 +306,7 @@ test('idle renewal retains an unsaved provider draft but a generic bearer replac
 
 // Two separate documents share only a remembered login. The sender uses the
 // actual auth repository, not a fabricated storage event or a username change.
-async function rememberedSettings(t, engine, { insecure = false, noChannel = false } = {}) {
+async function rememberedSettings(t, engine, { insecure = false, noChannel = false, intercept } = {}) {
   const browser = await engine.launch()
   t.after(() => browser.close())
   const context = await browser.newContext({ serviceWorkers: 'block' })
@@ -350,12 +350,17 @@ async function rememberedSettings(t, engine, { insecure = false, noChannel = fal
       }
     }
   }, noChannel)
+  let target
   await context.route('**/*', async route => {
     const request = route.request()
     const url = new URL(request.url())
     if (url.origin !== site) return route.abort()
     const key = request.method() + ' ' + url.pathname
     const json = data => route.fulfill({ json: data })
+    if (intercept && request.frame().page() === target) {
+      const override = await intercept(key)
+      if (override) return route.fulfill(override)
+    }
     if (url.pathname === '/settings') return route.fulfill({
       contentType: 'text/html', body: '<div id="app"></div><script type="module" src="/fixture.js"></script>',
     })
@@ -402,15 +407,16 @@ async function rememberedSettings(t, engine, { insecure = false, noChannel = fal
     }
     return json({})
   })
-  const open = async () => {
+  const open = async (editor = false) => {
     const page = await context.newPage()
+    if (editor) target = page
     page.on('pageerror', error => state.errors.push(error.name))
     await page.goto(site + '/settings#authentication')
-    await page.getByLabel(/^Authentication mode/).waitFor()
+    if (!editor || !intercept) await page.getByLabel(/^Authentication mode/).waitFor()
     return page
   }
   const sender = await open()
-  const page = await open()
+  const page = await open(true)
   const mode = page.getByLabel(/^Authentication mode/)
   const client = page.getByLabel(/^Client ID/)
   const secret = page.getByLabel(/Client secret/)
@@ -552,5 +558,131 @@ test('the same username logging in again cannot reuse an earlier proof', { timeo
   await ui.ready()
   assert.equal(await ui.mode.inputValue(), 'local')
   assert.equal(ui.state.verifies, 1)
+  assert.deepEqual(ui.state.writes, [])
+})
+
+function verifiedProvider(clientId = 'saved-client') {
+  return { json: { mode: 'hybrid', oidc: {
+    enabled: true, source: 'external_authelia', issuer_url: 'https://external.example.org',
+    client_id: clientId, client_secret_configured: true,
+  } } }
+}
+
+async function noProviderActions(ui) {
+  assert.equal(await ui.mode.count(), 0)
+  const controls = /^(Save provider|Check discovery|Review managed link|Confirm and link)$/
+  assert.equal(await ui.page.getByRole('button', { name: controls }).count(), 0)
+  assert.deepEqual(ui.state.writes, [])
+}
+
+async function heldInitialization(t, engine, heldPath) {
+  const reads = [0, 1].map(() => ({ started: Promise.withResolvers(), response: Promise.withResolvers() }))
+  t.after(() => { for (const read of reads) read.response.resolve({ status: 503, json: {} }) })
+  let attempts = 0
+  const ui = await rememberedSettings(t, engine, {
+    intercept: async key => {
+      if (key === 'GET ' + heldPath) {
+        const read = reads[attempts++]
+        if (read) {
+          read.started.resolve()
+          return read.response.promise
+        }
+      }
+      if (key === 'GET /api/auth/provider') return verifiedProvider()
+    },
+  })
+  await reads[0].started.promise
+  const complete = async (index, reply) => {
+    const finished = ui.page.waitForResponse(response => new URL(response.url()).pathname === heldPath)
+    reads[index].response.resolve(reply)
+    await (await finished).finished()
+    await ui.page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+  }
+  return { ...ui, complete, replacement: reads[1].started.promise, attempts: () => attempts }
+}
+
+for (const engine of [chromium, firefox]) {
+  for (const path of ['/api/integrations/authelia/status', '/api/auth/provider']) {
+    test(engine.name() + ': renewal replaces an unfinished provider initialization at ' + path,
+      { timeout: 25000 }, async t => {
+        const ui = await heldInitialization(t, engine, path)
+        await noProviderActions(ui)
+        await ui.renew()
+        await ui.checking.promise
+        await noProviderActions(ui)
+        ui.release.resolve()
+        await Promise.race([ui.replacement, ui.mode.waitFor({ state: 'attached' })])
+        await noProviderActions(ui)
+        const provider = path === '/api/auth/provider'
+        const stale = { json: { mode: 'local', oidc: { enabled: false } } }
+        if (!provider) {
+          await ui.complete(0, { json: { managed: { configured: false } } })
+          await noProviderActions(ui)
+        }
+        await ui.complete(1, provider ? verifiedProvider() : undefined)
+        await ui.ready()
+        if (provider) await ui.complete(0, stale)
+        assert.equal(await ui.mode.inputValue(), 'hybrid')
+        assert.equal(await ui.client.inputValue(), 'saved-client')
+        assert.equal(ui.attempts(), 2)
+        assert.deepEqual(ui.state.writes, [])
+      })
+  }
+}
+
+for (const scenario of ['failed', 'malformed', 'different account', 'second renewal', 'sign-out']) {
+  test('provider setup never publishes defaults during ' + scenario, { timeout: 25000 }, async t => {
+    const ui = await heldInitialization(t, chromium, '/api/auth/provider')
+    if (scenario === 'different account') ui.state.username = 'replacement'
+    await ui.renew()
+    await ui.checking.promise
+    await noProviderActions(ui)
+    if (scenario === 'second renewal') {
+      ui.state.access = 'latest-access'
+      ui.state.refresh = 'latest-refresh'
+      await ui.sender.evaluate(() => window.renewFixtureSession())
+      await ui.page.waitForFunction(() => window.credentialEvents >= 4)
+    }
+    if (scenario === 'sign-out') {
+      await ui.sender.evaluate(() => localStorage.removeItem('dumb_access_token'))
+      await ui.page.waitForFunction(() => window.credentialEvents >= 3)
+    }
+    ui.release.resolve()
+    await ui.complete(0, verifiedProvider('stale-client'))
+    await noProviderActions(ui)
+    if (scenario === 'sign-out') return
+    await ui.replacement
+    await noProviderActions(ui)
+    if (scenario === 'failed' || scenario === 'malformed') {
+      await ui.complete(1, scenario === 'failed' ? { status: 503, json: {} } : { json: {} })
+      const retry = ui.page.getByRole('button', { name: 'Retry loading provider settings' })
+      await retry.waitFor()
+      await noProviderActions(ui)
+      await retry.click()
+    } else {
+      await ui.complete(1, verifiedProvider())
+    }
+    await ui.ready()
+    assert.equal(await ui.mode.inputValue(), 'hybrid')
+    assert.equal(await ui.client.inputValue(), 'saved-client')
+    assert.deepEqual(ui.state.writes, [])
+  })
+}
+
+test('a failed first provider read offers only a read-only retry', { timeout: 20000 }, async t => {
+  let attempts = 0
+  const ui = await rememberedSettings(t, chromium, {
+    intercept: async key => {
+      if (key === 'GET /api/auth/provider') return ++attempts === 1 ? { status: 503, json: {} } : verifiedProvider()
+    },
+  })
+  const retry = ui.page.getByRole('button', { name: 'Retry loading provider settings' })
+  await retry.waitFor()
+  await noProviderActions(ui)
+  await retry.click()
+  await ui.ready()
+  assert.equal(await ui.mode.inputValue(), 'hybrid')
+  assert.equal(await ui.client.inputValue(), 'saved-client')
+  assert.equal(attempts, 2)
   assert.deepEqual(ui.state.writes, [])
 })

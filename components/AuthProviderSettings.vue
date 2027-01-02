@@ -41,6 +41,12 @@
       A sign-in change in another tab will reset unsaved provider settings.
     </p>
     <div v-if="loading" class="text-sm text-[var(--app-text-muted)]">Loading provider settings…</div>
+    <div v-else-if="!providerReady" class="space-y-2 text-sm">
+      <p role="alert">Could not load the saved sign-in provider. Reload its settings before making changes.</p>
+      <button type="button" class="dumb-button" :disabled="busy" @click="load({ display: true })">
+        Retry loading provider settings
+      </button>
+    </div>
     <form v-else class="grid min-w-0 gap-4 lg:grid-cols-2" @submit.prevent="save">
       <fieldset class="contents" :disabled="busy || linkFlow.needsRefresh">
         <label class="field">
@@ -349,6 +355,7 @@ const displayReads = useDisplayReads({
   },
 })
 const loading = ref(true)
+const providerReady = ref(false)
 const busy = ref(false)
 const message = ref('')
 const messageKind = ref('info')
@@ -553,11 +560,19 @@ const load = async ({ display = false } = {}) => {
   loadPending = true
   displayLoadPending = display
   loading.value = true
+  providerReady.value = false
+  if (display) message.value = ''
   try {
     isCurrent = await loadManagedAuthelia({ display, ticketCurrent })
     if (!isCurrent()) return
     const provider = await auth.getAuthProvider()
-    if (isCurrent()) applyProvider(provider)
+    if (!isCurrent()) return
+    if (!['local', 'hybrid', 'oidc'].includes(provider?.mode) ||
+        !provider.oidc || typeof provider.oidc !== 'object' || Array.isArray(provider.oidc)) {
+      throw new Error('Invalid sign-in provider response.')
+    }
+    applyProvider(provider)
+    providerReady.value = true
   } catch (error) {
     if (!isCurrent()) return
     messageKind.value = 'error'
@@ -573,7 +588,7 @@ const load = async ({ display = false } = {}) => {
 }
 
 const test = async () => {
-  if (props.suspended) return
+  if (!providerReady.value || props.suspended) return
   busy.value = true
   message.value = ''
   try {
@@ -630,7 +645,7 @@ const linkFlow = useManagedLink({
 })
 
 const save = async () => {
-  if (props.suspended || busy.value || linkFlow.needsRefresh) return
+  if (!providerReady.value || props.suspended || busy.value || linkFlow.needsRefresh) return
   message.value = ''
   if (managedLink.value) return linkFlow.review()
   busy.value = true
@@ -655,8 +670,11 @@ const save = async () => {
 
 // The parent may preserve this hidden instance only for its own pending
 // display status read, never an active save, linking plan or stale receipt.
-defineExpose({ canRetainDisplayStatus: () => displayStatusPending && loadPending && displayLoadPending
-  && loading.value && !busy.value && !linkFlow.plan && !linkFlow.needsRefresh })
+defineExpose({
+  providerInitialized: providerReady,
+  canRetainDisplayStatus: () => displayStatusPending && loadPending && displayLoadPending
+  && loading.value && !busy.value && !linkFlow.plan && !linkFlow.needsRefresh,
+})
 
 onMounted(() => {
   displayMounted = true
