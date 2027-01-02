@@ -20,10 +20,12 @@ async function scopedStyles(path, id) {
 const componentScope = 'process-map-fixture'
 const graphScope = 'service-graph-fixture'
 const orbitaScope = 'orbita-fixture'
+const atmosphereScope = 'atmosphere-fixture'
 const styles = [
   await scopedStyles('../../pages/process-map.vue', componentScope),
   await scopedStyles('../../components/ServiceGraph.vue', graphScope),
   await scopedStyles('../../components/DumbOrbita.vue', orbitaScope),
+  await scopedStyles('../../components/OrbitaAtmosphere.vue', atmosphereScope),
 ].join('\n')
 const targetNames = ['Seerr Main', 'Plex Media Server', 'Archive']
 const defaultServices = [
@@ -36,6 +38,7 @@ const bundle = await buildVueComponentHarness(`
   import ProcessMap from '~/pages/process-map.vue'
   import ServiceGraph from '~/components/ServiceGraph.vue'
   import DumbOrbita from '~/components/DumbOrbita.vue'
+  import OrbitaAtmosphere from '~/components/OrbitaAtmosphere.vue'
   Object.assign(globalThis, { ref, computed, watch, onMounted, onBeforeUnmount, nextTick, useId })
   globalThis.requests = []
   globalThis.aggregateRequests = []
@@ -46,6 +49,7 @@ const bundle = await buildVueComponentHarness(`
   ProcessMap.__scopeId = 'data-v-${componentScope}'
   ServiceGraph.__scopeId = 'data-v-${graphScope}'
   DumbOrbita.__scopeId = 'data-v-${orbitaScope}'
+  OrbitaAtmosphere.__scopeId = 'data-v-${atmosphereScope}'
   const app = createApp(ProcessMap)
   app.component('ServiceGraph', ServiceGraph)
   app.mount('#app')
@@ -831,12 +835,12 @@ test('Órbita displays every declared connection and preserves normal-map state'
   const particle=orbit.locator('.orbita-flow-particle').first()
   const position=()=>particle.evaluate(e=>{const m=e.getCTM();return [m.e,m.f]})
   const startPosition=await position()
-  await page.waitForTimeout(300)
+  await page.waitForFunction(start=>{const el=document.querySelector('.orbita-flow-particle');const m=el?.getCTM();return m&&Math.hypot(m.e-start[0],m.f-start[1])>.1},startPosition)
   assert.notDeepEqual(await position(), startPosition, 'decorative particle actually moves')
   const linkParticle=orbit.locator('.orbita-link-particle').first()
   const linkPosition=()=>linkParticle.evaluate(e=>{const m=e.getCTM();return [m.e,m.f]})
   const linkStart=await linkPosition()
-  await page.waitForTimeout(300)
+  await page.waitForFunction(start=>{const el=document.querySelector('.orbita-link-particle');const m=el?.getCTM();return m&&Math.hypot(m.e-start[0],m.f-start[1])>.1},linkStart)
   assert.notDeepEqual(await linkPosition(), linkStart,'illustrative light travels along a declared link')
   await orbit.getByRole('button',{name:'Atmosphere: on'}).click()
   assert.equal(await orbit.getByTestId('orbita-motion').count(),0,'atmospheric motion can be disabled independently')
@@ -883,6 +887,26 @@ test('Órbita displays every declared connection and preserves normal-map state'
   assert.match(await orbit.locator('.orbita-inspector').innerText(),/documented|optional/i)
   assert.equal(await orbit.locator('[data-edge-id]').count(),pairs, 'selection must not silently filter connections')
   const selectedDetails=await orbit.locator('.orbita-inspector strong').innerText()
+  await orbit.getByRole('combobox',{name:'Orbital composition'}).selectOption('horizon')
+  assert.equal(await orbit.locator('[data-node-id]').count(),43)
+  assert.equal(await orbit.locator('[data-edge-id]').count(),pairs)
+  assert.equal(await orbit.getByTestId('orbita-horizon-field').count(),1)
+  await orbit.locator('canvas[data-decoration="ambient-only"]').waitFor()
+  const atmosphere=orbit.locator('canvas[data-decoration="ambient-only"]')
+  await page.waitForFunction(()=>{const c=document.querySelector('canvas[data-decoration="ambient-only"]');return c?.width>300&&c?.height>150})
+  assert.equal(await atmosphere.evaluate(el=>getComputedStyle(el).pointerEvents),'none')
+  assert.equal(await atmosphere.evaluate(el=>getComputedStyle(el).position),'absolute')
+  await page.emulateMedia({reducedMotion:'no-preference'})
+  const canvasSample=()=>atmosphere.evaluate(c=>{const ctx=c.getContext('2d');const x=Math.max(0,Math.floor(c.width/2)-32),y=Math.max(0,Math.floor(c.height/2)-32);return Array.from(ctx.getImageData(x,y,64,64).data).reduce((a,v,i)=>(a+v*(i%13+1))%2147483647,0)})
+  const sample=await canvasSample()
+  await page.waitForFunction(first=>{const c=document.querySelector('canvas[data-decoration="ambient-only"]'),ctx=c?.getContext('2d');if(!ctx)return false;const x=Math.max(0,Math.floor(c.width/2)-32),y=Math.max(0,Math.floor(c.height/2)-32);return Array.from(ctx.getImageData(x,y,64,64).data).reduce((a,v,i)=>(a+v*(i%13+1))%2147483647,0)!==first},sample)
+  await orbit.getByRole('button',{name:'Atmosphere: on'}).click()
+  assert.equal(await atmosphere.count(),0)
+  assert.equal(await orbit.locator('[data-edge-id]').count(),pairs)
+  await orbit.getByRole('button',{name:'Atmosphere: off'}).click()
+  await page.emulateMedia({reducedMotion:'reduce'})
+
+  assert.equal(await orbit.locator('.orbita-inspector strong').innerText(),selectedDetails)
   await orbit.getByRole('combobox',{name:'Orbital composition'}).selectOption('galaxy')
   assert.equal(await orbit.locator('[data-node-id]').count(),43)
   assert.equal(await orbit.locator('[data-edge-id]').count(),pairs)
