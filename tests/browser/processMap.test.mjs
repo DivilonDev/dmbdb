@@ -21,11 +21,13 @@ const componentScope = 'process-map-fixture'
 const graphScope = 'service-graph-fixture'
 const orbitaScope = 'orbita-fixture'
 const atmosphereScope = 'atmosphere-fixture'
+const historyScope = 'history-fixture'
 const styles = [
   await scopedStyles('../../pages/process-map.vue', componentScope),
   await scopedStyles('../../components/ServiceGraph.vue', graphScope),
   await scopedStyles('../../components/DumbOrbita.vue', orbitaScope),
   await scopedStyles('../../components/OrbitaAtmosphere.vue', atmosphereScope),
+  await scopedStyles('../../components/OrbitaFlightRecorder.vue', historyScope),
 ].join('\n')
 const targetNames = ['Seerr Main', 'Plex Media Server', 'Archive']
 const defaultServices = [
@@ -39,6 +41,7 @@ const bundle = await buildVueComponentHarness(`
   import ServiceGraph from '~/components/ServiceGraph.vue'
   import DumbOrbita from '~/components/DumbOrbita.vue'
   import OrbitaAtmosphere from '~/components/OrbitaAtmosphere.vue'
+  import OrbitaFlightRecorder from '~/components/OrbitaFlightRecorder.vue'
   Object.assign(globalThis, { ref, computed, watch, onMounted, onBeforeUnmount, nextTick, useId })
   globalThis.requests = []
   globalThis.aggregateRequests = []
@@ -50,6 +53,7 @@ const bundle = await buildVueComponentHarness(`
   ServiceGraph.__scopeId = 'data-v-${graphScope}'
   DumbOrbita.__scopeId = 'data-v-${orbitaScope}'
   OrbitaAtmosphere.__scopeId = 'data-v-${atmosphereScope}'
+  OrbitaFlightRecorder.__scopeId = 'data-v-${historyScope}'
   const app = createApp(ProcessMap)
   app.component('ServiceGraph', ServiceGraph)
   app.mount('#app')
@@ -855,6 +859,13 @@ test('Órbita displays every declared connection and preserves normal-map state'
   const runningLink=edges.find(e=>e.strength!=='soft_linkage'&&names.indexOf(e.source)<27&&names.indexOf(e.target)<27)
   await page.evaluate(name=>window.fixtureStatus.set(name,{status:'running',health_status:'degraded',observed:Date.now()}),runningLink.source)
   await orbit.locator('.orbita-observed-burst').first().waitFor()
+  const recorder=orbit.getByTestId('orbita-flight-recorder')
+  await recorder.getByRole('combobox',{name:'History severity'}).selectOption('warning')
+  assert.match(await recorder.locator('.flight-events').innerText(),/running → degraded/)
+  await recorder.locator('.flight-events button').first().click()
+  assert.match(await orbit.locator('.orbita-inspector strong').innerText(),new RegExp(runningLink.source))
+  await recorder.getByRole('combobox',{name:'History severity'}).selectOption('all')
+
   assert.ok(await orbit.locator('[data-state-mode="attention"]').count()>0)
   assert.ok(await orbit.getByTestId('orbita-declared-motion').locator('.orbita-link-particle').count()<runningPairs)
   await page.evaluate(name=>window.fixtureStatus.set(name,{status:'unknown',stale:true}),runningLink.source)

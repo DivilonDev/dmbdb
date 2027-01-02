@@ -4,6 +4,8 @@ import { makeOrbitaConstellation } from '~/helper/orbitaConstellation.js'
 import { makeOrbitaDiagnostics } from '~/helper/orbitaDiagnostics.js'
 import { makeOrbitaGalaxy } from '~/helper/orbitaGalaxy.js'
 import OrbitaAtmosphere from '~/components/OrbitaAtmosphere.vue'
+import OrbitaFlightRecorder from '~/components/OrbitaFlightRecorder.vue'
+import { createOrbitaHistory, appendOrbitaSnapshot, appendOrbitaObservedTransitions, setOrbitaRetention, locateOrbitaEvent } from '~/helper/orbitaHistory.js'
 
 const props = defineProps({
   nodes: { type: Array, default: () => [] },
@@ -16,6 +18,7 @@ const props = defineProps({
   graphError: { type: String, default: '' },
   freshness: { type: String, default: '' },
   feed: { type: String, default: '' },
+  graphObservation: { type:Object, default:null },
 })
 const emit = defineEmits(['open'])
 const initial = props.nodes.find(n => String(n.configKey || '').toLowerCase() === 'dumb') || props.nodes[0]
@@ -178,7 +181,39 @@ const pinnedNodes=computed(()=>pinnedIds.value.map(id=>geometry.value.nodes.find
 const canPin=computed(()=>selectedNode.value&&(pinnedIds.value.includes(selectedNode.value.id)||pinnedIds.value.length<4))
 const togglePin=id=>{if(pinnedIds.value.includes(id))pinnedIds.value=pinnedIds.value.filter(value=>value!==id);else if(pinnedIds.value.length<4)pinnedIds.value=[...pinnedIds.value,id]}
 const inventorySpectrum=computed(()=>['running','starting','degraded','unhealthy','idle','stopped','disabled','unknown'].map(state=>({state,count:geometry.value.nodes.filter(n=>(n.state||'unknown')===state).length})))
-const resetVisualSession=()=>{pinnedIds.value=[];hoverItem.value=null;diagnosticFocus.value='';routeTarget.value='';edgeFocus.value=''}
+const emptyHistory=()=>appendOrbitaObservedTransitions(createOrbitaHistory({maxEvents:250,maxAgeMs:86400000}),[])
+const sessionHistory=ref(emptyHistory())
+const historyLocateMessage=ref(''),recorderEpoch=ref(0)
+let sessionHistoryFloor=0
+const recordHistory=()=> {
+  const validEvents=props.events.filter(e=>Number.isSafeInteger(e?.observed)&&e.observed>=sessionHistoryFloor&&e.observed<=Date.now())
+  let next=appendOrbitaObservedTransitions(sessionHistory.value,validEvents)
+  const meta=props.graphObservation
+  if(meta?.fresh&&meta?.complete&&Number.isSafeInteger(meta.timestamp)&&meta.timestamp>=sessionHistoryFloor&&meta.timestamp<=Date.now()) {
+    next=appendOrbitaSnapshot(next,{declared:{timestamp:meta.timestamp,fresh:true,complete:true,edges:props.edges}})
+  }
+  sessionHistory.value=next
+}
+watch(()=>[props.events,props.graphObservation?.timestamp,props.graphObservation?.fresh,props.graphObservation?.complete,props.edges],recordHistory,{immediate:true})
+const resetVisualSession=()=>{
+  pinnedIds.value=[];hoverItem.value=null;diagnosticFocus.value='';routeTarget.value='';edgeFocus.value=''
+  sessionHistoryFloor=Date.now();sessionHistory.value=emptyHistory();historyLocateMessage.value='';recorderEpoch.value++
+}
+const changeHistoryRetention=maxEvents=>{sessionHistory.value=setOrbitaRetention(sessionHistory.value,{maxEvents})}
+const locateHistory=async eventId=>{
+  const result=locateOrbitaEvent(sessionHistory.value,eventId,geometry.value.nodes,geometry.value.edges)
+  if(!result.found){historyLocateMessage.value='Observation has expired from this session.';return}
+  query.value='';stateFilter.value='all';familyFilter.value='all';hideDisabled.value=false;isolate.value=false
+  if(result.edge?.present){
+    const edge=geometry.value.edges.find(e=>e.source===result.edge.source&&e.target===result.edge.target)
+    if(edge){chooseEdge(edge.id);historyLocateMessage.value='Current reported relationship located.';await nextTick();centerSelection();return}
+  }
+  if(result.nodeIds.length){
+    chooseNode(result.nodeIds[0]);historyLocateMessage.value=result.edge?'Historical relationship is no longer reported; current endpoint selected.':'Observed service located in current inventory.'
+    await nextTick();centerSelection();return
+  }
+  historyLocateMessage.value='Historical service is not present in the current inventory.'
+}
 const storageSessionChanged=event=>{if(event.key===null||['dumb_access_token','dumb_refresh_token','dumb_remember_me'].includes(event.key))resetVisualSession()}
 onMounted(()=>{window.addEventListener('dumb:session-change',resetVisualSession);window.addEventListener('storage',storageSessionChanged)})
 onBeforeUnmount(()=>{window.removeEventListener('dumb:session-change',resetVisualSession);window.removeEventListener('storage',storageSessionChanged)})
@@ -633,6 +668,7 @@ const timestamp = value => { const date = new Date(Number(value)); return Number
       <ul v-if="filteredEvents.length"><li v-for="(event,index) in filteredEvents" :key="event.id || index"><time>{{ timestamp(event.observed) }}</time> <button v-if="eventNode(event)" type="button" @click="chooseNode(eventNode(event).id)">{{ event.label || event.name }}</button><b v-else>{{ event.label || event.name }}</b> {{ stateText(event.from) }} → {{ stateText(event.to) }}</li></ul>
       <p v-else>{{ events.length ? "No events match this filter." : "No status changes observed in this session." }}</p>
     </div>
+    <OrbitaFlightRecorder :key="recorderEpoch" :history="sessionHistory" :locate-message="historyLocateMessage" @locate="locateHistory" @retention="changeHistoryRetention" />
     <p class="orbita-caption">Atmosphere and stellar effects are decorative. Link motion follows fresh endpoint service states; transition bursts show newly observed state changes. Neither light speed nor intensity represents network throughput. All connections remain declared relationships, not measured traffic.</p>
   </section>
 </template>

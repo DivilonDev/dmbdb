@@ -961,6 +961,11 @@ onBeforeUnmount(() => {
           :graph-error="graphError"
           :freshness="graphFreshness.label"
           :feed="liveFeedLabel"
+          :graph-observation="{
+            timestamp:graph?.fetched_at,
+            fresh:graphFreshness.state==='fresh',
+            complete:graphScope==='all' && graph?.progress?.completed===graph?.progress?.total && graph?.progress?.failed===0 && graph?.coverage?.invalid===0,
+          }"
           @open="name => { selectService(name); openSelectedService() }"
         />
         <ServiceGraph

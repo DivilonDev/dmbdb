@@ -8,7 +8,7 @@ import { buildVueComponentHarness } from '../support/vueComponentHarness.mjs'
 
 // Focused fixture for the exact visual base 309cd6b. Actual Vue components,
 // no backend or service, no network requests leave the intercepted origin.
-const scopes = [['../../components/DumbOrbita.vue','orbita-qa-lote'],['../../components/OrbitaAtmosphere.vue','orbita-qa-atmosphere']]
+const scopes = [['../../components/DumbOrbita.vue','orbita-qa-lote'],['../../components/OrbitaAtmosphere.vue','orbita-qa-atmosphere'],['../../components/OrbitaFlightRecorder.vue','orbita-qa-history']]
 const styles=[]
 for(const [path,id] of scopes){
   const filename=new URL(path,import.meta.url).pathname
@@ -21,16 +21,22 @@ const bundle=await buildVueComponentHarness(`
  import {createApp,h,ref,computed,watch,onMounted,onBeforeUnmount,nextTick,useId} from 'vue'
  import DumbOrbita from '~/components/DumbOrbita.vue'
  import OrbitaAtmosphere from '~/components/OrbitaAtmosphere.vue'
+ import OrbitaFlightRecorder from '~/components/OrbitaFlightRecorder.vue'
  Object.assign(globalThis,{ref,computed,watch,onMounted,onBeforeUnmount,nextTick,useId})
  DumbOrbita.__scopeId='data-v-orbita-qa-lote'
  OrbitaAtmosphere.__scopeId='data-v-orbita-qa-atmosphere'
+ OrbitaFlightRecorder.__scopeId='data-v-orbita-qa-history'
  const nodes=ref(globalThis.qaFixture.nodes),edges=ref(globalThis.qaFixture.edges)
+ const events=ref([]),graphObservation=ref({timestamp:Date.now()-1000,fresh:true,complete:true})
+ globalThis.qaSetEvents=async value=>{events.value=value;await nextTick()}
+ globalThis.qaSetEdges=async value=>{edges.value=value;graphObservation.value={timestamp:Date.now(),fresh:true,complete:true};await nextTick()}
+
  globalThis.qaOpened=[]
  globalThis.qaSetNodes=async value=>{nodes.value=value;await nextTick()}
  globalThis.qaSetState=async(id,state)=>{nodes.value=nodes.value.map(n=>n.id===id?{...n,state,observation:Date.now()}:n);await nextTick()}
  createApp({setup:()=>()=>h(DumbOrbita,{
    nodes:nodes.value,edges:edges.value,inventoryNames:nodes.value.map(n=>n.id),
-   graphAvailable:true,graphError:'',freshness:'fixture',feed:'fixture',events:[],
+   graphAvailable:true,graphError:'',freshness:'fixture',feed:'fixture',events:events.value,graphObservation:graphObservation.value,
    onOpen:name=>globalThis.qaOpened.push(name)
  })}).mount('#app')
 `)
@@ -337,4 +343,39 @@ test('Órbita lote #386 bounded 43-service render budget evidence, no GPU/CPU cl
  assert.ok(sample.draws<=Math.ceil(sample.elapsed*30/1000)+2,'bounded 30fps draw budget')
  assert.equal(await orb.locator('[data-node-id]').count(),43);assert.equal(await orb.locator('[data-edge-id]').count(),43)
  t.diagnostic(JSON.stringify({kind:'synthetic canvas draw timestamps, not GPU frame cost or CPU utilization',nodes:43,edges:43,size,...sample}))
+})
+
+test('Órbita flight recorder observes real fixture transitions and reported graph changes; local allowlisted export and session reset',async t=>{
+ const {page,orb}=await open(t)
+ const recorder=orb.getByTestId('orbita-flight-recorder')
+ await recorder.waitFor()
+ assert.match(await recorder.locator('.flight-empty').innerText(),/No matching observed events/)
+ const events=await page.evaluate(()=>[{name:'A',from:'running',to:'degraded',observed:Date.now(),id:'sk-fixture-secret'},{name:'B',from:'starting',to:'running',observed:Date.now(),id:'raw-id'}])
+ await page.evaluate(value=>window.qaSetEvents(value),events)
+ await page.evaluate(value=>window.qaSetEdges(value),fixture.edges.filter(e=>!(e.source==='A'&&e.target==='D')).concat({source:'G',target:'F',strength:'hard_configured',signals:['test-secret-value']}))
+ await recorder.getByRole('combobox',{name:'History severity'}).selectOption('warning')
+ assert.match(await recorder.locator('.flight-events').innerText(),/A · running → degraded/)
+ await recorder.locator('.flight-events button').first().click()
+ assert.equal(await orb.locator('.orbita-inspector strong').innerText(),'A')
+ await recorder.getByRole('combobox',{name:'History severity'}).selectOption('all')
+ await recorder.getByRole('combobox',{name:'History event type'}).selectOption('declared-link-removed')
+ assert.match(await recorder.locator('.flight-events').innerText(),/A → D · reported link removed/)
+ await recorder.locator('.flight-events button').first().click()
+ assert.match(await recorder.locator('.flight-locate').innerText(),/no longer reported/)
+ assert.equal(await edge(orb,'A','D').count(),0,'removed link cannot be materialized by replay')
+ await recorder.getByRole('combobox',{name:'History event type'}).selectOption('all')
+ assert.equal(await recorder.locator('.flight-events li').count(),4)
+ const received=page.waitForEvent('download')
+ await recorder.getByRole('button',{name:'Download session log'}).click()
+ const download=await received
+ assert.equal(download.suggestedFilename(),'orbita-session-observations.json')
+ const raw=await readFile(await download.path(),'utf8')
+ const exported=JSON.parse(raw)
+ assert.equal(exported.events.length,4)
+ assert.equal(exported.causal,false)
+ assert.doesNotMatch(raw,/sk-fixture-secret|raw-id|test-secret-value/)
+ await recorder.getByRole('button',{name:'Next',exact:true}).click()
+ assert.match(await recorder.locator('.flight-summary').innerText(),/Replay 1\/4/)
+ await page.evaluate(()=>window.dispatchEvent(new Event('dumb:session-change')))
+ assert.match(await recorder.locator('.flight-empty').innerText(),/No matching observed events/)
 })
