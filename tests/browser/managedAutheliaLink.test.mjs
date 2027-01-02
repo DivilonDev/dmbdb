@@ -32,6 +32,50 @@ for (const engine of [chromium, firefox]) describe(engine.name() + ' managed Aut
   const mount = (t, screen, options) => mountManagedLink(t, browser, bundle, screen, options)
 
   for (const screen of ['settings', 'wizard']) {
+    test(screen + ': display status 401 replays once after renewal, without a replacement GET', { timeout: 30_000 }, async t => {
+      let reads = 0
+      let renewals = 0
+      const ui = await mount(t, screen, {
+        enabled: false, prepare: false,
+        intercept: key => {
+          if (key === 'GET status' && ++reads === 1) return expired
+          if (key === 'POST /api/auth/refresh') return { json: {
+            access_token: 'renewed-' + ++renewals, refresh_token: 'next-refresh',
+          } }
+        },
+      })
+      const ready = screen === 'settings'
+        ? ui.page.getByLabel(/^Authentication mode/)
+        : ui.page.getByText('Authelia bootstrap complete')
+      await ready.waitFor()
+      await ui.page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      assert.equal(ui.state.refreshes, 1)
+      assert.deepEqual(ui.state.requests.filter(r => r.key === 'GET status').map(r => r.authorization),
+        ['Bearer first', 'Bearer renewed-1'])
+      assert.deepEqual(ui.state.writes, [])
+    })
+
+    test(screen + ': consecutive display status denials stop after the single replay', { timeout: 30_000 }, async t => {
+      let renewals = 0
+      const ui = await mount(t, screen, {
+        enabled: false, prepare: false,
+        intercept: key => {
+          if (key === 'GET status' && renewals < 3) return expired
+          if (key === 'POST /api/auth/refresh') return { json: {
+            access_token: 'renewed-' + ++renewals, refresh_token: 'next-refresh',
+          } }
+        },
+      })
+      // A test fixture that keeps rotating tokens must not hide an infinite loop.
+      await ui.page.waitForFunction(() => !document.body.innerText.includes(
+        location.pathname === '/wizard' ? 'Loading integration status…' : 'Loading provider settings…'))
+      await ui.page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      assert.equal(ui.state.refreshes, 1)
+      assert.deepEqual(ui.state.requests.filter(r => r.key === 'GET status').map(r => r.authorization),
+        ['Bearer first', 'Bearer renewed-1'])
+      assert.deepEqual(ui.state.writes, [])
+    })
+
     test(screen + ': review and cancel are read-only; double submit links once in route order', { timeout: 60_000 }, async t => {
       const ui = await mount(t, screen)
       await reviewPlan(ui)
@@ -472,3 +516,331 @@ for (const engine of [chromium, firefox]) describe(engine.name() + ' managed Aut
     assert.deepEqual(state.writes, ['/api/auth/provider'])
   })
 })
+
+async function openMiddlewareWizard(t) {
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const ui = await mountManagedLink(t, browser, bundle, 'wizard')
+  const expand = () => ui.page.locator('details').evaluateAll(nodes => nodes.forEach(node => { node.open = true }))
+  const apply = async () => {
+    await expand()
+    await ui.button('Create/update middleware').click()
+  }
+  return { ...ui, expand, apply }
+}
+
+test('a post-write status replay after renewal updates the wizard without repeating the write', async t => {
+  const { state, page, apply } = await openMiddlewareWizard(t)
+  let reads = 0
+  state.intercept = key => {
+    if (key === 'POST forward-auth') return { json: { configured: true } }
+    if (key === 'GET status') {
+      if (++reads === 1) return { status: 401, json: {} }
+      return { json: {
+        ...state.status, managed: { ...state.status.managed, public_url: 'https://after.example.com' },
+      } }
+    }
+  }
+  await apply()
+  await page.waitForFunction(() => Array.from(document.querySelectorAll('input'))
+    .some(field => field.value === 'https://after.example.com'))
+  assert.equal(state.refreshes, 1)
+  assert.equal(reads, 2)
+  assert.deepEqual(state.writes, ['forward-auth'])
+})
+
+test('a failed status replacement requires status recovery before interrupted domain discovery can be retried', async t => {
+  const { page, state, apply, expand, button } = await openMiddlewareWizard(t)
+  const held = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  let reads = 0
+  let statusFailed = false
+  state.intercept = async key => {
+    if (key === 'POST forward-auth') return { json: { configured: true } }
+    if (key === 'GET status' && state.writes.length === 2 && !statusFailed) {
+      statusFailed = true
+      return { status: 503, json: { detail: 'Synthetic status failure' } }
+    }
+    if (key === 'GET tpa-domains') {
+      if (++reads === 1) return { status: 503, json: {} }
+      if (reads === 2) {
+        held.resolve()
+        await release.promise
+      }
+      if (reads === 3) return { status: 503, json: { detail: 'Synthetic discovery failure after recovery' } }
+    }
+  }
+  try {
+    await apply()
+    await page.getByText(/You can continue with manual URL/).waitFor({ state: 'attached' })
+    await expand()
+    await button('Retry discovery').click()
+    await held.promise
+    await apply()
+    await page.getByText('Synthetic status failure', { exact: true }).waitFor()
+    await page.getByText('Unable to verify Authelia status', { exact: true }).waitFor()
+    await button('Retry status').waitFor()
+    assert.equal(await button('Retry discovery').count(), 0)
+    assert.equal(await button('Create/update middleware').count(), 0)
+    assert.equal(await page.getByText(/Loading TPA domains/).count(), 0)
+    // The failed replacement invalidates status and hides integration controls.
+    // Recover status first; a later discovery failure remains independently retryable.
+    await button('Retry status').click()
+    await page.getByText(/Synthetic discovery failure after recovery/).waitFor({ state: 'attached' })
+    await expand()
+    await button('Retry discovery').waitFor()
+    assert.equal(await page.getByText(/Loading TPA domains/).count(), 0)
+    await button('Retry discovery').click()
+    await expand()
+    const rootDomain = page.locator('details').first().getByRole('combobox', { name: 'TPA root FQDN', exact: true })
+    const selected = rootDomain.locator('option[value="selected"]')
+    await selected.waitFor({ state: 'attached' })
+    assert.equal((await selected.textContent()).trim(), 'example.com (default)')
+    assert.equal(await rootDomain.inputValue(), 'selected')
+  } finally {
+    release.resolve()
+  }
+  assert.equal(reads, 4)
+  assert.deepEqual(state.writes, ['forward-auth', 'forward-auth'])
+})
+test('a post-write replay cannot publish an old status after another account takes over', async t => {
+  const { state, page, apply } = await openMiddlewareWizard(t)
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  let reads = 0
+  state.intercept = async key => {
+    if (key === 'POST forward-auth') return { json: { configured: true } }
+    if (key === 'GET status') {
+      if (++reads === 1) return { status: 401, json: {} }
+      started.resolve()
+      await release.promise
+      return { json: {
+        ...state.status, managed: { ...state.status.managed, public_url: 'https://previous.example.com' },
+      } }
+    }
+  }
+  const finished = page.waitForResponse(r => r.url().endsWith('/authelia/status') && r.status() === 200)
+  try {
+    await apply()
+    await started.promise
+    await page.evaluate(() => window.linkFixture.setAccount('second'))
+  } finally {
+    release.resolve()
+  }
+  await (await finished).finished()
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+  const oldIssuer = await page.evaluate(() => Array.from(document.querySelectorAll('input'))
+    .some(field => field.value === 'https://previous.example.com'))
+  assert.equal(oldIssuer, false)
+  assert.equal(await page.getByText(/ForwardAuth middleware is ready/).count(), 0)
+  assert.deepEqual(state.writes, ['forward-auth'])
+})
+
+test('post-write domain discovery applies a verified replay without repeating the middleware write', async t => {
+  const { state, page, apply, expand } = await openMiddlewareWizard(t)
+  let reads = 0
+  state.intercept = key => {
+    if (key === 'POST forward-auth') return { json: { configured: true } }
+    if (key === 'GET tpa-domains') {
+      if (++reads === 1) return { status: 401, json: {} }
+      return { json: {
+        ...state.discovery, domains: [{ id: 'new', domain: 'renewed.example.org', is_default: true }],
+      } }
+    }
+  }
+  await apply()
+  await page.getByText(/ForwardAuth middleware is ready/).waitFor()
+  await expand()
+  const domain = page.locator('details').first().getByRole('combobox', { name: 'TPA root FQDN', exact: true })
+  const renewed = domain.locator('option[value="new"]')
+  await renewed.waitFor({ state: 'attached' })
+  assert.equal((await renewed.textContent()).trim(), 'renewed.example.org (default)')
+  assert.equal(await domain.inputValue(), 'new')
+  assert.equal(reads, 2)
+  assert.equal(state.refreshes, 1)
+  assert.deepEqual(state.writes, ['forward-auth'])
+})
+
+test('a verified status retry after provider save still reads the saved provider once', async t => {
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const { state, page, button } = await mountManagedLink(t, browser, bundle, 'settings')
+  await page.getByLabel(/^Provider preset/).selectOption('external-authelia')
+  await page.getByLabel(/^Issuer URL/).fill('https://external.example.org')
+  await page.getByLabel(/^Client ID/).fill('draft')
+  await page.getByLabel(/Client secret/).fill('synthetic')
+  let statuses = 0
+  let readbacks = 0
+  state.intercept = key => {
+    if (key === 'GET status' && ++statuses === 1) return { status: 401, json: {} }
+    if (key === 'GET /api/auth/provider') {
+      readbacks++
+      return { json: { ...state.provider, oidc: { ...state.provider.oidc, client_id: 'confirmed' } } }
+    }
+  }
+  await button('Save provider').click()
+  await page.waitForFunction(() => Array.from(document.querySelectorAll('input'))
+    .some(field => field.value === 'confirmed'))
+  assert.equal(statuses, 2)
+  assert.equal(readbacks, 1)
+  assert.equal(state.refreshes, 1)
+  assert.deepEqual(state.writes, ['/api/auth/provider'])
+})
+
+test('late domain replay cannot apply a previous account’s wizard data', async t => {
+  const { state, page, apply } = await openMiddlewareWizard(t)
+  const replay = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  let reads = 0
+  state.intercept = async key => {
+    if (key === 'POST forward-auth') return { json: { configured: true } }
+    if (key === 'GET tpa-domains') {
+      if (++reads === 1) return { status: 401, json: {} }
+      replay.resolve()
+      await release.promise
+      return { json: {
+        ...state.discovery, domains: [{ id: 'previous', domain: 'previous.example.org', is_default: true }],
+      } }
+    }
+  }
+  const response = page.waitForResponse(r => r.url().endsWith('/tpa-domains') && r.status() === 200)
+  try {
+    await apply()
+    await replay.promise
+    await page.evaluate(() => window.linkFixture.setAccount('second'))
+  } finally {
+    release.resolve()
+  }
+  await (await response).finished()
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+  const staleDomain = await page.locator('select option').evaluateAll(options => options.some(option =>
+    option.value === 'previous' || option.textContent.trim() === 'previous.example.org (default)'
+  ))
+  assert.equal(staleDomain, false)
+  assert.equal(await page.getByText(/ForwardAuth middleware is ready/).count(), 0)
+  assert.deepEqual(state.writes, ['forward-auth'])
+})
+
+async function postWriteFixture(t, screen) {
+  if (screen === 'wizard') return openMiddlewareWizard(t)
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const ui = await mountManagedLink(t, browser, bundle, 'settings')
+  await ui.page.getByLabel(/^Provider preset/).selectOption('external-authelia')
+  await ui.choice.waitFor({ state: 'hidden' })
+  await ui.page.getByLabel(/^Issuer URL/).fill('https://external.example.org')
+  await ui.page.getByLabel(/^Client ID/).fill('draft')
+  await ui.page.getByLabel(/Client secret/).fill('synthetic')
+  return { ...ui, apply: () => ui.button('Save provider').click() }
+}
+
+for (const [screen, heldKey, path] of [
+  ['wizard', 'GET status', '/api/integrations/authelia/status'],
+  ['wizard', 'GET tpa-domains', '/api/integrations/authelia/tpa-domains'],
+  ['settings', 'GET status', '/api/integrations/authelia/status'],
+  ['settings', 'GET /api/auth/provider', '/api/auth/provider'],
+]) {
+  test(screen + ': unrelated renewal replaces the held ' + heldKey + ' read, not the write',
+    { timeout: 25000 }, async t => {
+      const { state, page, apply, button, expand } = await postWriteFixture(t, screen)
+      const held = Promise.withResolvers()
+      const release = Promise.withResolvers()
+      let attempts = 0
+      let background = 0
+      state.intercept = async key => {
+        if (key === 'GET /api/fixture/read') {
+          return ++background === 1 ? { status: 401, json: {} } : { json: {} }
+        }
+        if (key === 'POST forward-auth') return { json: { configured: true } }
+        const previous = key === heldKey && ++attempts === 1
+        if (previous) {
+          held.resolve()
+          await release.promise
+        }
+        const marker = previous ? 'outdated' : 'current'
+        if (key === 'GET status') return { json: {
+          ...state.status, managed: { ...state.status.managed, public_url: 'https://' + marker + '.example.org' },
+        } }
+        if (key === 'GET tpa-domains') return { json: {
+          ...state.discovery, domains: [{ id: marker, domain: marker + '.example.org', is_default: true }],
+        } }
+        if (key === 'GET /api/auth/provider') return { json: {
+          ...state.provider, oidc: { ...state.provider.oidc, client_id: marker },
+        } }
+      }
+      const current = async () => {
+        if (screen === 'wizard') {
+          await page.getByText(/ForwardAuth middleware is ready/).waitFor()
+          await expand()
+          assert.equal(await button('Create/update middleware').isEnabled(), true)
+          const field = page.locator('details').first()
+          assert.equal(await field.getByPlaceholder('https://auth.example.com', { exact: true }).inputValue(),
+            'https://current.example.org')
+          assert.equal(await field.getByRole('combobox', { name: 'TPA root FQDN', exact: true }).inputValue(), 'current')
+        } else {
+          await page.getByText(/Authentication provider saved/).waitFor()
+          assert.equal(await button('Save provider').isEnabled(), true)
+          assert.equal(await page.getByLabel(/^Client ID/).inputValue(), 'current')
+        }
+      }
+      try {
+        await apply()
+        await held.promise
+        assert.equal(await page.evaluate(() => window.linkFixture.concurrentRead()), 200)
+        await current()
+        const late = page.waitForResponse(response => new URL(response.url()).pathname === path)
+        release.resolve()
+        await (await late).finished()
+      } finally {
+        release.resolve()
+      }
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+      await current()
+      assert.equal(attempts, 2)
+      assert.equal(state.refreshes, 1)
+      assert.deepEqual(state.writes, [screen === 'wizard' ? 'forward-auth' : '/api/auth/provider'])
+    })
+}
+
+test('a late wizard read cannot unlock its replacement or publish to a different account',
+  { timeout: 20000 }, async t => {
+    const { state, page, apply } = await openMiddlewareWizard(t)
+    const started = [Promise.withResolvers(), Promise.withResolvers()]
+    const release = [Promise.withResolvers(), Promise.withResolvers()]
+    let reads = 0
+    let background = 0
+    state.intercept = async key => {
+      if (key === 'POST forward-auth') return { json: { configured: true } }
+      if (key === 'GET /api/fixture/read') return ++background === 1 ? { status: 401, json: {} } : { json: {} }
+      if (key !== 'GET status') return
+      const index = reads++
+      started[index].resolve()
+      await release[index].promise
+      return { json: {
+        ...state.status, managed: { ...state.status.managed, public_url: 'https://outdated.example.org' },
+      } }
+    }
+    const finish = async index => {
+      const response = page.waitForResponse(r => new URL(r.url()).pathname === '/api/integrations/authelia/status')
+      release[index].resolve()
+      await (await response).finished()
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+    }
+    try {
+      await apply()
+      await started[0].promise
+      await page.evaluate(() => window.linkFixture.concurrentRead())
+      await started[1].promise
+      await finish(0)
+      await page.getByText(/Loading integration status/).waitFor()
+      await page.evaluate(() => window.linkFixture.setAccount('second'))
+      await finish(1)
+      assert.equal(await page.getByText(/ForwardAuth middleware is ready/).count(), 0)
+      const values = await page.locator('input').evaluateAll(inputs => inputs.map(input => input.value))
+      assert.equal(values.some(value => value === 'https://outdated.example.org'), false)
+      assert.equal(reads, 2)
+      assert.deepEqual(state.writes, ['forward-auth'])
+    } finally {
+      for (const gate of release) gate.resolve()
+    }
+  })

@@ -124,3 +124,46 @@ test('successful retry clears the temporary auth error', async () => {
   assert.equal(store.isAuthenticated.value, true)
   assert.deepEqual(calls, { verify: 2, refresh: 0, clear: 0 })
 })
+
+test('only a current refresh emits a synchronous, token-free renewal notification', async () => {
+  const source = fs.readFileSync(new URL('../services/auth.js', import.meta.url), 'utf8')
+    .replace(/^import .*$/gm, '')
+    .replaceAll('export const ', 'const ')
+  const storage = () => {
+    const values = new Map()
+    return {
+      getItem: key => values.get(key) ?? null,
+      setItem: (key, value) => values.set(key, value),
+      removeItem: key => values.delete(key),
+    }
+  }
+  const response = value => ({ data: { access_token: value, refresh_token: value + '-renew' } })
+  const context = {
+    window: new EventTarget(), Event, localStorage: storage(), sessionStorage: storage(),
+    axios: { post: async () => response('initial') },
+  }
+  vm.runInNewContext(source + '\nglobalThis.api = authRepository()', context)
+  const { api, window } = context
+  const events = []
+  window.addEventListener('dumb:session-change', event => {
+    assert.equal(event.detail, undefined)
+    events.push([event, api.isSessionRenewal?.(event) === true])
+  })
+  await api.login('fixture', 'example')
+  context.axios.post = async () => response('current')
+  await api.refreshToken()
+  const renewed = events[1][0]
+  assert.deepEqual(events.map(row => row[1]), [false, true])
+  assert.equal(api.isSessionRenewal(renewed), false)
+  window.dispatchEvent(renewed)
+  const held = Promise.withResolvers()
+  context.axios.post = () => held.promise
+  const late = api.refreshToken()
+  api.logout()
+  // The storage values could even match again in a replacement session.
+  context.axios.post = async () => response('current')
+  await api.login('fixture', 'example')
+  held.resolve(response('late'))
+  await late
+  assert.deepEqual(events.map(row => row[1]), [false, true, false, false, false, false])
+})

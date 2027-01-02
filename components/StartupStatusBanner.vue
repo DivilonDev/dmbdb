@@ -42,10 +42,16 @@ onBeforeUnmount(() => clearInterval(clock))
   </section>
 </template>
 <style scoped>
-.startup-status-banner { color: var(--app-text, #172554); background: var(--app-surface, #eff6ff); border-color: color-mix(in srgb, var(--dashboard-signal) 28%, var(--app-border-soft, #bfdbfe)); }
-.startup-status-error { color: var(--app-text, #4c0519); border-color: color-mix(in srgb, var(--app-danger) 55%, var(--app-border, #fecdd3)); background: var(--startup-status-error-background, #fff1f2); }
-.startup-status-icon { color: var(--dashboard-signal); }
-.startup-status-error .startup-status-icon { color: var(--app-danger); }
-:global(html.dark .startup-status-banner) { color: var(--app-text, #f8fafc); background: var(--app-surface, #1e293b); }
-:global(html.dark .startup-status-error) { color: var(--app-text, #ffe4e6); background: var(--startup-status-error-background-dark, #4c0519); }
+.startup-status-banner {
+  --startup-accent: var(--dashboard-signal, currentColor);
+  color: var(--app-text, #172554);
+  background: var(--app-surface, #eff6ff);
+  border-color: color-mix(in srgb, var(--startup-accent) 28%, var(--app-border-soft, #bfdbfe));
+}
+.startup-status-error {
+  --startup-accent: var(--dashboard-danger, #ae213e);
+  background-color: color-mix(in srgb, var(--startup-accent) 10%, var(--app-surface, #fff));
+  border-color: color-mix(in srgb, var(--startup-accent) 55%, var(--app-border, #fecdd3));
+}
+.startup-status-icon { color: var(--startup-accent); }
 </style>

@@ -9,6 +9,7 @@ import { dashboardAvailableUpdateCount } from '~/helper/dashboardUpdates.js'
 import { useDashboardPreferences } from '~/composables/useDashboardPreferences.js'
 import { securitySupported } from '~/helper/securityMonitoring.js'
 import useService from '~/services/useService.js'
+import { useDisplayReads } from '~/composables/useDisplayReads.js'
 
 const processesStore = useProcessesStore()
 const statusStore = useStatusStore()
@@ -18,6 +19,14 @@ const dashboardUpdateRows = useState('dashboardUpdateRows', () => [])
 const dashboardUpdatesPanelOpen = useState('dashboardUpdatesPanelOpen', () => false)
 const { showMap } = useDashboardPreferences()
 const { processService } = useService()
+let displayMounted = false
+const displayReads = useDisplayReads({
+  onSessionChange: ({ canRead }) => {
+    showSecurity.value = false
+    aiAssistantSupported.value = false
+    if (canRead && displayMounted) void loadSidebarCapabilities()
+  },
+})
 
 const showAllServices = useLocalStorage('sidebar.showAllServices', false)
 const compactMode = useLocalStorage('sidebar.compactMode', false)
@@ -185,11 +194,17 @@ watch(paletteItems, items => {
   if (paletteCursor.value >= items.length) paletteCursor.value = Math.max(0, items.length - 1)
 })
 const loadSidebarCapabilities = async () => {
+  const ticket = displayReads.request(
+    { kind: 'capabilities', timeout: 15000 },
+    observeAttempt => processService.getCapabilities({ timeout: 15000, observeAttempt }),
+  )
   try {
-    const caps = await processService.getCapabilities()
+    const caps = await ticket.promise
+    if (!ticket.isCurrent()) return
     showSecurity.value = securitySupported(caps)
     aiAssistantSupported.value = caps?.ai_diagnostics === true
   } catch {
+    if (!ticket.isCurrent()) return
     showSecurity.value = false
     aiAssistantSupported.value = false
   }
@@ -461,6 +476,7 @@ const closeSidebar = () => {
 }
 
 onMounted(() => {
+  displayMounted = true
   window.addEventListener('keydown', onGlobalKeydown)
   void loadSidebarCapabilities()
   ;(async () => {

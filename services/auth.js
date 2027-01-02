@@ -2,6 +2,7 @@
  * Authentication service for managing JWT tokens and auth operations
  */
 import axios from 'axios'
+import { observeSharedRefresh } from '../helper/providerContinuity.js'
 
 const TOKEN_KEY = 'dumb_access_token'
 const REFRESH_TOKEN_KEY = 'dumb_refresh_token'
@@ -9,7 +10,15 @@ const REMEMBER_ME_KEY = 'dumb_remember_me'
 let websocketRefreshPromise = null
 
 // Native storage events notify other documents only. Never include token data.
-const notifySession = () => globalThis.window?.dispatchEvent?.(new Event('dumb:session-change'))
+let sessionRevision = 0
+const renewalEvents = new WeakSet()
+const notifySession = (renewal = false) => {
+  sessionRevision++
+  if (!globalThis.window?.dispatchEvent) return
+  const event = new Event('dumb:session-change')
+  if (renewal) renewalEvents.add(event)
+  try { window.dispatchEvent(event) } finally { renewalEvents.delete(event) }
+}
 
 export const authRepository = () => {
   /**
@@ -44,15 +53,24 @@ export const authRepository = () => {
       throw new Error('No refresh token available')
     }
 
+    const revision = sessionRevision
+    const previousAccess = getAccessToken()
+    const shared = getRememberMe() ? observeSharedRefresh(previousAccess, refreshTokenValue) : null
     const response = await axios.post('/api/auth/refresh', {
       refresh_token: refreshTokenValue
-    })
+    }).finally(() => shared?.stop())
 
     const { access_token, refresh_token } = response.data
 
     // Update stored tokens (preserve remember me setting)
     const rememberMe = getRememberMe()
-    setTokens(access_token, refresh_token, rememberMe)
+    // Only a refresh started and completed in this session can preserve a form.
+    // A login, another tab's replacement or a late refresh is not that signal.
+    const renewal = Boolean(previousAccess && access_token && refresh_token
+      && revision === sessionRevision && getAccessToken() === previousAccess
+      && getRefreshToken() === refreshTokenValue)
+    setTokens(access_token, refresh_token, rememberMe, renewal)
+    if (renewal && rememberMe) shared?.announce(access_token, refresh_token)
 
     return response.data
   }
@@ -142,11 +160,11 @@ export const authRepository = () => {
    * @param {string} refreshToken
    * @param {boolean} rememberMe
    */
-  const setTokens = (accessToken, refreshToken, rememberMe = false) => {
+  const setTokens = (accessToken, refreshToken, rememberMe = false, renewal = false) => {
     const storage = rememberMe ? localStorage : sessionStorage
 
     storage.setItem(TOKEN_KEY, accessToken)
-    notifySession()
+    notifySession(renewal && getAccessToken() === accessToken)
     storage.setItem(REFRESH_TOKEN_KEY, refreshToken)
     storage.setItem(REMEMBER_ME_KEY, rememberMe ? 'true' : 'false')
   }
@@ -287,6 +305,7 @@ export const authRepository = () => {
     disableAuth,
     logout,
     getAccessToken,
+    isSessionRenewal: event => renewalEvents.has(event),
     getRefreshToken,
     isAuthenticated,
     clearTokens,
