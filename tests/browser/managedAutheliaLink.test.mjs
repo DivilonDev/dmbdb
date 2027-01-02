@@ -549,14 +549,16 @@ test('a post-write status replay after renewal updates the wizard without repeat
   assert.deepEqual(state.writes, ['forward-auth'])
 })
 
-test('a failed status replacement leaves interrupted domain discovery retryable', async t => {
+test('a failed status replacement requires status recovery before interrupted domain discovery can be retried', async t => {
   const { page, state, apply, expand, button } = await openMiddlewareWizard(t)
   const held = Promise.withResolvers()
   const release = Promise.withResolvers()
   let reads = 0
+  let statusFailed = false
   state.intercept = async key => {
     if (key === 'POST forward-auth') return { json: { configured: true } }
-    if (key === 'GET status' && state.writes.length === 2) {
+    if (key === 'GET status' && state.writes.length === 2 && !statusFailed) {
+      statusFailed = true
       return { status: 503, json: { detail: 'Synthetic status failure' } }
     }
     if (key === 'GET tpa-domains') {
@@ -565,6 +567,7 @@ test('a failed status replacement leaves interrupted domain discovery retryable'
         held.resolve()
         await release.promise
       }
+      if (reads === 3) return { status: 503, json: { detail: 'Synthetic discovery failure after recovery' } }
     }
   }
   try {
@@ -575,12 +578,26 @@ test('a failed status replacement leaves interrupted domain discovery retryable'
     await held.promise
     await apply()
     await page.getByText('Synthetic status failure', { exact: true }).waitFor()
+    await page.getByText('Unable to verify Authelia status', { exact: true }).waitFor()
+    await button('Retry status').waitFor()
+    assert.equal(await button('Retry discovery').count(), 0)
+    assert.equal(await button('Create/update middleware').count(), 0)
+    assert.equal(await page.getByText(/Loading TPA domains/).count(), 0)
+    // The failed replacement invalidates status and hides integration controls.
+    // Recover status first; a later discovery failure remains independently retryable.
+    await button('Retry status').click()
+    await page.getByText(/Synthetic discovery failure after recovery/).waitFor({ state: 'attached' })
     await expand()
     await button('Retry discovery').waitFor()
     assert.equal(await page.getByText(/Loading TPA domains/).count(), 0)
+    await button('Retry discovery').click()
+    const rootDomain = page.getByLabel('TPA root FQDN', { exact: true })
+    await rootDomain.waitFor()
+    assert.equal(await rootDomain.inputValue(), 'selected')
   } finally {
     release.resolve()
   }
+  assert.equal(reads, 4)
   assert.deepEqual(state.writes, ['forward-auth', 'forward-auth'])
 })
 test('a post-write replay cannot publish an old status after another account takes over', async t => {
