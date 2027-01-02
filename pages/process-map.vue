@@ -1,5 +1,6 @@
 <script setup>
 import { useLocalStorage } from '@vueuse/core'
+import DumbOrbita from '~/components/DumbOrbita.vue'
 import {
   buildProcessMapClusters,
   buildProcessMapEdges,
@@ -425,17 +426,41 @@ const shortLabel = (value) => {
 const brandUrl = node => serviceBrandUrl({ config_key: node?.configKey, process_name: node?.processName })
 const isServiceEnabled = (service) => service?.enabled === true
   || String(service?.enabled ?? service?.config?.enabled ?? '').toLowerCase() === 'true'
-const graphServices = computed(() => showDisabled.value ? services.value : services.value.filter(isServiceEnabled))
-const graphKey = computed(() => JSON.stringify([scope.value, graphServices.value.map(s => s.process_name || s.name)]))
+// Órbita uses the full declared topology without changing the existing view's
+// saved scope or disabled filter. The shared cache remains keyed by actual request.
+const graphScope = computed(() => mapView.value === 'orbita' ? 'all' : scope.value)
+const graphServices = computed(() => mapView.value === 'orbita' || showDisabled.value ? services.value : services.value.filter(isServiceEnabled))
+const graphKey = computed(() => JSON.stringify([graphScope.value, graphServices.value.map(s => s.process_name || s.name)]))
+const graphAnchor = () => selectedProcessName.value || (mapView.value === 'orbita' ? (graphServices.value[0]?.process_name || graphServices.value[0]?.name || '') : '')
+const orbitaNodes = computed(() => buildProcessMapNodes(services.value, snapshots.value, graph.value).map(node => ({ ...node, family: familyForNode(node).id })))
 const graphCacheIsFresh = (snapshot) => {
   const age = Date.now() - Number(snapshot?.fetched_at)
   return Number.isFinite(age) && age >= 0 && age < PROCESS_MAP_GRAPH_CACHE_TTL_MS
 }
 const setMapView = (view) => {
-  if (!['map', 'dependencies', 'list'].includes(view)) return
+  if (!['map', 'dependencies', 'list', 'orbita'].includes(view) || mapView.value === view) return
+  const previous = mapView.value
+  const previousKey = graphKey.value
   mapView.value = view
   if (view === 'map') defaultView.value = 'graph'
   if (view === 'list') defaultView.value = 'list'
+  if ((previous === 'orbita' || view === 'orbita') && !minimalMode.value && graphKey.value !== previousKey) {
+    // /all returns the complete inventory regardless of the previous view's
+    // disabled-node display filter. Reuse an equivalent, fresh aggregate.
+    const snapshot = graph.value
+    if (snapshot?.aggregateScope === graphScope.value && !graphLoading.value && !graphError.value && graphCacheIsFresh(snapshot)) {
+      const total = graphServices.value.length
+      const equivalent = { ...snapshot, progress: { completed: total, total, failed: 0 } }
+      graphCache.set(graphKey.value, equivalent)
+      graph.value = equivalent
+      graphProgress.value = equivalent.progress
+      graphMetrics.value.cacheHits += 1
+    } else {
+      void loadGraph(graphAnchor())
+    }
+  } else if (view === 'orbita' && !graph.value && !graphLoading.value && graphAnchor()) {
+    void loadGraph(graphAnchor())
+  }
 }
 const abortGraphRequests = () => {
   for (const controller of activeGraphAbortControllers) controller.abort()
@@ -455,6 +480,8 @@ const loadGraph = (processName, { force = false, preserveCache = false } = {}) =
   const requestId = ++graphRequestId
   abortGraphRequests()
   const cacheKey = processName ? graphKey.value : ''
+  const requestedScope = graphScope.value
+  const requestedServices = [...graphServices.value]
   const cached = cacheKey ? graphCache.get(cacheKey) : null
   graphError.value = ''
   if (force) graphCache.delete(cacheKey)
@@ -484,18 +511,19 @@ const loadGraph = (processName, { force = false, preserveCache = false } = {}) =
   graphProgress.value = { completed: 0, total: graphServices.value.length, failed: 0 }
   const loadPromise = Promise.resolve().then(async () => {
     try {
-      const targets = [...new Set(graphServices.value.map(service => service?.process_name || service?.name).filter(Boolean))]
+      const targets = [...new Set(requestedServices.map(service => service?.process_name || service?.name).filter(Boolean))]
       const responses = []
       let nextIndex = 0
       let completed = 0
       let failed = 0
+      let aggregateUsed = false
       const runWorker = async () => {
         while (requestId === graphRequestId) {
           const index = nextIndex++
           if (index >= targets.length) return
           graphMetrics.value.apiCalls += 1
           try {
-            responses[index] = await processService.getDependencyGraph(targets[index], scope.value, { signal: abortController.signal })
+            responses[index] = await processService.getDependencyGraph(targets[index], requestedScope, { signal: abortController.signal })
             graphMetrics.value.successfulCalls += 1
           } catch {
             if (!abortController.signal.aborted) {
@@ -512,11 +540,12 @@ const loadGraph = (processName, { force = false, preserveCache = false } = {}) =
         if (targets.length && typeof processService.getDependencyGraphAll === 'function') {
           graphMetrics.value.apiCalls += 1
           try {
-            const response = await processService.getDependencyGraphAll(scope.value, { signal: abortController.signal })
+            const response = await processService.getDependencyGraphAll(requestedScope, { signal: abortController.signal })
             if (!Array.isArray(response?.nodes) || !Array.isArray(response?.edges)) {
               throw new Error('DUMB returned an invalid aggregate dependency graph.')
             }
             responses.push(response)
+            aggregateUsed = true
             graphMetrics.value.successfulCalls += 1
             completed = targets.length
             if (requestId === graphRequestId) graphProgress.value = { completed, total: targets.length, failed }
@@ -559,19 +588,22 @@ const loadGraph = (processName, { force = false, preserveCache = false } = {}) =
       const edgeByPair = new Map()
       const strengthRank = { soft_linkage: 0, hard_configured: 1, hard_runtime: 2 }
       let updatedAt = null
+      let rawEdges = 0, invalidEdges = 0, foldedEdges = 0
       for (const response of responses) {
         for (const node of (Array.isArray(response?.nodes) ? response.nodes : [])) {
           const id = String(node?.process_name || node?.id || '').trim()
           if (id && !nodeById.has(id)) nodeById.set(id, node)
         }
         for (const edge of (Array.isArray(response?.edges) ? response.edges : [])) {
+          rawEdges++
           const source = String(edge?.source || '').trim()
           const target = String(edge?.target || '').trim()
-          if (!source || !target || source === target) continue
+          if (!source || !target || source === target) { invalidEdges++; continue }
           const key = `${source}\u0000${target}`
           const existing = edgeByPair.get(key)
           if (!existing) edgeByPair.set(key, { ...edge, signals: [...new Set(edge?.signals || [])] })
           else {
+            foldedEdges++
             existing.signals = [...new Set([...(existing.signals || []), ...(edge?.signals || [])])]
             if ((strengthRank[edge?.strength] ?? 0) > (strengthRank[existing.strength] ?? 0)) {
               existing.strength = edge.strength
@@ -584,10 +616,12 @@ const loadGraph = (processName, { force = false, preserveCache = false } = {}) =
       const graphSnapshot = {
         nodes: [...nodeById.values()],
         edges: [...edgeByPair.values()],
+        coverage: { raw: rawEdges, pairs: edgeByPair.size, folded: foldedEdges, invalid: invalidEdges },
         updated_at: updatedAt,
         fetched_at: Date.now(),
         progress: { completed: targets.length, total: targets.length, failed },
         startupStatus: startup,
+        aggregateScope: aggregateUsed ? requestedScope : null,
       }
       graphFreshnessNow.value = graphSnapshot.fetched_at
       graph.value = graphSnapshot
@@ -616,7 +650,7 @@ const loadGraph = (processName, { force = false, preserveCache = false } = {}) =
 
 const refreshSelectedGraphIfStale = () => {
   if (minimalMode.value) return
-  const processName = selectedProcessName.value
+  const processName = graphAnchor()
   const cached = processName ? graphCache.get(graphKey.value) : null
   if (!cached || graphLoading.value || graphCacheIsFresh(cached)) return
   loadGraph(processName, { force: true, preserveCache: true })
@@ -813,7 +847,7 @@ onBeforeUnmount(() => {
     <p v-if="!showMap" class="map-disabled-message" role="status">
       The service map is hidden. Enable it in <NuxtLink to="/settings#dashboard">Settings → Dashboard</NuxtLink>.
     </p>
-    <section v-else class="map-summary" :class="{ 'map-summary--minimal': minimalMode }" aria-label="Service status summary">
+    <section v-else-if="mapView !== 'orbita'" class="map-summary" :class="{ 'map-summary--minimal': minimalMode }" aria-label="Service status summary">
       <div class="summary-cell summary-total"><span class="summary-glyph material-symbols-rounded" aria-hidden="true">hub</span><span class="summary-number">{{ serviceCounts.total }}</span><span class="summary-label">Services</span></div>
       <div class="summary-cell summary-running"><span class="summary-glyph material-symbols-rounded" aria-hidden="true">play_circle</span><span class="summary-number">{{ serviceCounts.running }}</span><span class="summary-label">Running</span></div>
       <div class="summary-cell summary-attention"><span class="summary-glyph material-symbols-rounded" aria-hidden="true">warning</span><span class="summary-number">{{ serviceCounts.attention }}</span><span class="summary-label">Need attention</span></div>
@@ -822,9 +856,9 @@ onBeforeUnmount(() => {
       <div v-if="!minimalMode" class="summary-cell summary-waiting"><span class="summary-glyph material-symbols-rounded" aria-hidden="true">hourglass_top</span><span class="summary-number">{{ serviceCounts.waiting }}</span><span class="summary-label">Waiting for status</span></div>
     </section>
 
-    <section v-if="showMap" class="map-workspace">
+    <section v-if="showMap" class="map-workspace" :class="{ 'map-workspace--orbita': mapView === 'orbita' }">
       <div ref="mapPanelRef" class="map-panel">
-        <header class="map-panel-heading">
+        <header v-if="mapView !== 'orbita'" class="map-panel-heading">
           <div>
             <p class="map-eyebrow">SERVICE FAMILY TOPOLOGY</p>
             <h2>{{ minimalMode ? 'Light service list' : 'Service families & dependencies' }}</h2>
@@ -850,22 +884,23 @@ onBeforeUnmount(() => {
           <button type="button" :aria-pressed="mapView === 'list'" @click="setMapView('list')">Service list</button>
           <button type="button" :aria-pressed="mapView === 'map'" @click="setMapView('map')">Family map</button>
           <button type="button" :aria-pressed="mapView === 'dependencies'" @click="setMapView('dependencies')">Dependency paths</button>
+          <button type="button" :aria-pressed="mapView === 'orbita'" @click="setMapView('orbita')">Órbita</button>
         </div>
         <div class="map-toolbar">
-          <label class="map-search">
+          <label v-if="mapView !== 'orbita'" class="map-search">
             <span class="material-symbols-rounded" aria-hidden="true">search</span>
             <span class="sr-only">Filter services</span>
             <input v-model="searchQuery" type="search" placeholder="Filter the map" autocomplete="off" />
           </label>
-          <label class="disabled-toggle">
+          <label v-if="mapView !== 'orbita'" class="disabled-toggle">
             <input v-model="showDisabled" type="checkbox" />
             <span>Show disabled</span>
           </label>
-          <label class="disabled-toggle">
+          <label v-if="mapView !== 'orbita'" class="disabled-toggle">
             <input v-model="inspectOnly" type="checkbox" />
             <span>Inspect only</span>
           </label>
-          <label v-if="!minimalMode || graph" class="map-scope">
+          <label v-if="mapView !== 'orbita' && (!minimalMode || graph)" class="map-scope">
             <span>Links</span>
             <select v-model="scope" aria-label="Dependency scope">
               <option value="runtime">Required only</option>
@@ -876,17 +911,18 @@ onBeforeUnmount(() => {
             <button type="button" :aria-pressed="mapView === 'map'" @click="setMapView('map')">Live topology</button>
             <button type="button" :aria-pressed="mapView === 'dependencies'" @click="setMapView('dependencies')">Dependency paths</button>
             <button type="button" :aria-pressed="mapView === 'list'" @click="setMapView('list')">List</button>
+            <button type="button" :aria-pressed="mapView === 'orbita'" @click="setMapView('orbita')">Órbita</button>
           </div>
           <label v-if="!minimalMode && mapView === 'map'" class="disabled-toggle">
             <input v-model="showAllPaths" type="checkbox" />
             <span>All paths</span>
           </label>
           <button
-            v-if="selectedProcessName"
+            v-if="graphAnchor()"
             class="map-refresh"
             type="button"
             :disabled="graphLoading"
-            @click="loadGraph(selectedProcessName, { force: true, preserveCache: Boolean(graph) })"
+            @click="loadGraph(graphAnchor(), { force: true, preserveCache: Boolean(graph) })"
           >
             <span class="material-symbols-rounded" :class="{ 'spin-once': graphLoading }" aria-hidden="true">refresh</span>
             {{ minimalMode && !graph ? 'Load real links' : 'Refresh links' }}
@@ -904,6 +940,20 @@ onBeforeUnmount(() => {
           {{ graphLoadingMessage }}
         </p>
 
+        <DumbOrbita
+          v-if="!minimalMode && mapView === 'orbita'"
+          :nodes="orbitaNodes"
+          :edges="graph?.edges || []"
+          :inventory-names="configuredNames"
+          :coverage="graph?.coverage || null"
+          :events="activityEvents"
+          :loading="graphLoading"
+          :graph-available="Boolean(graph)"
+          :graph-error="graphError"
+          :freshness="graphFreshness.label"
+          :feed="liveFeedLabel"
+          @open="name => { selectService(name); openSelectedService() }"
+        />
         <ServiceGraph
           v-if="!minimalMode && mapView === 'dependencies' && graph && selectedProcessName"
           :key="`${selectedProcessName}:${scope}`"
@@ -1145,7 +1195,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <aside id="map-inspector" tabindex="-1" class="service-inspector" aria-label="Selected service details" aria-live="polite" aria-atomic="true">
+      <aside v-if="mapView !== 'orbita'" id="map-inspector" tabindex="-1" class="service-inspector" aria-label="Selected service details" aria-live="polite" aria-atomic="true">
         <p class="sr-only" role="status" aria-live="polite">{{ selectionAnnouncement }}</p>
         <template v-if="selectedNode">
           <div class="inspector-heading">
@@ -1195,7 +1245,7 @@ onBeforeUnmount(() => {
         </div>
       </aside>
     </section>
-    <section v-if="showMap" class="map-activity" aria-label="Recent live status changes">
+    <section v-if="showMap && mapView !== 'orbita'" class="map-activity" aria-label="Recent live status changes">
       <header class="activity-heading">
         <div>
           <p class="map-eyebrow">LIVE TELEMETRY</p>
@@ -1822,4 +1872,5 @@ onBeforeUnmount(() => {
   .cosmic-star, .workflow-route, .workflow-zone-beacon, .edge-flowing .dependency-edge,
   .bridge-core *, .activity-event-marker { animation: none !important; transition: none !important; }
 }
+.map-workspace.map-workspace--orbita { grid-template-columns: minmax(0, 1fr); }
 </style>
